@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/J466Y/WhiteTower/internal/api/rest/gen"
 	"github.com/J466Y/WhiteTower/internal/api/rest/problem"
 	"github.com/J466Y/WhiteTower/internal/catalog"
+	"github.com/J466Y/WhiteTower/internal/platform/auth"
 )
 
 // The operations of the catalog of MCP servers, tools and models, and of
@@ -35,6 +37,29 @@ func (s Server) checkCatalog() error {
 	return nil
 }
 
+// reviewer returns the caller of a decision of the catalog's review.
+func (s Server) reviewer(ctx context.Context) (*auth.Principal, error) {
+	if err := s.checkCatalog(); err != nil {
+		return nil, err
+	}
+	p := auth.PrincipalFrom(ctx)
+	if p == nil {
+		return nil, problem.New(problem.Unauthenticated, "this operation needs a session or an API token")
+	}
+	return p, nil
+}
+
+// reviewOf returns the caller of a decision on an entry, and the version
+// that its If-Match names, which the decision requires.
+func (s Server) reviewOf(ctx context.Context, ifMatch *string) (*auth.Principal, int64, error) {
+	p, err := s.reviewer(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	version, err := IfMatch(value(ifMatch))
+	return p, version, err
+}
+
 // catalogError answers a refusal of the catalog with its problem; any other
 // error is internal, and its cause goes to the log only.
 func catalogError(err error) error {
@@ -49,6 +74,10 @@ func catalogError(err error) error {
 		return problem.New(problem.NotFound, r.Detail)
 	case catalog.Forbidden:
 		return problem.New(problem.Forbidden, r.Detail)
+	case catalog.Conflict:
+		return problem.New(problem.Conflict, r.Detail)
+	case catalog.Stale:
+		return Stale()
 	default:
 		return err
 	}
@@ -129,13 +158,41 @@ func (s Server) GetCatalogServer(ctx context.Context, request gen.GetCatalogServ
 
 // ApproveCatalogServer approves an MCP server, and some of its tools with it
 // (P1-16, step 2).
-func (Server) ApproveCatalogServer(context.Context, gen.ApproveCatalogServerRequestObject) (gen.ApproveCatalogServerResponseObject, error) {
-	return nil, notBuilt()
+func (s Server) ApproveCatalogServer(ctx context.Context, request gen.ApproveCatalogServerRequestObject) (gen.ApproveCatalogServerResponseObject, error) {
+	p, version, err := s.reviewOf(ctx, request.Params.IfMatch)
+	if err != nil {
+		return nil, err
+	}
+	var tools []catalog.ToolApproval
+	if request.Body.Tools != nil {
+		for _, t := range *request.Body.Tools {
+			a := toolApprovalOf(t.Approval)
+			a.Tool = t.ToolId
+			tools = append(tools, a)
+		}
+	}
+	server, err := s.catalog.ApproveServer(ctx, *p, request.Id, version, tools)
+	if err != nil {
+		return nil, catalogError(err)
+	}
+	return gen.ApproveCatalogServer200JSONResponse{
+		Body: catalogServerOf(server), Headers: gen.ApproveCatalogServer200ResponseHeaders{ETag: ETag(server.Version)},
+	}, nil
 }
 
 // DeclineCatalogServer declines a discovered MCP server (P1-16, step 2).
-func (Server) DeclineCatalogServer(context.Context, gen.DeclineCatalogServerRequestObject) (gen.DeclineCatalogServerResponseObject, error) {
-	return nil, notBuilt()
+func (s Server) DeclineCatalogServer(ctx context.Context, request gen.DeclineCatalogServerRequestObject) (gen.DeclineCatalogServerResponseObject, error) {
+	p, version, err := s.reviewOf(ctx, request.Params.IfMatch)
+	if err != nil {
+		return nil, err
+	}
+	server, err := s.catalog.DeclineServer(ctx, *p, request.Id, version, request.Body.Reason)
+	if err != nil {
+		return nil, catalogError(err)
+	}
+	return gen.DeclineCatalogServer200JSONResponse{
+		Body: catalogServerOf(server), Headers: gen.DeclineCatalogServer200ResponseHeaders{ETag: ETag(server.Version)},
+	}, nil
 }
 
 // ListCatalogTools lists a page of tools, by key and ID (P1-16, step 2).
@@ -196,14 +253,34 @@ func (s Server) GetCatalogTool(ctx context.Context, request gen.GetCatalogToolRe
 
 // ApproveCatalogTool approves a tool or one of its new definitions, with its
 // classification and declared arguments (P1-16, step 2).
-func (Server) ApproveCatalogTool(context.Context, gen.ApproveCatalogToolRequestObject) (gen.ApproveCatalogToolResponseObject, error) {
-	return nil, notBuilt()
+func (s Server) ApproveCatalogTool(ctx context.Context, request gen.ApproveCatalogToolRequestObject) (gen.ApproveCatalogToolResponseObject, error) {
+	p, version, err := s.reviewOf(ctx, request.Params.IfMatch)
+	if err != nil {
+		return nil, err
+	}
+	tool, err := s.catalog.ApproveTool(ctx, *p, request.Id, version, toolApprovalOf(*request.Body))
+	if err != nil {
+		return nil, catalogError(err)
+	}
+	return gen.ApproveCatalogTool200JSONResponse{
+		Body: catalogToolOf(tool), Headers: gen.ApproveCatalogTool200ResponseHeaders{ETag: ETag(tool.Version)},
+	}, nil
 }
 
 // DeclineCatalogTool declines a discovered tool or one of its new
 // definitions (P1-16, step 2).
-func (Server) DeclineCatalogTool(context.Context, gen.DeclineCatalogToolRequestObject) (gen.DeclineCatalogToolResponseObject, error) {
-	return nil, notBuilt()
+func (s Server) DeclineCatalogTool(ctx context.Context, request gen.DeclineCatalogToolRequestObject) (gen.DeclineCatalogToolResponseObject, error) {
+	p, version, err := s.reviewOf(ctx, request.Params.IfMatch)
+	if err != nil {
+		return nil, err
+	}
+	tool, err := s.catalog.DeclineTool(ctx, *p, request.Id, version, value(request.Body.DefinitionSha256), request.Body.Reason)
+	if err != nil {
+		return nil, catalogError(err)
+	}
+	return gen.DeclineCatalogTool200JSONResponse{
+		Body: catalogToolOf(tool), Headers: gen.DeclineCatalogTool200ResponseHeaders{ETag: ETag(tool.Version)},
+	}, nil
 }
 
 // GetToolDefinition returns a stored tool definition, exactly as stored
@@ -288,20 +365,50 @@ func (s Server) GetCatalogModel(ctx context.Context, request gen.GetCatalogModel
 
 // ApproveCatalogModel approves a model or one of its new digests (P1-16,
 // step 2).
-func (Server) ApproveCatalogModel(context.Context, gen.ApproveCatalogModelRequestObject) (gen.ApproveCatalogModelResponseObject, error) {
-	return nil, notBuilt()
+func (s Server) ApproveCatalogModel(ctx context.Context, request gen.ApproveCatalogModelRequestObject) (gen.ApproveCatalogModelResponseObject, error) {
+	p, version, err := s.reviewOf(ctx, request.Params.IfMatch)
+	if err != nil {
+		return nil, err
+	}
+	model, err := s.catalog.ApproveModel(ctx, *p, request.Id, version, value(request.Body.Digest))
+	if err != nil {
+		return nil, catalogError(err)
+	}
+	return gen.ApproveCatalogModel200JSONResponse{
+		Body: catalogModelOf(model), Headers: gen.ApproveCatalogModel200ResponseHeaders{ETag: ETag(model.Version)},
+	}, nil
 }
 
 // DeclineCatalogModel declines a discovered model or one of its new digests
 // (P1-16, step 2).
-func (Server) DeclineCatalogModel(context.Context, gen.DeclineCatalogModelRequestObject) (gen.DeclineCatalogModelResponseObject, error) {
-	return nil, notBuilt()
+func (s Server) DeclineCatalogModel(ctx context.Context, request gen.DeclineCatalogModelRequestObject) (gen.DeclineCatalogModelResponseObject, error) {
+	p, version, err := s.reviewOf(ctx, request.Params.IfMatch)
+	if err != nil {
+		return nil, err
+	}
+	model, err := s.catalog.DeclineModel(ctx, *p, request.Id, version, value(request.Body.Digest), request.Body.Reason)
+	if err != nil {
+		return nil, catalogError(err)
+	}
+	return gen.DeclineCatalogModel200JSONResponse{
+		Body: catalogModelOf(model), Headers: gen.DeclineCatalogModel200ResponseHeaders{ETag: ETag(model.Version)},
+	}, nil
 }
 
 // DeclinePendingFromAgent declines everything an agent's reports brought that
 // waits for review (P1-16, step 2).
-func (Server) DeclinePendingFromAgent(context.Context, gen.DeclinePendingFromAgentRequestObject) (gen.DeclinePendingFromAgentResponseObject, error) {
-	return nil, notBuilt()
+func (s Server) DeclinePendingFromAgent(ctx context.Context, request gen.DeclinePendingFromAgentRequestObject) (gen.DeclinePendingFromAgentResponseObject, error) {
+	p, err := s.reviewer(ctx)
+	if err != nil {
+		return nil, err
+	}
+	n, err := s.catalog.DeclinePendingFrom(ctx, *p, request.Body.AgentId, request.Body.Reason)
+	if err != nil {
+		return nil, catalogError(err)
+	}
+	return gen.DeclinePendingFromAgent200JSONResponse{
+		Servers: n.Servers, Tools: n.Tools, Models: n.Models, Definitions: n.Definitions, Digests: n.Digests,
+	}, nil
 }
 
 // ListCatalogBlocks lists a page of blocks (P1-16, step 7).
@@ -386,35 +493,96 @@ func (Server) DeclareAgentTooling(context.Context, gen.DeclareAgentToolingReques
 	return nil, notBuilt()
 }
 
+// toolApprovalOf reads a tool's approval.
+func toolApprovalOf(a gen.CatalogToolApproval) catalog.ToolApproval {
+	approval := catalog.ToolApproval{
+		Definition: value(a.DefinitionSha256),
+		Classification: catalog.Classification{
+			ReadOnly: a.Classification.ReadOnly, Destructive: a.Classification.Destructive, OpenWorld: a.Classification.OpenWorld,
+		},
+	}
+	if a.Arguments != nil {
+		for _, d := range *a.Arguments {
+			arg := catalog.Argument{Path: d.Path, Type: string(d.Type)}
+			if d.Transform != nil {
+				arg.Transform = string(*d.Transform)
+			}
+			approval.Arguments = append(approval.Arguments, arg)
+		}
+	}
+	return approval
+}
+
 // catalogServerOf is how the API shows an MCP server. No block covers an
 // entry until blocks are built (P1-16, step 7).
 func catalogServerOf(s *catalog.Server) gen.CatalogServer {
-	return gen.CatalogServer{
+	server := gen.CatalogServer{
 		Id: s.ID, Key: s.Key, Reference: s.Reference, Transport: gen.CatalogServerTransport(s.Transport),
 		AnnouncedName: optionalText(s.AnnouncedName), AnnouncedVersion: optionalText(s.AnnouncedVersion),
 		DisplayForm: optionalText(s.DisplayForm), Status: gen.CatalogStatus(s.Status), PendingReview: s.PendingReview,
 		Flags: listOf(s.Flags), FirstAgentId: s.Seen.FirstAgent, FirstSeenAt: s.Seen.First, LastSeenAt: s.Seen.Last,
+		LastDecline: catalogDeclineOf(s.LastDecline),
 	}
+	server.ApprovedBy, server.ApprovedAt = catalogApprovalOf(s.Approval)
+	return server
 }
 
-// catalogToolOf is how the API shows a tool. Its classification and the
-// arguments policies may see come with approvals (P1-16, pull request 1c).
+// catalogToolOf is how the API shows a tool.
 func catalogToolOf(t *catalog.Tool) gen.CatalogTool {
-	return gen.CatalogTool{
+	tool := gen.CatalogTool{
 		Id: t.ID, Key: t.Key, Kind: gen.ToolKind(t.Kind), Name: t.Name, ServerId: t.Server, AgentId: t.Agent,
 		Provider: optionalText(t.Provider), Type: optionalText(t.Type), Status: gen.CatalogStatus(t.Status),
 		PendingReview: t.PendingReview, DefinitionSha256: optionalText(t.Definition),
-		PendingDefinitions: listOf(t.PendingDefinitions), Arguments: []gen.ToolArgument{},
+		PendingDefinitions: listOf(t.PendingDefinitions), Arguments: make([]gen.ToolArgument, len(t.Arguments)),
 		FirstAgentId: t.Seen.FirstAgent, FirstSeenAt: t.Seen.First, LastSeenAt: t.Seen.Last,
+		LastDecline: catalogDeclineOf(t.LastDecline),
 	}
+	tool.ApprovedBy, tool.ApprovedAt = catalogApprovalOf(t.Approval)
+	if c := t.Classification; c != nil {
+		tool.Classification = &gen.ToolClassification{ReadOnly: c.ReadOnly, Destructive: c.Destructive, OpenWorld: c.OpenWorld}
+	}
+	for i, a := range t.Arguments {
+		tool.Arguments[i] = gen.ToolArgument{Name: a.Name(), Path: a.Path, Type: gen.ArgumentType(a.Type)}
+		if a.Transform != "" {
+			tool.Arguments[i].Transform = new(gen.ArgumentTransform(a.Transform))
+		}
+	}
+	return tool
 }
 
 // catalogModelOf is how the API shows a model.
 func catalogModelOf(m *catalog.Model) gen.CatalogModel {
-	return gen.CatalogModel{
+	model := gen.CatalogModel{
 		Id: m.ID, Key: m.Key, Provider: m.Provider, Endpoint: m.Endpoint, Name: m.Name, Status: gen.CatalogStatus(m.Status),
 		PendingReview: m.PendingReview, Flags: listOf(m.Flags), Digest: optionalText(m.Digest),
 		PendingDigests: listOf(m.PendingDigests), FirstAgentId: m.Seen.FirstAgent, FirstSeenAt: m.Seen.First,
-		LastSeenAt: m.Seen.Last,
+		LastSeenAt: m.Seen.Last, LastDecline: catalogDeclineOf(m.LastDecline),
 	}
+	model.ApprovedBy, model.ApprovedAt = catalogApprovalOf(m.Approval)
+	return model
+}
+
+// catalogApprovalOf is who approved an entry and when, none until it is
+// approved.
+func catalogApprovalOf(a *catalog.Approval) (*gen.PrincipalRef, *time.Time) {
+	if a == nil {
+		return nil, nil
+	}
+	return new(catalogPersonOf(a.By)), new(a.At)
+}
+
+// catalogDeclineOf is an entry's last decline, none until one.
+func catalogDeclineOf(d *catalog.Decline) *gen.CatalogDecline {
+	if d == nil {
+		return nil
+	}
+	return &gen.CatalogDecline{
+		Reason: d.Reason, DeclinedBy: catalogPersonOf(d.By), DeclinedAt: d.At,
+		DefinitionSha256: optionalText(d.Definition), Digest: optionalText(d.Digest),
+	}
+}
+
+// catalogPersonOf is how the API shows a principal that an entry names.
+func catalogPersonOf(p catalog.Person) gen.PrincipalRef {
+	return gen.PrincipalRef{Id: p.ID, DisplayName: optionalText(p.DisplayName), Status: gen.PrincipalRefStatus(p.Status)}
 }

@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Catalog entries declined",
+  "description": "A person of the advisory committee declined, with a reason, MCP servers, tools or models, definitions of tools or digests of models that waited for review (RFC-0002, section 9; plan P1-16, step 2). What was declined stays not approved, so it stays denied, and leaves the queue of what waits for review; it can still be approved later, and a report brings it back to the queue only with a new definition or digest. An entry with a definition or a digest names what was declined of it; one without names the entry itself. Entries are named by their keys and the SHA-256 of their references, never by a reference in clear, a description or a schema (NFR-20, CORE-11). An event lists at most 100 entries: a decline of more records several.",
+  "type": "object",
+  "required": [
+    "actor",
+    "reason",
+    "entries"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "actor": {
+      "description": "The reviewer, a person of the advisory committee.",
+      "$ref": "common.schema.json#/$defs/actor"
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000
+    },
+    "agent_id": {
+      "description": "The agent whose reports brought what was declined, when the reviewer declined at once everything that it brought and that waited for review.",
+      "$ref": "common.schema.json#/$defs/uuid"
+    },
+    "entries": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "items": {
+        "$ref": "#/$defs/entry"
+      }
+    }
+  },
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "required": [
+        "type",
+        "key",
+        "reference_sha256"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": [
+            "server",
+            "tool",
+            "model"
+          ]
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "reference_sha256": {
+          "description": "The SHA-256 of the UTF-8 bytes of the string form of the entry's reference (contracts, section 4.10).",
+          "$ref": "common.schema.json#/$defs/sha256"
+        },
+        "agent_id": {
+          "description": "The agent of the agent's own tool (agent/<name>), whose key is unique only within it.",
+          "$ref": "common.schema.json#/$defs/uuid"
+        },
+        "definition": {
+          "description": "The declined definition hash of the tool, when a definition was declined rather than the tool.",
+          "$ref": "common.schema.json#/$defs/sha256"
+        },
+        "digest": {
+          "description": "The declined digest of the model, when a digest was declined rather than the model.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[^\\x00-\\x1F\\x7F]+$"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "tool"
+              }
+            }
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "agent_id"
+                  ]
+                },
+                {
+                  "required": [
+                    "definition"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "model"
+              }
+            }
+          },
+          "else": {
+            "not": {
+              "required": [
+                "digest"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

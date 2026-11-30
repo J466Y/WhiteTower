@@ -394,6 +394,26 @@
       "subject": "none",
       "schema": "schemas/whitetower.catalog.definition_changed.v1.json",
       "example": "examples/whitetower.catalog.definition_changed.v1.json"
+    },
+    {
+      "type": "whitetower.catalog.approved.v1",
+      "summary": "A person of the advisory committee approved MCP servers, tools or models, a new definition of a tool or a new digest of a model, with the pinned hash or digest and each tool's classification (RFC-0002, section 9). They are named by key and by the SHA-256 of their references.",
+      "emitters": [
+        "core"
+      ],
+      "subject": "none",
+      "schema": "schemas/whitetower.catalog.approved.v1.json",
+      "example": "examples/whitetower.catalog.approved.v1.json"
+    },
+    {
+      "type": "whitetower.catalog.declined.v1",
+      "summary": "A person of the advisory committee declined, with a reason, entries, definitions or digests that waited for review, which stay denied and leave the queue (RFC-0002, section 9). They are named by key and by the SHA-256 of their references.",
+      "emitters": [
+        "core"
+      ],
+      "subject": "none",
+      "schema": "schemas/whitetower.catalog.declined.v1.json",
+      "example": "examples/whitetower.catalog.declined.v1.json"
     }
   ]
 }

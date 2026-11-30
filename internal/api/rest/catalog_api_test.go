@@ -40,6 +40,8 @@ var (
 		ID: authn.BreakglassPrincipalID.String(), Kind: auth.Human, Roles: []string{string(authz.RoleOperator)},
 		Scopes: authn.BreakglassScopes, IsBreakglass: true,
 	}
+	// adam reviews the catalog, as a person of the advisory committee.
+	adam = auth.Principal{ID: "0192f2c4-8d1e-7c3a-9b2f-5e1d2c3b4a71", Kind: auth.Human, Roles: []string{string(authz.RoleAdvisory)}}
 )
 
 // The definition that the catalog stores has an integer beyond 2^53, which
@@ -64,6 +66,7 @@ func catalogAPI(t *testing.T) (*resttest.Server, string) {
 		args []any
 	}{
 		{`INSERT INTO whitetower.principals (id, kind, issuer, subject, display_name) VALUES ($1, 'human', 'https://idp.example.com', $2, 'Olivia Owner')`, []any{person, person.String()}},
+		{`INSERT INTO whitetower.principals (id, kind, issuer, subject, display_name) VALUES ($1, 'human', 'https://idp.example.com', $2, 'Adam Advisory')`, []any{adam.ID, adam.ID}},
 		{`INSERT INTO whitetower.use_cases (id, title, description, business_justification, created_by) VALUES ($1, 'Use', 'Use.', 'Use.', $2)`, []any{useCase, person}},
 		{`INSERT INTO whitetower.agents (id, slug, name, description, kind, risk_tier, use_case_id, created_by)
 		  VALUES ($1, 'invoice-triage', 'Invoice triage', 'An agent.', 'in_house', 'low', $2, $3)`, []any{agent, useCase, person}},
@@ -78,7 +81,9 @@ func catalogAPI(t *testing.T) (*resttest.Server, string) {
 		sum[:], []byte(storedDefinition), clk.Now()); err != nil {
 		t.Fatal(err)
 	}
-	cat := catalog.New(catalog.Options{DB: pool, Clock: clk, Writer: audit.NewWriter(eventCatalog, clk)})
+	cat := catalog.New(catalog.Options{
+		DB: pool, Clock: clk, Writer: audit.NewWriter(eventCatalog, clk), Policies: catalog.NoPolicies{}, Authorizer: authz.NewAuthorizer(),
+	})
 	server := 0
 	if _, err := cat.RecordReport(ctx, catalog.ReportCaller{Instance: uuid.New(), Agents: []uuid.UUID{agent}}, catalog.Report{
 		Agent: agent,
@@ -281,5 +286,108 @@ func TestOnlyHoldersOfCatalogViewReadTheCatalog(t *testing.T) {
 				t.Errorf("%s by %s: %d %s", name, tt.who, res.StatusCode, body)
 			}
 		}
+	}
+}
+
+// The review goes through the API with the real authorizer: only the
+// advisory committee decides, each decision on an entry needs the ETag of
+// the version read, and the answers show what was decided, by whom.
+func TestTheCatalogsReviewThroughTheAPI(t *testing.T) {
+	api, hash := catalogAPI(t)
+	ctx := context.Background()
+	servers, err := api.Client.ListCatalogServersWithResponse(ctx, &apiclient.ListCatalogServersParams{Key: new("githubcopilot")}, resttest.As(adam))
+	if err != nil || servers.JSON200 == nil || len(servers.JSON200.Servers) != 1 {
+		t.Fatalf("%v %s", err, servers.Body)
+	}
+	tools, err := api.Client.ListCatalogToolsWithResponse(ctx, &apiclient.ListCatalogToolsParams{Key: new("githubcopilot/create_issue")}, resttest.As(adam))
+	if err != nil || tools.JSON200 == nil || len(tools.JSON200.Tools) != 1 {
+		t.Fatalf("%v %s", err, tools.Body)
+	}
+	server, tool := servers.JSON200.Servers[0].Id, tools.JSON200.Tools[0].Id
+	body := apiclient.ApproveCatalogServerJSONRequestBody{Tools: &[]apiclient.ServerToolApproval{{
+		ToolId: tool,
+		Approval: apiclient.CatalogToolApproval{
+			DefinitionSha256: &hash, Classification: apiclient.ToolClassification{Destructive: true, OpenWorld: true},
+			Arguments: &[]apiclient.ToolArgumentDeclaration{{Path: []string{"id"}, Type: "Long"}},
+		},
+	}}}
+	for _, tt := range []struct {
+		who     auth.Principal
+		ifMatch *string
+		status  int
+	}{
+		{adam, nil, http.StatusPreconditionRequired},
+		{adam, new(`"7"`), http.StatusPreconditionFailed},
+		{auditor, new(`"1"`), http.StatusForbidden},
+		{custodian, new(`"1"`), http.StatusForbidden},
+	} {
+		res, err := api.Client.ApproveCatalogServerWithResponse(ctx, server, &apiclient.ApproveCatalogServerParams{IfMatch: tt.ifMatch}, body, resttest.As(tt.who))
+		if err != nil || res.StatusCode() != tt.status {
+			t.Fatalf("an approval by %v with If-Match %v: %v %d %s", tt.who.Roles, tt.ifMatch, err, res.StatusCode(), res.Body)
+		}
+	}
+	approved, err := api.Client.ApproveCatalogServerWithResponse(ctx, server, &apiclient.ApproveCatalogServerParams{IfMatch: new(`"1"`)}, body, resttest.As(adam))
+	if err != nil || approved.JSON200 == nil {
+		t.Fatalf("%v %d %s", err, approved.StatusCode(), approved.Body)
+	}
+	if s := approved.JSON200; s.Status != "approved" || s.PendingReview || s.ApprovedBy == nil || s.ApprovedBy.Id.String() != adam.ID ||
+		s.ApprovedBy.DisplayName == nil || *s.ApprovedBy.DisplayName != "Adam Advisory" || s.ApprovedAt == nil ||
+		approved.HTTPResponse.Header.Get("ETag") != `"2"` {
+		t.Fatalf("the approved server %s, ETag %s", approved.Body, approved.HTTPResponse.Header.Get("ETag"))
+	}
+	again, err := api.Client.ApproveCatalogServerWithResponse(ctx, server, &apiclient.ApproveCatalogServerParams{IfMatch: new(`"2"`)}, body, resttest.As(adam))
+	if err != nil || again.StatusCode() != http.StatusConflict || again.ApplicationproblemJSONDefault == nil || again.ApplicationproblemJSONDefault.Code != "conflict" {
+		t.Fatalf("an approved server approved again: %v %d %s", err, again.StatusCode(), again.Body)
+	}
+	got, err := api.Client.GetCatalogToolWithResponse(ctx, tool, resttest.As(adam))
+	if err != nil || got.JSON200 == nil {
+		t.Fatalf("%v %s", err, got.Body)
+	}
+	if tt := got.JSON200; tt.Status != "approved" || tt.DefinitionSha256 == nil || *tt.DefinitionSha256 != hash || tt.Classification == nil ||
+		!tt.Classification.Destructive || tt.Classification.ReadOnly || len(tt.Arguments) != 1 || tt.Arguments[0].Name != "id" ||
+		tt.Arguments[0].Type != "Long" || tt.Arguments[0].Transform != nil || tt.ApprovedBy == nil {
+		t.Fatalf("the approved tool %s", got.Body)
+	}
+
+	// A digest of a model, declined, shows as its last decline.
+	models, err := api.Client.ListCatalogModelsWithResponse(ctx, &apiclient.ListCatalogModelsParams{Provider: new("ollama")}, resttest.As(adam))
+	if err != nil || models.JSON200 == nil || len(models.JSON200.Models) != 1 {
+		t.Fatalf("%v %s", err, models.Body)
+	}
+	model := models.JSON200.Models[0].Id
+	declined, err := api.Client.DeclineCatalogModelWithResponse(ctx, model, &apiclient.DeclineCatalogModelParams{IfMatch: new(`"1"`)},
+		apiclient.DeclineCatalogModelJSONRequestBody{Reason: "Unknown weights.", Digest: new("46e0")}, resttest.As(adam))
+	if err != nil || declined.JSON200 == nil {
+		t.Fatalf("%v %d %s", err, declined.StatusCode(), declined.Body)
+	}
+	if m := declined.JSON200; m.Status != "discovered" || len(m.PendingDigests) != 0 || m.LastDecline == nil || m.LastDecline.Reason != "Unknown weights." ||
+		m.LastDecline.Digest == nil || *m.LastDecline.Digest != "46e0" || m.LastDecline.DeclinedBy.Id.String() != adam.ID ||
+		declined.HTTPResponse.Header.Get("ETag") != `"2"` {
+		t.Fatalf("the declined digest %s", declined.Body)
+	}
+	digest, err := api.Client.ApproveCatalogModelWithResponse(ctx, model, &apiclient.ApproveCatalogModelParams{IfMatch: new(`"2"`)},
+		apiclient.ApproveCatalogModelJSONRequestBody{Digest: new("ffff")}, resttest.As(adam))
+	if err != nil || digest.StatusCode() != http.StatusConflict {
+		t.Fatalf("a digest that no runtime reported: %v %d %s", err, digest.StatusCode(), digest.Body)
+	}
+
+	// Everything that the agent brought and that waits for review, declined
+	// at once: its local server, its own and built-in tools, and its models.
+	agent := approved.JSON200.FirstAgentId
+	summary, err := api.Client.DeclinePendingFromAgentWithResponse(ctx, apiclient.DeclinePendingFromAgentJSONRequestBody{AgentId: agent, Reason: "Floods the queue."}, resttest.As(adam))
+	if err != nil || summary.JSON200 == nil {
+		t.Fatalf("%v %d %s", err, summary.StatusCode(), summary.Body)
+	}
+	if want := (apiclient.CatalogDeclineSummary{Servers: 1, Tools: 2, Models: 2}); *summary.JSON200 != want {
+		t.Fatalf("declined %+v, want %+v", *summary.JSON200, want)
+	}
+	refused, err := api.Client.DeclinePendingFromAgentWithResponse(ctx, apiclient.DeclinePendingFromAgentJSONRequestBody{AgentId: agent, Reason: "No."}, resttest.As(auditor))
+	if err != nil || refused.StatusCode() != http.StatusForbidden {
+		t.Fatalf("a decline by an auditor: %v %d", err, refused.StatusCode())
+	}
+	blank, err := api.Client.DeclineCatalogServerWithResponse(ctx, server, &apiclient.DeclineCatalogServerParams{IfMatch: new(`"2"`)},
+		apiclient.DeclineCatalogServerJSONRequestBody{Reason: " "}, resttest.As(adam))
+	if err != nil || blank.StatusCode() != http.StatusBadRequest {
+		t.Fatalf("a decline without a reason: %v %d", err, blank.StatusCode())
 	}
 }
