@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | **Phase** | 1 Core MVP |
-| **Status** | In progress (8 of 11 pull requests) |
+| **Status** | In progress (9 of 12 pull requests) |
 | **Size** | L |
 | **Depends on** | P1-03 (and the P1-02 writer); the first pull request of P1-07.1 for pull requests 4 to 8 |
 | **Unblocks** | P1-05, P1-06, P1-08, P1-10.2, P1-16 (steps 1 to 4) |
@@ -158,7 +158,7 @@ A YAML format for agents (with references to use cases and owners by email), a d
 
 ## Progress notes
 
-The plan lands in ten pull requests, the fourth in three parts (the maintainer's decision of 2026-11-12) and the fifth in two (the maintainer's decision of 2026-11-17). The first agrees on the whole API before anything is built (step 1), so that the console and the CLI can work against it; the second brings the agents and their API, which P1-06 and P1-16 wait for. Each pull request brings the tests of its steps (step 12).
+The plan lands in ten pull requests, the fourth in three parts (the maintainer's decision of 2026-11-12), the fifth in two (the maintainer's decision of 2026-11-17) and the sixth in two (the review of 2026-11-26). The first agrees on the whole API before anything is built (step 1), so that the console and the CLI can work against it; the second brings the agents and their API, which P1-06 and P1-16 wait for. Each pull request brings the tests of its steps (step 12).
 
 | Pull request | Steps | Status |
 | --- | --- | --- |
@@ -170,7 +170,8 @@ The plan lands in ten pull requests, the fourth in three parts (the maintainer's
 | 4c. Lifecycle engine: the transitions White Tower makes | 5 for T7, T8, T11 and T12: the entry point for the transitions White Tower makes, where T12 skips drills, and T7 when an edit declares a harness; the active selector halts in every write of the state record, through P1-08's interface, stubbed; the shared form of the selector halts' advisory lock, with the key of `internal/govstate`, taken first in T1 and `editAgent`; `state_version` in `whitetower.agent.updated.v1` when a change concerns what enforcement points see ([design note](P1-08-kill-switch.md#progress-notes), sections 8, 13 and 14) | Done |
 | 5a. Reviews | 6, through P1-16's interface, stubbed; the sign-off's separation of duties in the inventory and in the database; the advisory committee's inbox item of a review that waits for its sign-off | Done |
 | 5b. The lifecycle guard job | 7, one agent per transaction; the reminders and their inbox items, in the owner's inbox and, past the due date, the advisory committee's | Done |
-| 6. Coverage, instances, search and export | 8, 9; ST-24, with cells that start after a `;` or with a tab or a carriage return; C3 through P1-08's interface, stubbed | Not started |
+| 6a. Coverage and instances | 8, through P1-08's interface for C3, stubbed: no agent reaches C3; `listAgentInstances`; the setting `inventory.coverage_period_days` and the table `instance_agent_decisions` (migration `00014`) | Done |
+| 6b. Search and export | 9; ST-24, with cells that start after a `;` or with a tab or a carriage return | Not started |
 | 7. Inbox and notifications | 10; the dismissal of items that ask for no action, each member their own copy (P1-17 step 4, DC-4) | Not started |
 | 8. Bulk import | 11, with its operation; at most 100 agents per transaction, one import at a time, each transaction taking the shared form of the selector halts' advisory lock first | Not started |
 
@@ -270,7 +271,7 @@ The maintainer accepted the design note of the halt path on 2026-10-20 ([P1-08's
 
 ### 2026-10-21: settings registered by P1-17
 
-On 2026-10-21 the maintainer decided that the settings get a plan of their own, [P1-17](P1-17-settings.md), with which each plan registers the keys it owns. P1-17 registers, on this plan's behalf and in `internal/inventory`, the five keys that the first migration seeds for it, with these rules (P1-17, step 6):
+On 2026-10-21 the maintainer decided that the settings get a plan of their own, [P1-17](P1-17-settings.md), with which each plan registers the keys it owns. P1-17 registers, on this plan's behalf and in `internal/inventory`, the five keys that the first migration seeds for it, and the key that pull request 6a seeds (migration `00014`), with these rules (P1-17, step 6):
 
 | Key | Rules | A change notifies the steering committee |
 | --- | --- | --- |
@@ -279,6 +280,7 @@ On 2026-10-21 the maintainer decided that the settings get a plan of their own, 
 | `lifecycle.review_grace_days` | 0 to 90 days | Yes |
 | `lifecycle.review_reminder_days` | 1 to 10 distinct numbers of days before the due date, each 1 to 365 | No |
 | `lifecycle.review_signoff_risk_tiers` | Distinct risk tiers, which include `high` and `critical` (step 6) | No |
+| `inventory.coverage_period_days` | 1 to 365 days (the maintainer's decision of 2026-11-30, pull request 6a) | Yes: a longer period overstates coverage |
 
 - No plan gave the bounds of the intervals, the grace period and the reminders, or said which of these keys notify the steering committee: the maintainer accepted those above on 2026-10-22.
 - So that the rule of `inventory.data_categories` holds at read committed, P1-17 pull request 1 makes the inventory read the setting `FOR SHARE` where it checks categories (`checkCategories`): a removal and a proposal or an edit that names the category then wait for each other rather than miss each other (P1-17, step 6).
@@ -564,3 +566,45 @@ A person who keeps only the user role after they were offered a transfer of an a
   - `TestARefusedTransitionTakesNoLock`, `TestARefusedChangeOfTheOwnersTakesNoLock` and `TestARefusedEditTakesNoLock`, on connections that wait at most 200 ms for a lock, as part 5a's `TestARefusedCompletionOrSignOffTakesNoLock`. While another session holds the agents' rows, and for the edit the selector halts' advisory lock in its exclusive form, every refused caller gets their refusal at once: another owner, an operator or the advisory committee without the permission, a token without the scope, a break-glass session, the recipient of a transfer in a break-glass session declining it, a service account, a delegate whom separation of duties refuses, and someone whom a transfer does not name. Each writer's allowed caller waits for the lock, and times out.
   - `TestWhoeverSeesOnlyActiveAgentsChangesNoOther`, on the same connections, while another session holds the agents' rows. On an agent that is not active, a user gets from each writer the refusal that an agent that does not exist gives, word for word: the edit, a transition, a reassignment, a new or a removed delegate, an offer, and the cancellation, acceptance and refusal of a transfer. On an active agent, they get the `forbidden` of before. The users whom `TestOwnersAndOperatorsEditAnAgent` and `TestOwnersAndOperatorsManageTheDelegates` refused on a draft now get `not_found`.
   - `TestABreakGlassSessionDeclinesNoTransfer` (ST-20): the recipient in a break-glass session declines nothing, and the transfer stays pending.
+
+### 2026-11-30: coverage levels and instances (PR 6a)
+
+**Pull request 6 in two parts.** Steps 8 and 9 together are too big for one reviewable part, which AGENTS.md puts at about 800 changed lines without generated code. As the review of 2026-11-26 proposed, part 6a builds the coverage levels and the instances (step 8), and part 6b the filters, the text search and the export (step 9 and ST-24), from `main` once 6a is merged. Rows 6a and 6b of the table above replace row 6.
+
+**Decisions of 2026-11-30.** The agent of part 6a stopped before writing code on the points that its brief asked it to ask about:
+
+| Question | Decided by | Decision |
+| --- | --- | --- |
+| Where the period lives: the requirements say "the configured period (default 90 days)", and no setting, configuration field or plan held it | The maintainer | A setting, `inventory.coverage_period_days`, which migration `00014` seeds with 90. Its rules are 1 to 365 days, and a change notifies the steering committee, since a longer period overstates coverage. One period serves C1, C2 and C3, and the inventory passes its start to P1-08's interface |
+| Where C2 reads the decisions: only the audit log records them, stamped with the database's clock at ingestion and with the module's clock in the event | The maintainer | A table of its own, `instance_agent_decisions`: one row per instance and agent, with `last_decision_at`. P1-07 writes it when it accepts decision events, from `clock.Clock`, at most once a minute per pair, and never in the transaction of a state or a halt acknowledgement. It stands apart from `instance_agents`, whose rows state acknowledgements update and the spread of blocks reads, so that decisions never wait for those rows, nor make them wait (NFR-03, NFR-24). Nothing writes it before P1-07 |
+| How the levels combine | The maintainer | An agent is at the highest level whose own facts hold, not at the top of a ladder that needs every level below it. CAT-08 and the architecture call C0 and C1 the agents without an enforcement point, and an enforcement point that serves as a gateway authenticates as its module: an agent that it governs may have no credential of its own, so under a ladder it would be at C0, where P1-16 accepts declared tooling |
+| The description of `CoverageLevel`, which said that C3 means a halt or a drill "confirmed within the configured period" | The review | It follows section 7 of the [design note](P1-08-kill-switch.md#progress-notes): per agent, from its expected pairs, each acknowledged within its target. The schema does not change, and the generated code changed in its comments only |
+
+**What part 6a builds:**
+
+- **The levels** (INV-08), on the application's clock, within the period that starts `inventory.coverage_period_days` days of 24 hours before it:
+
+  | Level | Its facts | Where they are recorded |
+  | --- | --- | --- |
+  | C1 | An active credential of the agent's own, not expired, used within the period | `machine_credentials`: `agent_id`, `status`, `expires_at` and `last_used_at`, which P1-05 writes |
+  | C2 | An instance that serves the agent, connected now, of an approved module whose capabilities include `enforcement-point`, which reported decisions on the agent within the period, as that same pair | `instance_agents`, `module_instances` and `modules`, and `instance_agent_decisions`, which P1-07 writes |
+  | C3 | A halt or a drill issued within the period covered the agent, which had at least one expected pair of instance and agent, each acknowledged within its target | P1-08's interface, `inventory.HaltCoverage`, from the pairs, never from a halt's status. `cmd/whitetower/main.go` wires `inventory.NoHaltCoverage`, which answers that none did, so no agent reaches C3 |
+
+- **Where the levels show.** `getAgent` and `listAgents` show each agent's level, and so does every change that returns the agent (`proposeAgent`, `editAgent`, `transitionAgent` and `reassignAgentOwner`), read once it has committed. A change never computes a level in its transaction, so a setting outside its rules never rolls a change back, and the lifecycle guard never reads it. The lists of what belongs to an agent (its history, owners, reviews and instances) refuse whoever may not see it without computing its level.
+- **Cost.** The levels of a page come from the same queries whatever its size: the setting, one query for the facts of C1 and C2 over the page's IDs, and one question to P1-08's interface with the whole page. They read without a lock, in a transaction of their own, and wait for nothing. The index of `instance_agent_decisions` by agent and the index `machine_credentials_key_id` serve them.
+- **The setting** is read at use and checked against its rules, as the `lifecycle.review_*` settings are: a value outside 1 to 365 days fails the read, and no default stands in for it, so that a broken setting never makes an agent look more governed than it is.
+- **One function for the other domains,** `Inventory.Coverage`, which reads an agent's level: P1-16 accepts declared tooling with it only below C2 (CAT-08). It checks no caller, as `IsOwner` does, and refuses an agent that does not exist with `not_found`.
+- **`listAgentInstances`** (`Inventory.Instances`): the module instances that serve the agent (`instance_agents`), the latest connection first, then by ID, a page at a time, with the members of `Instance` only: the module's ID and slug, the instance's key, versions, host, status and times, and the bundle and state versions that it applies of the agent. Whoever may not see the agent gets, through `visible`, the `not_found` of an agent that does not exist, word for word.
+- **Migration `00014`**: the seed of the setting, and the table `instance_agent_decisions`, with its primary key on the pair, its foreign keys to `module_instances` and `agents`, an index by agent, and `SELECT`, `INSERT` and `UPDATE` for the runtime role, since nothing deletes a row. The domain model shows both, and P1-07.1's step 7 says how P1-07 writes the table.
+
+**Tests:** each level reached and lost, the highest whose facts hold, C2 without a credential and C3 with its enforcement point lost since; each fact one second inside the period and one second outside it, on the fake clock, and inside again once the setting grows; a credential revoked, expired, never used, or of a module whose ID is the agent's, and an enforcement point disconnected, lost, of a module pending or revoked, of a runtime-control module, without decisions, or whose decisions are about an agent that it does not serve, each of which leaves the agent at C0; C3 out of reach through the stub, while a test double of P1-08's interface lifts the same agent to C3; one question to that interface for a page of three agents; the level of an agent that does not exist; each setting outside its rules, which fails `Get`, `List` and `Coverage` while the guard still suspends an agent; the instances' order, ties, pages and members; the user role refused a draft's instances word for word as a missing agent's, and its owner, the advisory committee and an operator served; and the same through the API, with the members of `InstanceList` only, a bad cursor, a token without `inventory.view`, and the level that a credential gives in `getAgent` and `listAgents`.
+
+**Differences from the plan:** step 8 asks of C1 "an active credential used recently". "Recently" reads as within the period, so that one period serves the three levels (the maintainer's decision of 2026-11-30).
+
+**Follow-ups:**
+
+- P1-05 writes `machine_credentials.last_used_at` from `clock.Clock`. Workload identity (AID-07) records no use, so an agent that authenticates only that way never reaches C1 through it.
+- P1-07 writes `instance_agent_decisions` when it accepts decision events (P1-07.1, step 7); until then, no agent reaches C2.
+- P1-08 implements `inventory.HaltCoverage` and wires it in place of `NoHaltCoverage`.
+- P1-17 registers `inventory.coverage_period_days` with its rules (the note of 2026-10-21).
+- Part 6b: the filters, among them coverage, which `listAgents` answers with `not_implemented` until then.

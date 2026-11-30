@@ -42,7 +42,8 @@ type Agent struct {
 	// agent, whatever its lifecycle state.
 	Halted bool
 	// Coverage is how deeply White Tower governs the agent, C0 to C3
-	// (INV-08).
+	// (INV-08). The reads set it, and so does what a change returns; it is
+	// empty in the agents that a change reads in its transaction.
 	Coverage      string
 	Harness       *Harness
 	Labels        map[string]string
@@ -253,11 +254,26 @@ func (inv *Inventory) Propose(ctx context.Context, caller auth.Principal, in New
 	if err != nil {
 		return nil, err
 	}
-	return inv.load(ctx, inventorydb.New(inv.db), id)
+	return inv.read(ctx, id)
 }
 
-// Get returns an agent. Whoever may see only active agents finds no other.
+// Get returns an agent, with its coverage level. Whoever may see only active
+// agents finds no other.
 func (inv *Inventory) Get(ctx context.Context, caller auth.Principal, id uuid.UUID) (*Agent, error) {
+	a, err := inv.find(ctx, caller, id)
+	if err != nil {
+		return nil, err
+	}
+	if err := inv.cover(ctx, a); err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
+// find returns an agent that the caller may see, without its coverage level:
+// the lists of what belongs to an agent read it only to refuse whoever may
+// not see the agent, as Get refuses them.
+func (inv *Inventory) find(ctx context.Context, caller auth.Principal, id uuid.UUID) (*Agent, error) {
 	a, err := inv.load(ctx, inventorydb.New(inv.db), id)
 	if err != nil {
 		return nil, err
@@ -268,9 +284,22 @@ func (inv *Inventory) Get(ctx context.Context, caller auth.Principal, id uuid.UU
 	return a, nil
 }
 
+// read returns an agent with its coverage level, as a change returns it once
+// it has committed.
+func (inv *Inventory) read(ctx context.Context, id uuid.UUID) (*Agent, error) {
+	a, err := inv.load(ctx, inventorydb.New(inv.db), id)
+	if err != nil {
+		return nil, err
+	}
+	if err := inv.cover(ctx, a); err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
 // List returns a page of at most size agents, by slug, after the slug given,
-// and whether more follow. Whoever may see only active agents sees only
-// those.
+// with their coverage levels, and whether more follow. Whoever may see only
+// active agents sees only those.
 func (inv *Inventory) List(ctx context.Context, caller auth.Principal, after string, size int) ([]Agent, bool, error) {
 	if size < 1 || size > maxPage {
 		return nil, false, fmt.Errorf("a page of %d agents: want 1 to %d", size, maxPage)
@@ -293,7 +322,17 @@ func (inv *Inventory) List(ctx context.Context, caller auth.Principal, after str
 		rows = rows[:size]
 	}
 	agents, err := inv.assemble(ctx, q, rows)
-	return agents, more, err
+	if err != nil {
+		return nil, false, err
+	}
+	page := make([]*Agent, len(agents))
+	for i := range agents {
+		page[i] = &agents[i]
+	}
+	if err := inv.cover(ctx, page...); err != nil {
+		return nil, false, err
+	}
+	return agents, more, nil
 }
 
 // Edit changes an agent's metadata (INV-01), if it is still at the version
@@ -414,7 +453,7 @@ func (inv *Inventory) Edit(ctx context.Context, caller auth.Principal, id uuid.U
 	if err != nil {
 		return nil, err
 	}
-	return inv.load(ctx, inventorydb.New(inv.db), id)
+	return inv.read(ctx, id)
 }
 
 // mayEdit refuses a change of the agent's metadata or of its delegates to a
@@ -650,11 +689,8 @@ func (inv *Inventory) assemble(ctx context.Context, q *inventorydb.Queries, rows
 			DeploymentLocation: deref(r.DeploymentLocation), Environments: r.Environments,
 			RiskTier: r.RiskTier, AIActClassification: r.AiActClassification,
 			DataCategories: r.DataCategories, UseCaseID: r.UseCaseID, LifecycleState: r.LifecycleState,
-			Halted: fleetHalted || slices.Contains(halted, r.ID),
-			// Step 8 computes coverage (pull request 6). Until P1-05, P1-07 and
-			// P1-08 record credentials, instances and drills, every agent is
-			// at C0.
-			Coverage: "C0", HaltMode: r.HaltMode, DrillEligible: r.DrillEligible,
+			Halted:   fleetHalted || slices.Contains(halted, r.ID),
+			HaltMode: r.HaltMode, DrillEligible: r.DrillEligible,
 			Delegates: []Person{}, CreatedBy: creatorOf[r.CreatedBy], CreatedAt: r.CreatedAt,
 			UpdatedAt: r.UpdatedAt, ActivatedAt: r.ActivatedAt, RetiredAt: r.RetiredAt, Version: r.Version,
 		}
