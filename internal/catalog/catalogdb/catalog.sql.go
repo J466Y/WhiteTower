@@ -12,6 +12,475 @@ import (
 	"github.com/google/uuid"
 )
 
+const approveModel = `-- name: ApproveModel :exec
+UPDATE whitetower.catalog_models
+SET status = 'approved', digest = $1, approved_by = $2::uuid,
+  approved_at = $3::timestamptz, version = version + 1
+WHERE id = $4
+`
+
+type ApproveModelParams struct {
+	Digest     *string
+	ApprovedBy uuid.UUID
+	ApprovedAt time.Time
+	ID         uuid.UUID
+}
+
+func (q *Queries) ApproveModel(ctx context.Context, arg ApproveModelParams) error {
+	_, err := q.db.Exec(ctx, approveModel,
+		arg.Digest,
+		arg.ApprovedBy,
+		arg.ApprovedAt,
+		arg.ID,
+	)
+	return err
+}
+
+const approveServer = `-- name: ApproveServer :exec
+UPDATE whitetower.catalog_servers
+SET status = 'approved', approved_by = $1::uuid, approved_at = $2::timestamptz,
+  version = version + 1
+WHERE id = $3
+`
+
+type ApproveServerParams struct {
+	ApprovedBy uuid.UUID
+	ApprovedAt time.Time
+	ID         uuid.UUID
+}
+
+func (q *Queries) ApproveServer(ctx context.Context, arg ApproveServerParams) error {
+	_, err := q.db.Exec(ctx, approveServer, arg.ApprovedBy, arg.ApprovedAt, arg.ID)
+	return err
+}
+
+const approveTools = `-- name: ApproveTools :exec
+UPDATE whitetower.catalog_tools t
+SET status = 'approved', definition_sha256 = a.definition_sha256, read_only = a.read_only,
+  destructive = a.destructive, open_world = a.open_world, approved_by = $1::uuid,
+  approved_at = $2::timestamptz, version = t.version + 1
+FROM (
+  SELECT unnest($3::uuid[]) AS id, unnest($4::bytea[]) AS definition_sha256,
+    unnest($5::boolean[]) AS read_only, unnest($6::boolean[]) AS destructive,
+    unnest($7::boolean[]) AS open_world
+) a
+WHERE t.id = a.id
+`
+
+type ApproveToolsParams struct {
+	ApprovedBy  uuid.UUID
+	ApprovedAt  time.Time
+	Ids         []uuid.UUID
+	Definitions [][]byte
+	ReadOnly    []bool
+	Destructive []bool
+	OpenWorld   []bool
+}
+
+// Approves tools, each with the definition it pins, none for a built-in tool,
+// and its classification.
+func (q *Queries) ApproveTools(ctx context.Context, arg ApproveToolsParams) error {
+	_, err := q.db.Exec(ctx, approveTools,
+		arg.ApprovedBy,
+		arg.ApprovedAt,
+		arg.Ids,
+		arg.Definitions,
+		arg.ReadOnly,
+		arg.Destructive,
+		arg.OpenWorld,
+	)
+	return err
+}
+
+const declineDefinitions = `-- name: DeclineDefinitions :many
+UPDATE whitetower.catalog_reported_definitions d
+SET declined_by = $1::uuid, declined_at = $2::timestamptz,
+  decline_reason = $3::text
+FROM whitetower.catalog_tools t
+WHERE t.id = d.tool_id AND d.approved_at IS NULL AND d.declined_at IS NULL
+  AND d.definition_sha256 IS DISTINCT FROM t.definition_sha256
+  AND ($4::uuid IS NOT NULL OR $5::uuid IS NOT NULL)
+  AND ($4::uuid IS NULL OR d.tool_id = $4::uuid)
+  AND ($6::bytea IS NULL OR d.definition_sha256 = $6::bytea)
+  AND ($5::uuid IS NULL OR d.first_agent_id = $5::uuid)
+RETURNING d.tool_id, d.definition_sha256
+`
+
+type DeclineDefinitionsParams struct {
+	DeclinedBy       uuid.UUID
+	DeclinedAt       time.Time
+	Reason           string
+	ToolID           *uuid.UUID
+	AgentID          *uuid.UUID
+	DefinitionSha256 []byte
+}
+
+type DeclineDefinitionsRow struct {
+	ToolID           uuid.UUID
+	DefinitionSha256 []byte
+}
+
+// Declines the reported definitions that wait for review: those of the tool
+// with this ID, that one alone when a hash is given, or those that this
+// agent's reports brought.
+func (q *Queries) DeclineDefinitions(ctx context.Context, arg DeclineDefinitionsParams) ([]DeclineDefinitionsRow, error) {
+	rows, err := q.db.Query(ctx, declineDefinitions,
+		arg.DeclinedBy,
+		arg.DeclinedAt,
+		arg.Reason,
+		arg.ToolID,
+		arg.AgentID,
+		arg.DefinitionSha256,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DeclineDefinitionsRow
+	for rows.Next() {
+		var i DeclineDefinitionsRow
+		if err := rows.Scan(&i.ToolID, &i.DefinitionSha256); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const declineDigests = `-- name: DeclineDigests :many
+UPDATE whitetower.catalog_reported_digests d
+SET declined_by = $1::uuid, declined_at = $2::timestamptz,
+  decline_reason = $3::text
+FROM whitetower.catalog_models m
+WHERE m.id = d.model_id AND d.approved_at IS NULL AND d.declined_at IS NULL AND d.digest IS DISTINCT FROM m.digest
+  AND ($4::uuid IS NOT NULL OR $5::uuid IS NOT NULL)
+  AND ($4::uuid IS NULL OR d.model_id = $4::uuid)
+  AND ($6::text IS NULL OR d.digest = $6::text)
+  AND ($5::uuid IS NULL OR d.first_agent_id = $5::uuid)
+RETURNING d.model_id, d.digest
+`
+
+type DeclineDigestsParams struct {
+	DeclinedBy uuid.UUID
+	DeclinedAt time.Time
+	Reason     string
+	ModelID    *uuid.UUID
+	AgentID    *uuid.UUID
+	Digest     *string
+}
+
+type DeclineDigestsRow struct {
+	ModelID uuid.UUID
+	Digest  string
+}
+
+// Declines the reported digests that wait for review, as DeclineDefinitions
+// does.
+func (q *Queries) DeclineDigests(ctx context.Context, arg DeclineDigestsParams) ([]DeclineDigestsRow, error) {
+	rows, err := q.db.Query(ctx, declineDigests,
+		arg.DeclinedBy,
+		arg.DeclinedAt,
+		arg.Reason,
+		arg.ModelID,
+		arg.AgentID,
+		arg.Digest,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DeclineDigestsRow
+	for rows.Next() {
+		var i DeclineDigestsRow
+		if err := rows.Scan(&i.ModelID, &i.Digest); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const declineModels = `-- name: DeclineModels :many
+UPDATE whitetower.catalog_models
+SET declined_by = $1::uuid, declined_at = $2::timestamptz,
+  decline_reason = $3::text, version = version + 1
+WHERE status = 'discovered' AND declined_at IS NULL
+  AND ($4::uuid IS NOT NULL OR $5::uuid IS NOT NULL)
+  AND ($4::uuid IS NULL OR id = $4::uuid)
+  AND ($5::uuid IS NULL OR first_agent_id = $5::uuid)
+RETURNING id, key, provider, endpoint, name, status, digest, flags, first_agent_id, first_seen_at, last_seen_at, version, approved_by, approved_at, declined_by, declined_at, decline_reason
+`
+
+type DeclineModelsParams struct {
+	DeclinedBy uuid.UUID
+	DeclinedAt time.Time
+	Reason     string
+	ID         *uuid.UUID
+	AgentID    *uuid.UUID
+}
+
+// Declines the discovered models that wait for review themselves, as
+// DeclineServers does.
+func (q *Queries) DeclineModels(ctx context.Context, arg DeclineModelsParams) ([]WhitetowerCatalogModel, error) {
+	rows, err := q.db.Query(ctx, declineModels,
+		arg.DeclinedBy,
+		arg.DeclinedAt,
+		arg.Reason,
+		arg.ID,
+		arg.AgentID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WhitetowerCatalogModel
+	for rows.Next() {
+		var i WhitetowerCatalogModel
+		if err := rows.Scan(
+			&i.ID,
+			&i.Key,
+			&i.Provider,
+			&i.Endpoint,
+			&i.Name,
+			&i.Status,
+			&i.Digest,
+			&i.Flags,
+			&i.FirstAgentID,
+			&i.FirstSeenAt,
+			&i.LastSeenAt,
+			&i.Version,
+			&i.ApprovedBy,
+			&i.ApprovedAt,
+			&i.DeclinedBy,
+			&i.DeclinedAt,
+			&i.DeclineReason,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const declineServers = `-- name: DeclineServers :many
+UPDATE whitetower.catalog_servers
+SET declined_by = $1::uuid, declined_at = $2::timestamptz,
+  decline_reason = $3::text, version = version + 1
+WHERE status = 'discovered' AND declined_at IS NULL
+  AND ($4::uuid IS NOT NULL OR $5::uuid IS NOT NULL)
+  AND ($4::uuid IS NULL OR id = $4::uuid)
+  AND ($5::uuid IS NULL OR first_agent_id = $5::uuid)
+RETURNING id, key, reference
+`
+
+type DeclineServersParams struct {
+	DeclinedBy uuid.UUID
+	DeclinedAt time.Time
+	Reason     string
+	ID         *uuid.UUID
+	AgentID    *uuid.UUID
+}
+
+type DeclineServersRow struct {
+	ID        uuid.UUID
+	Key       string
+	Reference string
+}
+
+// Declines the discovered servers that wait for review: the one with this ID,
+// or those that this agent's reports brought. One of the two is required, so
+// that no mistake declines the whole catalog.
+func (q *Queries) DeclineServers(ctx context.Context, arg DeclineServersParams) ([]DeclineServersRow, error) {
+	rows, err := q.db.Query(ctx, declineServers,
+		arg.DeclinedBy,
+		arg.DeclinedAt,
+		arg.Reason,
+		arg.ID,
+		arg.AgentID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DeclineServersRow
+	for rows.Next() {
+		var i DeclineServersRow
+		if err := rows.Scan(&i.ID, &i.Key, &i.Reference); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const declineTools = `-- name: DeclineTools :many
+UPDATE whitetower.catalog_tools
+SET declined_by = $1::uuid, declined_at = $2::timestamptz,
+  decline_reason = $3::text, version = version + 1
+WHERE status = 'discovered' AND declined_at IS NULL
+  AND ($4::uuid IS NOT NULL OR $5::uuid IS NOT NULL)
+  AND ($4::uuid IS NULL OR id = $4::uuid)
+  AND ($5::uuid IS NULL OR first_agent_id = $5::uuid)
+RETURNING id, key, kind, name, server_id, agent_id, provider, type, status, definition_sha256, first_agent_id, first_seen_at, last_seen_at, version, approved_by, approved_at, declined_by, declined_at, decline_reason, read_only, destructive, open_world
+`
+
+type DeclineToolsParams struct {
+	DeclinedBy uuid.UUID
+	DeclinedAt time.Time
+	Reason     string
+	ID         *uuid.UUID
+	AgentID    *uuid.UUID
+}
+
+// Declines the discovered tools that wait for review themselves, as
+// DeclineServers does.
+func (q *Queries) DeclineTools(ctx context.Context, arg DeclineToolsParams) ([]WhitetowerCatalogTool, error) {
+	rows, err := q.db.Query(ctx, declineTools,
+		arg.DeclinedBy,
+		arg.DeclinedAt,
+		arg.Reason,
+		arg.ID,
+		arg.AgentID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WhitetowerCatalogTool
+	for rows.Next() {
+		var i WhitetowerCatalogTool
+		if err := rows.Scan(
+			&i.ID,
+			&i.Key,
+			&i.Kind,
+			&i.Name,
+			&i.ServerID,
+			&i.AgentID,
+			&i.Provider,
+			&i.Type,
+			&i.Status,
+			&i.DefinitionSha256,
+			&i.FirstAgentID,
+			&i.FirstSeenAt,
+			&i.LastSeenAt,
+			&i.Version,
+			&i.ApprovedBy,
+			&i.ApprovedAt,
+			&i.DeclinedBy,
+			&i.DeclinedAt,
+			&i.DeclineReason,
+			&i.ReadOnly,
+			&i.Destructive,
+			&i.OpenWorld,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const definitionsForReview = `-- name: DefinitionsForReview :many
+SELECT d.tool_id, d.definition_sha256, (d.approved_at IS NOT NULL)::boolean AS approved,
+  (d.declined_at IS NOT NULL)::boolean AS declined, (s.definition_sha256 IS NOT NULL)::boolean AS stored
+FROM whitetower.catalog_reported_definitions d
+LEFT JOIN whitetower.catalog_tool_definitions s ON s.definition_sha256 = d.definition_sha256
+WHERE d.tool_id = ANY($1::uuid[])
+`
+
+type DefinitionsForReviewRow struct {
+	ToolID           uuid.UUID
+	DefinitionSha256 []byte
+	Approved         bool
+	Declined         bool
+	Stored           bool
+}
+
+// The definitions that reports brought for these tools: whether a reviewer
+// approved or declined each, and whether the core stores it.
+func (q *Queries) DefinitionsForReview(ctx context.Context, toolIds []uuid.UUID) ([]DefinitionsForReviewRow, error) {
+	rows, err := q.db.Query(ctx, definitionsForReview, toolIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DefinitionsForReviewRow
+	for rows.Next() {
+		var i DefinitionsForReviewRow
+		if err := rows.Scan(
+			&i.ToolID,
+			&i.DefinitionSha256,
+			&i.Approved,
+			&i.Declined,
+			&i.Stored,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deleteToolArguments = `-- name: DeleteToolArguments :exec
+DELETE FROM whitetower.catalog_tool_arguments WHERE tool_id = ANY($1::uuid[])
+`
+
+func (q *Queries) DeleteToolArguments(ctx context.Context, toolIds []uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteToolArguments, toolIds)
+	return err
+}
+
+const digestsForReview = `-- name: DigestsForReview :many
+SELECT digest, (approved_at IS NOT NULL)::boolean AS approved, (declined_at IS NOT NULL)::boolean AS declined
+FROM whitetower.catalog_reported_digests WHERE model_id = $1
+`
+
+type DigestsForReviewRow struct {
+	Digest   string
+	Approved bool
+	Declined bool
+}
+
+// The digests that runtimes reported for a model: whether a reviewer approved
+// or declined each.
+func (q *Queries) DigestsForReview(ctx context.Context, modelID uuid.UUID) ([]DigestsForReviewRow, error) {
+	rows, err := q.db.Query(ctx, digestsForReview, modelID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DigestsForReviewRow
+	for rows.Next() {
+		var i DigestsForReviewRow
+		if err := rows.Scan(&i.Digest, &i.Approved, &i.Declined); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getDefinition = `-- name: GetDefinition :one
 SELECT canonical FROM whitetower.catalog_tool_definitions WHERE definition_sha256 = $1
 `
@@ -151,22 +620,151 @@ func (q *Queries) InsertTool(ctx context.Context, arg InsertToolParams) (int64, 
 	return result.RowsAffected(), nil
 }
 
+const insertToolArguments = `-- name: InsertToolArguments :exec
+INSERT INTO whitetower.catalog_tool_arguments (tool_id, name, path, transform, type)
+SELECT unnest($1::uuid[]), unnest($2::text[]),
+  string_to_array(unnest($3::text[]), '.'), NULLIF(unnest($4::text[]), ''),
+  unnest($5::text[])
+`
+
+type InsertToolArgumentsParams struct {
+	ToolIds    []uuid.UUID
+	Names      []string
+	Paths      []string
+	Transforms []string
+	Types      []string
+}
+
+// Declares arguments, each path joined with ., which no property name of a
+// declared path holds, and each transform empty when it has none.
+func (q *Queries) InsertToolArguments(ctx context.Context, arg InsertToolArgumentsParams) error {
+	_, err := q.db.Exec(ctx, insertToolArguments,
+		arg.ToolIds,
+		arg.Names,
+		arg.Paths,
+		arg.Transforms,
+		arg.Types,
+	)
+	return err
+}
+
+const lastDefinitionDeclines = `-- name: LastDefinitionDeclines :many
+SELECT DISTINCT ON (d.tool_id) d.tool_id, d.definition_sha256, d.declined_by, d.declined_at, d.decline_reason,
+  p.display_name AS decliner_name, p.status AS decliner_status
+FROM whitetower.catalog_reported_definitions d
+JOIN whitetower.principals p ON p.id = d.declined_by
+WHERE d.tool_id = ANY($1::uuid[])
+ORDER BY d.tool_id, d.declined_at DESC, d.definition_sha256
+`
+
+type LastDefinitionDeclinesRow struct {
+	ToolID           uuid.UUID
+	DefinitionSha256 []byte
+	DeclinedBy       *uuid.UUID
+	DeclinedAt       *time.Time
+	DeclineReason    *string
+	DeclinerName     string
+	DeclinerStatus   string
+}
+
+// The last decline of a definition of each of these tools.
+func (q *Queries) LastDefinitionDeclines(ctx context.Context, toolIds []uuid.UUID) ([]LastDefinitionDeclinesRow, error) {
+	rows, err := q.db.Query(ctx, lastDefinitionDeclines, toolIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LastDefinitionDeclinesRow
+	for rows.Next() {
+		var i LastDefinitionDeclinesRow
+		if err := rows.Scan(
+			&i.ToolID,
+			&i.DefinitionSha256,
+			&i.DeclinedBy,
+			&i.DeclinedAt,
+			&i.DeclineReason,
+			&i.DeclinerName,
+			&i.DeclinerStatus,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lastDigestDeclines = `-- name: LastDigestDeclines :many
+SELECT DISTINCT ON (d.model_id) d.model_id, d.digest, d.declined_by, d.declined_at, d.decline_reason,
+  p.display_name AS decliner_name, p.status AS decliner_status
+FROM whitetower.catalog_reported_digests d
+JOIN whitetower.principals p ON p.id = d.declined_by
+WHERE d.model_id = ANY($1::uuid[])
+ORDER BY d.model_id, d.declined_at DESC, d.digest
+`
+
+type LastDigestDeclinesRow struct {
+	ModelID        uuid.UUID
+	Digest         string
+	DeclinedBy     *uuid.UUID
+	DeclinedAt     *time.Time
+	DeclineReason  *string
+	DeclinerName   string
+	DeclinerStatus string
+}
+
+// The last decline of a digest of each of these models.
+func (q *Queries) LastDigestDeclines(ctx context.Context, modelIds []uuid.UUID) ([]LastDigestDeclinesRow, error) {
+	rows, err := q.db.Query(ctx, lastDigestDeclines, modelIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LastDigestDeclinesRow
+	for rows.Next() {
+		var i LastDigestDeclinesRow
+		if err := rows.Scan(
+			&i.ModelID,
+			&i.Digest,
+			&i.DeclinedBy,
+			&i.DeclinedAt,
+			&i.DeclineReason,
+			&i.DeclinerName,
+			&i.DeclinerStatus,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listModels = `-- name: ListModels :many
 SELECT m.id, m.key, m.provider, m.endpoint, m.name, m.status, m.digest, m.flags, m.first_agent_id,
-  m.first_seen_at, m.last_seen_at, m.version, p.pending_digests::text[] AS pending_digests,
-  (m.status = 'discovered' OR cardinality(p.pending_digests) > 0)::boolean AS pending_review
+  m.first_seen_at, m.last_seen_at, m.version, m.approved_by, m.approved_at, ap.display_name AS approver_name,
+  ap.status AS approver_status, m.declined_by, m.declined_at, m.decline_reason, dp.display_name AS decliner_name,
+  dp.status AS decliner_status, p.pending_digests::text[] AS pending_digests,
+  ((m.status = 'discovered' AND m.declined_at IS NULL) OR cardinality(p.pending_digests) > 0)::boolean AS pending_review
 FROM whitetower.catalog_models m
 CROSS JOIN LATERAL (
   SELECT ARRAY(
     SELECT d.digest FROM whitetower.catalog_reported_digests d
-    WHERE d.model_id = m.id AND d.digest IS DISTINCT FROM m.digest
+    WHERE d.model_id = m.id AND d.approved_at IS NULL AND d.declined_at IS NULL AND d.digest IS DISTINCT FROM m.digest
     ORDER BY d.first_seen_at, d.digest
   ) AS pending_digests
 ) p
+LEFT JOIN whitetower.principals ap ON ap.id = m.approved_by
+LEFT JOIN whitetower.principals dp ON dp.id = m.declined_by
 WHERE ($1::uuid IS NULL OR m.id = $1::uuid)
   AND ($2::text[] IS NULL OR m.status = ANY($2::text[]))
   AND ($3::boolean IS NULL
-    OR (m.status = 'discovered' OR cardinality(p.pending_digests) > 0) = $3::boolean)
+    OR ((m.status = 'discovered' AND m.declined_at IS NULL) OR cardinality(p.pending_digests) > 0)
+      = $3::boolean)
   AND m.flags @> $4::text[]
   AND ($5::text IS NULL OR m.key = $5::text)
   AND ($6::text IS NULL OR m.provider = $6::text)
@@ -199,13 +797,23 @@ type ListModelsRow struct {
 	FirstSeenAt    time.Time
 	LastSeenAt     time.Time
 	Version        int64
+	ApprovedBy     *uuid.UUID
+	ApprovedAt     *time.Time
+	ApproverName   *string
+	ApproverStatus *string
+	DeclinedBy     *uuid.UUID
+	DeclinedAt     *time.Time
+	DeclineReason  *string
+	DeclinerName   *string
+	DeclinerStatus *string
 	PendingDigests []string
 	PendingReview  bool
 }
 
 // A page of models, by key, that match every filter given; with id, the
-// model with this ID. A model waits for review while it is discovered, or
-// while a reported digest that differs from its pinned one does.
+// model with this ID. A model waits for review while it is discovered and
+// not declined, or while a reported digest does that differs from its pinned
+// one and that no reviewer approved or declined.
 func (q *Queries) ListModels(ctx context.Context, arg ListModelsParams) ([]ListModelsRow, error) {
 	rows, err := q.db.Query(ctx, listModels,
 		arg.ID,
@@ -237,6 +845,15 @@ func (q *Queries) ListModels(ctx context.Context, arg ListModelsParams) ([]ListM
 			&i.FirstSeenAt,
 			&i.LastSeenAt,
 			&i.Version,
+			&i.ApprovedBy,
+			&i.ApprovedAt,
+			&i.ApproverName,
+			&i.ApproverStatus,
+			&i.DeclinedBy,
+			&i.DeclinedAt,
+			&i.DeclineReason,
+			&i.DeclinerName,
+			&i.DeclinerStatus,
 			&i.PendingDigests,
 			&i.PendingReview,
 		); err != nil {
@@ -252,16 +869,22 @@ func (q *Queries) ListModels(ctx context.Context, arg ListModelsParams) ([]ListM
 
 const listServers = `-- name: ListServers :many
 
-SELECT id, key, reference, transport, announced_name, announced_version, display_form, status, flags,
-  first_agent_id, first_seen_at, last_seen_at, version, (status = 'discovered')::boolean AS pending_review
-FROM whitetower.catalog_servers
-WHERE ($1::uuid IS NULL OR id = $1::uuid)
-  AND ($2::text[] IS NULL OR status = ANY($2::text[]))
-  AND ($3::boolean IS NULL OR (status = 'discovered') = $3::boolean)
-  AND flags @> $4::text[]
-  AND ($5::text IS NULL OR key = $5::text)
-  AND ($6::text IS NULL OR key > $6::text)
-ORDER BY key
+SELECT s.id, s.key, s.reference, s.transport, s.announced_name, s.announced_version, s.display_form, s.status,
+  s.flags, s.first_agent_id, s.first_seen_at, s.last_seen_at, s.version, s.approved_by, s.approved_at,
+  ap.display_name AS approver_name, ap.status AS approver_status, s.declined_by, s.declined_at, s.decline_reason,
+  dp.display_name AS decliner_name, dp.status AS decliner_status,
+  (s.status = 'discovered' AND s.declined_at IS NULL)::boolean AS pending_review
+FROM whitetower.catalog_servers s
+LEFT JOIN whitetower.principals ap ON ap.id = s.approved_by
+LEFT JOIN whitetower.principals dp ON dp.id = s.declined_by
+WHERE ($1::uuid IS NULL OR s.id = $1::uuid)
+  AND ($2::text[] IS NULL OR s.status = ANY($2::text[]))
+  AND ($3::boolean IS NULL
+    OR (s.status = 'discovered' AND s.declined_at IS NULL) = $3::boolean)
+  AND s.flags @> $4::text[]
+  AND ($5::text IS NULL OR s.key = $5::text)
+  AND ($6::text IS NULL OR s.key > $6::text)
+ORDER BY s.key
 LIMIT $7
 `
 
@@ -289,12 +912,22 @@ type ListServersRow struct {
 	FirstSeenAt      time.Time
 	LastSeenAt       time.Time
 	Version          int64
+	ApprovedBy       *uuid.UUID
+	ApprovedAt       *time.Time
+	ApproverName     *string
+	ApproverStatus   *string
+	DeclinedBy       *uuid.UUID
+	DeclinedAt       *time.Time
+	DeclineReason    *string
+	DeclinerName     *string
+	DeclinerStatus   *string
 	PendingReview    bool
 }
 
 // Reads ------------------------------------------------------------------------
 // A page of servers, by key, that match every filter given; with id, the
-// server with this ID. A server waits for review while it is discovered.
+// server with this ID. A server waits for review while it is discovered and
+// not declined.
 func (q *Queries) ListServers(ctx context.Context, arg ListServersParams) ([]ListServersRow, error) {
 	rows, err := q.db.Query(ctx, listServers,
 		arg.ID,
@@ -326,6 +959,15 @@ func (q *Queries) ListServers(ctx context.Context, arg ListServersParams) ([]Lis
 			&i.FirstSeenAt,
 			&i.LastSeenAt,
 			&i.Version,
+			&i.ApprovedBy,
+			&i.ApprovedAt,
+			&i.ApproverName,
+			&i.ApproverStatus,
+			&i.DeclinedBy,
+			&i.DeclinedAt,
+			&i.DeclineReason,
+			&i.DeclinerName,
+			&i.DeclinerStatus,
 			&i.PendingReview,
 		); err != nil {
 			return nil, err
@@ -340,20 +982,27 @@ func (q *Queries) ListServers(ctx context.Context, arg ListServersParams) ([]Lis
 
 const listTools = `-- name: ListTools :many
 SELECT t.id, t.key, t.kind, t.name, t.server_id, t.agent_id, t.provider, t.type, t.status, t.definition_sha256,
-  t.first_agent_id, t.first_seen_at, t.last_seen_at, t.version, p.pending_definitions::bytea[] AS pending_definitions,
-  (t.status = 'discovered' OR cardinality(p.pending_definitions) > 0)::boolean AS pending_review
+  t.first_agent_id, t.first_seen_at, t.last_seen_at, t.version, t.approved_by, t.approved_at,
+  ap.display_name AS approver_name, ap.status AS approver_status, t.declined_by, t.declined_at, t.decline_reason,
+  dp.display_name AS decliner_name, dp.status AS decliner_status, t.read_only, t.destructive, t.open_world,
+  p.pending_definitions::bytea[] AS pending_definitions,
+  ((t.status = 'discovered' AND t.declined_at IS NULL) OR cardinality(p.pending_definitions) > 0)::boolean AS pending_review
 FROM whitetower.catalog_tools t
 CROSS JOIN LATERAL (
   SELECT ARRAY(
     SELECT d.definition_sha256 FROM whitetower.catalog_reported_definitions d
-    WHERE d.tool_id = t.id AND d.definition_sha256 IS DISTINCT FROM t.definition_sha256
+    WHERE d.tool_id = t.id AND d.approved_at IS NULL AND d.declined_at IS NULL
+      AND d.definition_sha256 IS DISTINCT FROM t.definition_sha256
     ORDER BY d.first_seen_at, d.definition_sha256
   ) AS pending_definitions
 ) p
+LEFT JOIN whitetower.principals ap ON ap.id = t.approved_by
+LEFT JOIN whitetower.principals dp ON dp.id = t.declined_by
 WHERE ($1::uuid IS NULL OR t.id = $1::uuid)
   AND ($2::text[] IS NULL OR t.status = ANY($2::text[]))
   AND ($3::boolean IS NULL
-    OR (t.status = 'discovered' OR cardinality(p.pending_definitions) > 0) = $3::boolean)
+    OR ((t.status = 'discovered' AND t.declined_at IS NULL) OR cardinality(p.pending_definitions) > 0)
+      = $3::boolean)
   AND ($4::text IS NULL OR t.key = $4::text)
   AND ($5::uuid IS NULL OR t.server_id = $5::uuid)
   AND ($6::uuid IS NULL OR t.agent_id = $6::uuid)
@@ -391,13 +1040,26 @@ type ListToolsRow struct {
 	FirstSeenAt        time.Time
 	LastSeenAt         time.Time
 	Version            int64
+	ApprovedBy         *uuid.UUID
+	ApprovedAt         *time.Time
+	ApproverName       *string
+	ApproverStatus     *string
+	DeclinedBy         *uuid.UUID
+	DeclinedAt         *time.Time
+	DeclineReason      *string
+	DeclinerName       *string
+	DeclinerStatus     *string
+	ReadOnly           *bool
+	Destructive        *bool
+	OpenWorld          *bool
 	PendingDefinitions [][]byte
 	PendingReview      bool
 }
 
 // A page of tools, by key and ID, that match every filter given; with id,
-// the tool with this ID. A tool waits for review while it is discovered, or
-// while a reported definition that differs from its pinned one does.
+// the tool with this ID. A tool waits for review while it is discovered and
+// not declined, or while a reported definition does that differs from its
+// pinned one and that no reviewer approved or declined.
 func (q *Queries) ListTools(ctx context.Context, arg ListToolsParams) ([]ListToolsRow, error) {
 	rows, err := q.db.Query(ctx, listTools,
 		arg.ID,
@@ -433,6 +1095,18 @@ func (q *Queries) ListTools(ctx context.Context, arg ListToolsParams) ([]ListToo
 			&i.FirstSeenAt,
 			&i.LastSeenAt,
 			&i.Version,
+			&i.ApprovedBy,
+			&i.ApprovedAt,
+			&i.ApproverName,
+			&i.ApproverStatus,
+			&i.DeclinedBy,
+			&i.DeclinedAt,
+			&i.DeclineReason,
+			&i.DeclinerName,
+			&i.DeclinerStatus,
+			&i.ReadOnly,
+			&i.Destructive,
+			&i.OpenWorld,
 			&i.PendingDefinitions,
 			&i.PendingReview,
 		); err != nil {
@@ -444,6 +1118,163 @@ func (q *Queries) ListTools(ctx context.Context, arg ListToolsParams) ([]ListToo
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockModelForReview = `-- name: LockModelForReview :one
+SELECT id, key, provider, endpoint, name, status, digest, flags, first_agent_id, first_seen_at, last_seen_at, version, approved_by, approved_at, declined_by, declined_at, decline_reason FROM whitetower.catalog_models WHERE id = $1 FOR NO KEY UPDATE
+`
+
+func (q *Queries) LockModelForReview(ctx context.Context, id uuid.UUID) (WhitetowerCatalogModel, error) {
+	row := q.db.QueryRow(ctx, lockModelForReview, id)
+	var i WhitetowerCatalogModel
+	err := row.Scan(
+		&i.ID,
+		&i.Key,
+		&i.Provider,
+		&i.Endpoint,
+		&i.Name,
+		&i.Status,
+		&i.Digest,
+		&i.Flags,
+		&i.FirstAgentID,
+		&i.FirstSeenAt,
+		&i.LastSeenAt,
+		&i.Version,
+		&i.ApprovedBy,
+		&i.ApprovedAt,
+		&i.DeclinedBy,
+		&i.DeclinedAt,
+		&i.DeclineReason,
+	)
+	return i, err
+}
+
+const lockServerForReview = `-- name: LockServerForReview :one
+SELECT id, key, reference, transport, announced_name, announced_version, display_form, status, flags, first_agent_id, first_seen_at, last_seen_at, version, approved_by, approved_at, declined_by, declined_at, decline_reason FROM whitetower.catalog_servers WHERE id = $1 FOR NO KEY UPDATE
+`
+
+func (q *Queries) LockServerForReview(ctx context.Context, id uuid.UUID) (WhitetowerCatalogServer, error) {
+	row := q.db.QueryRow(ctx, lockServerForReview, id)
+	var i WhitetowerCatalogServer
+	err := row.Scan(
+		&i.ID,
+		&i.Key,
+		&i.Reference,
+		&i.Transport,
+		&i.AnnouncedName,
+		&i.AnnouncedVersion,
+		&i.DisplayForm,
+		&i.Status,
+		&i.Flags,
+		&i.FirstAgentID,
+		&i.FirstSeenAt,
+		&i.LastSeenAt,
+		&i.Version,
+		&i.ApprovedBy,
+		&i.ApprovedAt,
+		&i.DeclinedBy,
+		&i.DeclinedAt,
+		&i.DeclineReason,
+	)
+	return i, err
+}
+
+const lockToolsForReview = `-- name: LockToolsForReview :many
+SELECT id, key, kind, name, server_id, agent_id, provider, type, status, definition_sha256, first_agent_id, first_seen_at, last_seen_at, version, approved_by, approved_at, declined_by, declined_at, decline_reason, read_only, destructive, open_world FROM whitetower.catalog_tools WHERE id = ANY($1::uuid[]) ORDER BY id FOR NO KEY UPDATE
+`
+
+// Locks tools in the order of their IDs, so that two decisions on the same
+// tools never wait for each other in a cycle.
+func (q *Queries) LockToolsForReview(ctx context.Context, ids []uuid.UUID) ([]WhitetowerCatalogTool, error) {
+	rows, err := q.db.Query(ctx, lockToolsForReview, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WhitetowerCatalogTool
+	for rows.Next() {
+		var i WhitetowerCatalogTool
+		if err := rows.Scan(
+			&i.ID,
+			&i.Key,
+			&i.Kind,
+			&i.Name,
+			&i.ServerID,
+			&i.AgentID,
+			&i.Provider,
+			&i.Type,
+			&i.Status,
+			&i.DefinitionSha256,
+			&i.FirstAgentID,
+			&i.FirstSeenAt,
+			&i.LastSeenAt,
+			&i.Version,
+			&i.ApprovedBy,
+			&i.ApprovedAt,
+			&i.DeclinedBy,
+			&i.DeclinedAt,
+			&i.DeclineReason,
+			&i.ReadOnly,
+			&i.Destructive,
+			&i.OpenWorld,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markDefinitionsApproved = `-- name: MarkDefinitionsApproved :exec
+UPDATE whitetower.catalog_reported_definitions d
+SET approved_by = $1::uuid, approved_at = $2::timestamptz
+FROM (
+  SELECT unnest($3::uuid[]) AS tool_id, unnest($4::bytea[]) AS definition_sha256
+) a
+WHERE d.tool_id = a.tool_id AND d.definition_sha256 = a.definition_sha256
+`
+
+type MarkDefinitionsApprovedParams struct {
+	ApprovedBy  uuid.UUID
+	ApprovedAt  time.Time
+	ToolIds     []uuid.UUID
+	Definitions [][]byte
+}
+
+func (q *Queries) MarkDefinitionsApproved(ctx context.Context, arg MarkDefinitionsApprovedParams) error {
+	_, err := q.db.Exec(ctx, markDefinitionsApproved,
+		arg.ApprovedBy,
+		arg.ApprovedAt,
+		arg.ToolIds,
+		arg.Definitions,
+	)
+	return err
+}
+
+const markDigestApproved = `-- name: MarkDigestApproved :exec
+UPDATE whitetower.catalog_reported_digests
+SET approved_by = $1::uuid, approved_at = $2::timestamptz
+WHERE model_id = $3 AND digest = $4
+`
+
+type MarkDigestApprovedParams struct {
+	ApprovedBy uuid.UUID
+	ApprovedAt time.Time
+	ModelID    uuid.UUID
+	Digest     string
+}
+
+func (q *Queries) MarkDigestApproved(ctx context.Context, arg MarkDigestApprovedParams) error {
+	_, err := q.db.Exec(ctx, markDigestApproved,
+		arg.ApprovedBy,
+		arg.ApprovedAt,
+		arg.ModelID,
+		arg.Digest,
+	)
+	return err
 }
 
 const modelKeysFrom = `-- name: ModelKeysFrom :many
@@ -465,6 +1296,48 @@ func (q *Queries) ModelKeysFrom(ctx context.Context, prefix string) ([]string, e
 			return nil, err
 		}
 		items = append(items, key)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const modelsForReview = `-- name: ModelsForReview :many
+SELECT id, key, provider, endpoint, name, status, digest, flags, first_agent_id, first_seen_at, last_seen_at, version, approved_by, approved_at, declined_by, declined_at, decline_reason FROM whitetower.catalog_models WHERE id = ANY($1::uuid[]) ORDER BY id
+`
+
+func (q *Queries) ModelsForReview(ctx context.Context, ids []uuid.UUID) ([]WhitetowerCatalogModel, error) {
+	rows, err := q.db.Query(ctx, modelsForReview, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WhitetowerCatalogModel
+	for rows.Next() {
+		var i WhitetowerCatalogModel
+		if err := rows.Scan(
+			&i.ID,
+			&i.Key,
+			&i.Provider,
+			&i.Endpoint,
+			&i.Name,
+			&i.Status,
+			&i.Digest,
+			&i.Flags,
+			&i.FirstAgentID,
+			&i.FirstSeenAt,
+			&i.LastSeenAt,
+			&i.Version,
+			&i.ApprovedBy,
+			&i.ApprovedAt,
+			&i.DeclinedBy,
+			&i.DeclinedAt,
+			&i.DeclineReason,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -738,6 +1611,43 @@ func (q *Queries) SeeTools(ctx context.Context, arg SeeToolsParams) error {
 	return err
 }
 
+const serverForReview = `-- name: ServerForReview :one
+
+SELECT id, key, reference, transport, announced_name, announced_version, display_form, status, flags, first_agent_id, first_seen_at, last_seen_at, version, approved_by, approved_at, declined_by, declined_at, decline_reason FROM whitetower.catalog_servers WHERE id = $1
+`
+
+// The review -------------------------------------------------------------------
+// A decision reads what it decides on without a lock first, so that a request
+// it refuses takes none, then locks it and reads it again (the design of the
+// halt path, section 2). It locks FOR NO KEY UPDATE, so that the reports that
+// add definitions and digests, which only check that their entry exists, never
+// wait for it.
+func (q *Queries) ServerForReview(ctx context.Context, id uuid.UUID) (WhitetowerCatalogServer, error) {
+	row := q.db.QueryRow(ctx, serverForReview, id)
+	var i WhitetowerCatalogServer
+	err := row.Scan(
+		&i.ID,
+		&i.Key,
+		&i.Reference,
+		&i.Transport,
+		&i.AnnouncedName,
+		&i.AnnouncedVersion,
+		&i.DisplayForm,
+		&i.Status,
+		&i.Flags,
+		&i.FirstAgentID,
+		&i.FirstSeenAt,
+		&i.LastSeenAt,
+		&i.Version,
+		&i.ApprovedBy,
+		&i.ApprovedAt,
+		&i.DeclinedBy,
+		&i.DeclinedAt,
+		&i.DeclineReason,
+	)
+	return i, err
+}
+
 const serverKeysFrom = `-- name: ServerKeysFrom :many
 SELECT key FROM whitetower.catalog_servers WHERE key LIKE $1::text || '%'
 `
@@ -757,6 +1667,35 @@ func (q *Queries) ServerKeysFrom(ctx context.Context, prefix string) ([]string, 
 			return nil, err
 		}
 		items = append(items, key)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const serverReferences = `-- name: ServerReferences :many
+SELECT id, reference FROM whitetower.catalog_servers WHERE id = ANY($1::uuid[])
+`
+
+type ServerReferencesRow struct {
+	ID        uuid.UUID
+	Reference string
+}
+
+func (q *Queries) ServerReferences(ctx context.Context, ids []uuid.UUID) ([]ServerReferencesRow, error) {
+	rows, err := q.db.Query(ctx, serverReferences, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ServerReferencesRow
+	for rows.Next() {
+		var i ServerReferencesRow
+		if err := rows.Scan(&i.ID, &i.Reference); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -794,4 +1733,104 @@ func (q *Queries) ServersByReference(ctx context.Context, refs []string) ([]Serv
 		return nil, err
 	}
 	return items, nil
+}
+
+const toolArguments = `-- name: ToolArguments :many
+SELECT tool_id, name, path, transform, type FROM whitetower.catalog_tool_arguments
+WHERE tool_id = ANY($1::uuid[])
+ORDER BY tool_id, name
+`
+
+// The arguments that these tools declare, by tool and name.
+func (q *Queries) ToolArguments(ctx context.Context, toolIds []uuid.UUID) ([]WhitetowerCatalogToolArgument, error) {
+	rows, err := q.db.Query(ctx, toolArguments, toolIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WhitetowerCatalogToolArgument
+	for rows.Next() {
+		var i WhitetowerCatalogToolArgument
+		if err := rows.Scan(
+			&i.ToolID,
+			&i.Name,
+			&i.Path,
+			&i.Transform,
+			&i.Type,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const toolsForReview = `-- name: ToolsForReview :many
+SELECT id, key, kind, name, server_id, agent_id, provider, type, status, definition_sha256, first_agent_id, first_seen_at, last_seen_at, version, approved_by, approved_at, declined_by, declined_at, decline_reason, read_only, destructive, open_world FROM whitetower.catalog_tools WHERE id = ANY($1::uuid[]) ORDER BY id
+`
+
+func (q *Queries) ToolsForReview(ctx context.Context, ids []uuid.UUID) ([]WhitetowerCatalogTool, error) {
+	rows, err := q.db.Query(ctx, toolsForReview, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WhitetowerCatalogTool
+	for rows.Next() {
+		var i WhitetowerCatalogTool
+		if err := rows.Scan(
+			&i.ID,
+			&i.Key,
+			&i.Kind,
+			&i.Name,
+			&i.ServerID,
+			&i.AgentID,
+			&i.Provider,
+			&i.Type,
+			&i.Status,
+			&i.DefinitionSha256,
+			&i.FirstAgentID,
+			&i.FirstSeenAt,
+			&i.LastSeenAt,
+			&i.Version,
+			&i.ApprovedBy,
+			&i.ApprovedAt,
+			&i.DeclinedBy,
+			&i.DeclinedAt,
+			&i.DeclineReason,
+			&i.ReadOnly,
+			&i.Destructive,
+			&i.OpenWorld,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const touchModels = `-- name: TouchModels :exec
+UPDATE whitetower.catalog_models SET version = version + 1 WHERE id = ANY($1::uuid[])
+`
+
+// Moves the version of the models whose digests a decline changed.
+func (q *Queries) TouchModels(ctx context.Context, ids []uuid.UUID) error {
+	_, err := q.db.Exec(ctx, touchModels, ids)
+	return err
+}
+
+const touchTools = `-- name: TouchTools :exec
+UPDATE whitetower.catalog_tools SET version = version + 1 WHERE id = ANY($1::uuid[])
+`
+
+// Moves the version of the tools whose definitions a decline changed.
+func (q *Queries) TouchTools(ctx context.Context, ids []uuid.UUID) error {
+	_, err := q.db.Exec(ctx, touchTools, ids)
+	return err
 }

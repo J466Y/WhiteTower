@@ -3,3 +3,83 @@
 //   sqlc v1.31.1
 
 package catalogdb
+
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
+
+type WhitetowerCatalogModel struct {
+	ID            uuid.UUID
+	Key           string
+	Provider      string
+	Endpoint      string
+	Name          string
+	Status        string
+	Digest        *string
+	Flags         []string
+	FirstAgentID  uuid.UUID
+	FirstSeenAt   time.Time
+	LastSeenAt    time.Time
+	Version       int64
+	ApprovedBy    *uuid.UUID
+	ApprovedAt    *time.Time
+	DeclinedBy    *uuid.UUID
+	DeclinedAt    *time.Time
+	DeclineReason *string
+}
+
+type WhitetowerCatalogServer struct {
+	ID               uuid.UUID
+	Key              string
+	Reference        string
+	Transport        string
+	AnnouncedName    *string
+	AnnouncedVersion *string
+	DisplayForm      *string
+	Status           string
+	Flags            []string
+	FirstAgentID     uuid.UUID
+	FirstSeenAt      time.Time
+	LastSeenAt       time.Time
+	Version          int64
+	ApprovedBy       *uuid.UUID
+	ApprovedAt       *time.Time
+	DeclinedBy       *uuid.UUID
+	DeclinedAt       *time.Time
+	DeclineReason    *string
+}
+
+type WhitetowerCatalogTool struct {
+	ID               uuid.UUID
+	Key              string
+	Kind             string
+	Name             string
+	ServerID         *uuid.UUID
+	AgentID          *uuid.UUID
+	Provider         *string
+	Type             *string
+	Status           string
+	DefinitionSha256 []byte
+	FirstAgentID     uuid.UUID
+	FirstSeenAt      time.Time
+	LastSeenAt       time.Time
+	Version          int64
+	ApprovedBy       *uuid.UUID
+	ApprovedAt       *time.Time
+	DeclinedBy       *uuid.UUID
+	DeclinedAt       *time.Time
+	DeclineReason    *string
+	ReadOnly         *bool
+	Destructive      *bool
+	OpenWorld        *bool
+}
+
+type WhitetowerCatalogToolArgument struct {
+	ToolID    uuid.UUID
+	Name      string
+	Path      []string
+	Transform *string
+	Type      string
+}

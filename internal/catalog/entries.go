@@ -28,6 +28,39 @@ type Seen struct {
 	Last       time.Time
 }
 
+// Person is a principal that an entry names, as the principal is now.
+type Person struct {
+	ID          uuid.UUID
+	DisplayName string
+	Status      string
+}
+
+// Approval is who approved an entry last, and when.
+type Approval struct {
+	By Person
+	At time.Time
+}
+
+// Decline is a reviewer's last decline of an entry, or of one of its
+// definitions or digests, which then no longer waits for review.
+type Decline struct {
+	Reason string
+	By     Person
+	At     time.Time
+	// Definition and Digest are the declined definition hash or digest,
+	// both empty when the entry itself was declined.
+	Definition string
+	Digest     string
+}
+
+// Classification is the reviewer's classification of a tool, which policies
+// read (RFC-0002, section 5).
+type Classification struct {
+	ReadOnly    bool
+	Destructive bool
+	OpenWorld   bool
+}
+
 // Server is an MCP server of the catalog. Its reference, announced name and
 // version and display form were reported: untrusted text.
 type Server struct {
@@ -42,6 +75,10 @@ type Server struct {
 	PendingReview    bool
 	Flags            []string
 	Seen             Seen
+	// Approval is nil until the server is approved, and LastDecline until
+	// a reviewer declines it.
+	Approval    *Approval
+	LastDecline *Decline
 	// Version is the version of the server's row, which its ETag carries
 	// (API-03). Reports never change it.
 	Version int64
@@ -67,8 +104,14 @@ type Tool struct {
 	// pinned one, which wait for review.
 	PendingDefinitions []string
 	PendingReview      bool
-	Seen               Seen
-	Version            int64
+	// Classification is nil until the tool is approved, and Arguments are
+	// those that policies may see, by name.
+	Classification *Classification
+	Arguments      []Argument
+	Seen           Seen
+	Approval       *Approval
+	LastDecline    *Decline
+	Version        int64
 }
 
 // Model is a model of the catalog. Its endpoint and name were reported:
@@ -89,6 +132,8 @@ type Model struct {
 	PendingReview  bool
 	Flags          []string
 	Seen           Seen
+	Approval       *Approval
+	LastDecline    *Decline
 	Version        int64
 }
 
@@ -198,7 +243,8 @@ func (c *Catalog) ListTools(ctx context.Context, f ToolFilter, after *ToolPositi
 	if after != nil {
 		params.AfterKey, params.AfterID = &after.Key, &after.ID
 	}
-	rows, err := catalogdb.New(c.db).ListTools(ctx, params)
+	q := catalogdb.New(c.db)
+	rows, err := q.ListTools(ctx, params)
 	if err != nil {
 		return nil, false, fmt.Errorf("listing tools: %w", err)
 	}
@@ -207,20 +253,27 @@ func (c *Catalog) ListTools(ctx context.Context, f ToolFilter, after *ToolPositi
 		tools[i] = toolOf(rows[i])
 	}
 	tools, more := page(tools, size)
+	if err := addToolReviews(ctx, q, tools); err != nil {
+		return nil, false, err
+	}
 	return tools, more, nil
 }
 
 // GetTool returns a tool.
 func (c *Catalog) GetTool(ctx context.Context, id uuid.UUID) (*Tool, error) {
-	rows, err := catalogdb.New(c.db).ListTools(ctx, catalogdb.ListToolsParams{ID: &id, PageLimit: 1})
+	q := catalogdb.New(c.db)
+	rows, err := q.ListTools(ctx, catalogdb.ListToolsParams{ID: &id, PageLimit: 1})
 	if err != nil {
 		return nil, fmt.Errorf("reading a tool: %w", err)
 	}
 	if len(rows) == 0 {
 		return nil, refuse(NotFound, "no tool has this ID")
 	}
-	t := toolOf(rows[0])
-	return &t, nil
+	tools := []Tool{toolOf(rows[0])}
+	if err := addToolReviews(ctx, q, tools); err != nil {
+		return nil, err
+	}
+	return &tools[0], nil
 }
 
 // ListModels returns a page of at most size models that match the filter, by
@@ -233,7 +286,8 @@ func (c *Catalog) ListModels(ctx context.Context, f ModelFilter, after string, s
 	if err := firstError(f.check(), checkFlags(f.Flags)); err != nil {
 		return nil, false, err
 	}
-	rows, err := catalogdb.New(c.db).ListModels(ctx, catalogdb.ListModelsParams{
+	q := catalogdb.New(c.db)
+	rows, err := q.ListModels(ctx, catalogdb.ListModelsParams{
 		Statuses: f.Statuses, PendingReview: f.PendingReview, Flags: nonNil(f.Flags), Key: nonEmpty(f.Key),
 		Provider: nonEmpty(f.Provider), After: nonEmpty(after), PageLimit: limit,
 	})
@@ -245,20 +299,27 @@ func (c *Catalog) ListModels(ctx context.Context, f ModelFilter, after string, s
 		models[i] = modelOf(rows[i])
 	}
 	models, more := page(models, size)
+	if err := addDigestDeclines(ctx, q, models); err != nil {
+		return nil, false, err
+	}
 	return models, more, nil
 }
 
 // GetModel returns a model.
 func (c *Catalog) GetModel(ctx context.Context, id uuid.UUID) (*Model, error) {
-	rows, err := catalogdb.New(c.db).ListModels(ctx, catalogdb.ListModelsParams{ID: &id, Flags: []string{}, PageLimit: 1})
+	q := catalogdb.New(c.db)
+	rows, err := q.ListModels(ctx, catalogdb.ListModelsParams{ID: &id, Flags: []string{}, PageLimit: 1})
 	if err != nil {
 		return nil, fmt.Errorf("reading a model: %w", err)
 	}
 	if len(rows) == 0 {
 		return nil, refuse(NotFound, "no model has this ID")
 	}
-	m := modelOf(rows[0])
-	return &m, nil
+	models := []Model{modelOf(rows[0])}
+	if err := addDigestDeclines(ctx, q, models); err != nil {
+		return nil, err
+	}
+	return &models[0], nil
 }
 
 // Definition returns a stored tool definition: the bytes of its canonical
@@ -320,13 +381,91 @@ func page[T any](items []T, size int) ([]T, bool) {
 	return items, false
 }
 
+// addToolReviews adds to tools the arguments they declare, and the last
+// decline of one of their definitions when it is later than the tool's own.
+func addToolReviews(ctx context.Context, q *catalogdb.Queries, tools []Tool) error {
+	if len(tools) == 0 {
+		return nil
+	}
+	ids := make([]uuid.UUID, len(tools))
+	byID := make(map[uuid.UUID]*Tool, len(tools))
+	for i := range tools {
+		ids[i] = tools[i].ID
+		byID[tools[i].ID] = &tools[i]
+	}
+	args, err := q.ToolArguments(ctx, ids)
+	if err != nil {
+		return fmt.Errorf("reading the tools' arguments: %w", err)
+	}
+	for _, a := range args {
+		t := byID[a.ToolID]
+		t.Arguments = append(t.Arguments, Argument{Path: a.Path, Transform: value(a.Transform), Type: a.Type})
+	}
+	declines, err := q.LastDefinitionDeclines(ctx, ids)
+	if err != nil {
+		return fmt.Errorf("reading the declines of the tools' definitions: %w", err)
+	}
+	for _, d := range declines {
+		decline := declineOf(d.DeclinedBy, d.DeclinedAt, d.DeclineReason, &d.DeclinerName, &d.DeclinerStatus)
+		decline.Definition = hex.EncodeToString(d.DefinitionSha256)
+		if t := byID[d.ToolID]; t.LastDecline == nil || decline.At.After(t.LastDecline.At) {
+			t.LastDecline = decline
+		}
+	}
+	return nil
+}
+
+// addDigestDeclines adds to models the last decline of one of their digests,
+// when it is later than the model's own.
+func addDigestDeclines(ctx context.Context, q *catalogdb.Queries, models []Model) error {
+	if len(models) == 0 {
+		return nil
+	}
+	ids := make([]uuid.UUID, len(models))
+	byID := make(map[uuid.UUID]*Model, len(models))
+	for i := range models {
+		ids[i] = models[i].ID
+		byID[models[i].ID] = &models[i]
+	}
+	declines, err := q.LastDigestDeclines(ctx, ids)
+	if err != nil {
+		return fmt.Errorf("reading the declines of the models' digests: %w", err)
+	}
+	for _, d := range declines {
+		decline := declineOf(d.DeclinedBy, d.DeclinedAt, d.DeclineReason, &d.DeclinerName, &d.DeclinerStatus)
+		decline.Digest = d.Digest
+		if m := byID[d.ModelID]; m.LastDecline == nil || decline.At.After(m.LastDecline.At) {
+			m.LastDecline = decline
+		}
+	}
+	return nil
+}
+
+// approvalOf returns an approval from its columns, nil for none.
+func approvalOf(by *uuid.UUID, at *time.Time, name, status *string) *Approval {
+	if by == nil || at == nil {
+		return nil
+	}
+	return &Approval{By: Person{ID: *by, DisplayName: value(name), Status: value(status)}, At: *at}
+}
+
+// declineOf returns a decline from its columns, nil for none.
+func declineOf(by *uuid.UUID, at *time.Time, reason, name, status *string) *Decline {
+	if by == nil || at == nil {
+		return nil
+	}
+	return &Decline{Reason: value(reason), By: Person{ID: *by, DisplayName: value(name), Status: value(status)}, At: *at}
+}
+
 func serverOf(row catalogdb.ListServersRow) Server {
 	return Server{
 		ID: row.ID, Key: row.Key, Reference: row.Reference, Transport: row.Transport,
 		AnnouncedName: value(row.AnnouncedName), AnnouncedVersion: value(row.AnnouncedVersion),
 		DisplayForm: value(row.DisplayForm), Status: row.Status, PendingReview: row.PendingReview,
 		Flags: row.Flags, Seen: Seen{FirstAgent: row.FirstAgentID, First: row.FirstSeenAt, Last: row.LastSeenAt},
-		Version: row.Version,
+		Approval:    approvalOf(row.ApprovedBy, row.ApprovedAt, row.ApproverName, row.ApproverStatus),
+		LastDecline: declineOf(row.DeclinedBy, row.DeclinedAt, row.DeclineReason, row.DeclinerName, row.DeclinerStatus),
+		Version:     row.Version,
 	}
 }
 
@@ -335,8 +474,13 @@ func toolOf(row catalogdb.ListToolsRow) Tool {
 		ID: row.ID, Key: row.Key, Kind: row.Kind, Name: row.Name, Server: row.ServerID, Agent: row.AgentID,
 		Provider: value(row.Provider), Type: value(row.Type), Status: row.Status,
 		PendingDefinitions: make([]string, len(row.PendingDefinitions)), PendingReview: row.PendingReview,
-		Seen:    Seen{FirstAgent: row.FirstAgentID, First: row.FirstSeenAt, Last: row.LastSeenAt},
-		Version: row.Version,
+		Seen:        Seen{FirstAgent: row.FirstAgentID, First: row.FirstSeenAt, Last: row.LastSeenAt},
+		Approval:    approvalOf(row.ApprovedBy, row.ApprovedAt, row.ApproverName, row.ApproverStatus),
+		LastDecline: declineOf(row.DeclinedBy, row.DeclinedAt, row.DeclineReason, row.DeclinerName, row.DeclinerStatus),
+		Version:     row.Version,
+	}
+	if row.ReadOnly != nil && row.Destructive != nil && row.OpenWorld != nil {
+		t.Classification = &Classification{ReadOnly: *row.ReadOnly, Destructive: *row.Destructive, OpenWorld: *row.OpenWorld}
 	}
 	if row.DefinitionSha256 != nil {
 		t.Definition = hex.EncodeToString(row.DefinitionSha256)
@@ -352,6 +496,8 @@ func modelOf(row catalogdb.ListModelsRow) Model {
 		ID: row.ID, Key: row.Key, Provider: row.Provider, Endpoint: row.Endpoint, Name: row.Name, Status: row.Status,
 		Digest: value(row.Digest), PendingDigests: nonNil(row.PendingDigests), PendingReview: row.PendingReview,
 		Flags: row.Flags, Seen: Seen{FirstAgent: row.FirstAgentID, First: row.FirstSeenAt, Last: row.LastSeenAt},
-		Version: row.Version,
+		Approval:    approvalOf(row.ApprovedBy, row.ApprovedAt, row.ApproverName, row.ApproverStatus),
+		LastDecline: declineOf(row.DeclinedBy, row.DeclinedAt, row.DeclineReason, row.DeclinerName, row.DeclinerStatus),
+		Version:     row.Version,
 	}
 }

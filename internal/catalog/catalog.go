@@ -25,18 +25,22 @@ type Options struct {
 	Clock clock.Clock
 	// Writer records the audit event of every change.
 	Writer *audit.Writer
+	// Policies tells which declared arguments active policy versions read,
+	// which an approval must keep.
+	Policies Policies
 }
 
 // Catalog keeps the MCP servers, tools and models of the organization.
 type Catalog struct {
-	db     *db.DB
-	clk    clock.Clock
-	writer *audit.Writer
+	db       *db.DB
+	clk      clock.Clock
+	writer   *audit.Writer
+	policies Policies
 }
 
 // New returns the catalog.
 func New(opts Options) *Catalog {
-	return &Catalog{db: opts.DB, clk: opts.Clock, writer: opts.Writer}
+	return &Catalog{db: opts.DB, clk: opts.Clock, writer: opts.Writer, policies: opts.Policies}
 }
 
 // RefusalKind says why the catalog refuses a request, so that each API maps
@@ -51,6 +55,12 @@ const (
 	// Forbidden is a request that the caller may not make, such as a report
 	// about an agent outside the reporting instance's scope.
 	Forbidden
+	// Conflict is a request that the entry's state does not allow, such as
+	// the approval of a tool whose server is not approved.
+	Conflict
+	// Stale is a change of an entry that is no longer at the version the
+	// caller read.
+	Stale
 )
 
 // Refusal is a request that the catalog refuses. Its detail tells the caller

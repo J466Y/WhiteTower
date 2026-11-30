@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Catalog entries approved",
+  "description": "A person of the advisory committee approved MCP servers, tools or models, a new definition of a tool or a new digest of a model (RFC-0002, section 9; plan P1-16, step 2). An approval pins exactly what the reviewer named: a tool's definition hash, which a report brought and the core stores, or a model's digest, which its runtime reported. A tool also carries the reviewer's classification and the SHA-256 of the arguments declared for policies. Approving never enables anything for an agent (CAT-03). Entries are named by their keys and the SHA-256 of their references, never by a reference in clear, a description or a schema (NFR-20, CORE-11). An event lists at most 100 entries: an approval of a server with more tools records several.",
+  "type": "object",
+  "required": [
+    "actor",
+    "entries"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "actor": {
+      "description": "The reviewer, a person of the advisory committee.",
+      "$ref": "common.schema.json#/$defs/actor"
+    },
+    "entries": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "items": {
+        "$ref": "#/$defs/entry"
+      }
+    }
+  },
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "required": [
+        "type",
+        "key",
+        "reference_sha256"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": [
+            "server",
+            "tool",
+            "model"
+          ]
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "reference_sha256": {
+          "description": "The SHA-256 of the UTF-8 bytes of the string form of the entry's reference (contracts, section 4.10).",
+          "$ref": "common.schema.json#/$defs/sha256"
+        },
+        "agent_id": {
+          "description": "The agent of the agent's own tool (agent/<name>), whose key is unique only within it.",
+          "$ref": "common.schema.json#/$defs/uuid"
+        },
+        "definition": {
+          "description": "The tool's definition hash that the approval pins. A built-in tool has none.",
+          "$ref": "common.schema.json#/$defs/sha256"
+        },
+        "classification": {
+          "description": "The reviewer's classification of the tool, which policies read.",
+          "type": "object",
+          "required": [
+            "read_only",
+            "destructive",
+            "open_world"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "read_only": {
+              "type": "boolean"
+            },
+            "destructive": {
+              "type": "boolean"
+            },
+            "open_world": {
+              "type": "boolean"
+            }
+          }
+        },
+        "arguments_sha256": {
+          "description": "The SHA-256 of the canonical JSON (RFC 8785) of the arguments declared for policies: an array, ordered by name, of objects with the argument's name, path, transform when it has one, and type, as a catalog file lists them (contracts, section 7.7). It records what was declared without carrying a schema's property names.",
+          "$ref": "common.schema.json#/$defs/sha256"
+        },
+        "digest": {
+          "description": "The model's digest that the approval pins, when its runtime reported one.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[^\\x00-\\x1F\\x7F]+$"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "tool"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "classification",
+              "arguments_sha256"
+            ]
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "agent_id"
+                  ]
+                },
+                {
+                  "required": [
+                    "definition"
+                  ]
+                },
+                {
+                  "required": [
+                    "classification"
+                  ]
+                },
+                {
+                  "required": [
+                    "arguments_sha256"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "model"
+              }
+            }
+          },
+          "else": {
+            "not": {
+              "required": [
+                "digest"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "specversion": "1.0",
+  "id": "0192f1d0-3c5a-7e21-8a4b-000000000033",
+  "source": "/core",
+  "type": "whitetower.catalog.approved.v1",
+  "time": "2026-11-19T10:12:40.519Z",
+  "datacontenttype": "application/json",
+  "data": {
+    "actor": {
+      "type": "human",
+      "id": "0192f1c2-7a3b-7c4d-8e5f-0000000000a2"
+    },
+    "entries": [
+      {
+        "type": "server",
+        "key": "githubcopilot",
+        "reference_sha256": "ca602dd499edea084d35bd6584aea648dec2778e67b48e10ab008ae0c1d06284"
+      },
+      {
+        "type": "tool",
+        "key": "githubcopilot/create_issue",
+        "reference_sha256": "6598e1ecfcf6c42b8a35d3d8ea93bff1b44cd1c1d109b8e9464c1079165d4d54",
+        "definition": "f64633d2b1505e3498ea24dfe5be3533a047c391f51989b719dc7a2f013e6a85",
+        "classification": {
+          "read_only": false,
+          "destructive": false,
+          "open_world": true
+        },
+        "arguments_sha256": "e8ef1ab840269f04c047385c478319221d272ce0138b35f0f6e6c2778bacd6ea"
+      },
+      {
+        "type": "tool",
+        "key": "githubcopilot/list_issues",
+        "reference_sha256": "18b8028200e4015eb5a7d7a45bb04607f3f15c06b608f729b1eee199acd821c7",
+        "definition": "0f1e7a52d3c6b4a8e9f0718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6",
+        "classification": {
+          "read_only": true,
+          "destructive": false,
+          "open_world": true
+        },
+        "arguments_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    ]
+  }
+}

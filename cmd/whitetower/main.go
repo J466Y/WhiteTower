@@ -341,8 +341,10 @@ func serve(ctx context.Context, cfg config.Config, stdout io.Writer) error {
 		AuditLog:      auditLog,
 		Inventory:     inv,
 		// The tooling reports that fill the catalog arrive through the
-		// module API once plan P1-07 wires them (P1-16, pull request 3).
-		Catalog: catalog.New(catalog.Options{DB: database, Clock: clock.System, Writer: writer}),
+		// module API once plan P1-07 wires them (P1-16, pull request 3). No
+		// policy reads declared arguments until plan P1-06 implements
+		// catalog.Policies.
+		Catalog: catalog.New(catalog.Options{DB: database, Clock: clock.System, Writer: writer, Policies: catalog.NoPolicies{}}),
 	})
 	drain := server.NewDrain()
 	ready := health.NewReadiness(logger)

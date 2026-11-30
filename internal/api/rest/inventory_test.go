@@ -101,9 +101,7 @@ func ifMatch(etag string) http.Header { return http.Header{"If-Match": []string{
 // not built yet. The pull request that builds one removes it from here.
 var unbuilt = []string{
 	"exportAgents", "listAgentInstances", "listInboxItems",
-	// P1-16: the catalog, its blocks and usage rules, and agents' tooling.
-	"approveCatalogServer", "declineCatalogServer", "approveCatalogTool", "declineCatalogTool",
-	"approveCatalogModel", "declineCatalogModel", "declinePendingFromAgent",
+	// P1-16: the catalog's blocks and usage rules, and agents' tooling.
 	"listCatalogBlocks", "issueCatalogBlock", "getCatalogBlock",
 	"requestCatalogUnblock", "approveCatalogUnblock", "declineCatalogUnblock", "compileUsageRules",
 	"listAgentTooling", "disableAgentTooling", "listAgentToolingRequests", "requestAgentTooling",

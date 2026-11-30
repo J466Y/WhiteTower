@@ -1,0 +1,41 @@
+{
+  "specversion": "1.0",
+  "id": "0192f1d0-3c5a-7e21-8a4b-000000000034",
+  "source": "/core",
+  "type": "whitetower.catalog.declined.v1",
+  "time": "2026-11-19T10:31:07.846Z",
+  "datacontenttype": "application/json",
+  "data": {
+    "actor": {
+      "type": "human",
+      "id": "0192f1c2-7a3b-7c4d-8e5f-0000000000a2"
+    },
+    "reason": "The agent reports tooling that its use case does not need.",
+    "agent_id": "0192f1c2-7a3b-7c4d-8e5f-000000000001",
+    "entries": [
+      {
+        "type": "server",
+        "key": "acme-files",
+        "reference_sha256": "695a4b537cf61380dc0565957925db451562fbda8ba3172b4703553e6de2da4e"
+      },
+      {
+        "type": "tool",
+        "key": "agent/send_email",
+        "reference_sha256": "6d0893badcfaba13ed9c219bad4b1dca3542a8513d0f0833259eb8d11b7020d3",
+        "agent_id": "0192f1c2-7a3b-7c4d-8e5f-000000000001"
+      },
+      {
+        "type": "tool",
+        "key": "githubcopilot/create_issue",
+        "reference_sha256": "6598e1ecfcf6c42b8a35d3d8ea93bff1b44cd1c1d109b8e9464c1079165d4d54",
+        "definition": "e71fde374b25e346cb098590061c14f3dfb00894540652db541c1ca162165413"
+      },
+      {
+        "type": "model",
+        "key": "gpu-01/llama3.1-8b",
+        "reference_sha256": "21e3dade3b94e44fc4387d76150524e620a6613820fa7266863c9188a95275c1",
+        "digest": "365c0bd3c000a25d28ddbf732fe1c6add414de7275464c4e4d1c3b5fcb5d8ad1"
+      }
+    ]
+  }
+}
