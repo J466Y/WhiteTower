@@ -43,6 +43,9 @@ type Options struct {
 	SelectorHalts SelectorHalts
 	// Tooling lists the candidates to disable that an agent's review shows.
 	Tooling Tooling
+	// HaltCoverage tells which agents a halt or a drill covered, which
+	// coverage C3 needs.
+	HaltCoverage HaltCoverage
 	// RoleMapping maps IdP groups to roles, as the authentication does: it
 	// tells who holds the owner role, which owning an agent needs.
 	RoleMapping map[string]string
@@ -58,6 +61,7 @@ type Inventory struct {
 	policies    AgentPolicies
 	halts       SelectorHalts
 	tooling     Tooling
+	stoppable   HaltCoverage
 	roleMapping map[string]string
 }
 
@@ -72,6 +76,7 @@ func New(opts Options) *Inventory {
 		policies:    opts.Policies,
 		halts:       opts.SelectorHalts,
 		tooling:     opts.Tooling,
+		stoppable:   opts.HaltCoverage,
 		roleMapping: opts.RoleMapping,
 	}
 }

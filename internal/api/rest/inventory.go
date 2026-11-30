@@ -39,6 +39,10 @@ type (
 		DueAt time.Time `json:"dueAt"`
 		ID    uuid.UUID `json:"id"`
 	}
+	instancePosition struct {
+		ConnectedAt time.Time `json:"connectedAt"`
+		ID          uuid.UUID `json:"id"`
+	}
 )
 
 // inventoryCaller returns the principal that the middleware authenticated,
@@ -317,10 +321,56 @@ func (s Server) TransitionAgent(ctx context.Context, request gen.TransitionAgent
 	return gen.TransitionAgent200JSONResponse{Body: agentOf(a), Headers: gen.TransitionAgent200ResponseHeaders{ETag: ETag(a.Version)}}, nil
 }
 
-// ListAgentInstances lists the module instances that serve an agent (P1-04,
-// step 8).
-func (Server) ListAgentInstances(context.Context, gen.ListAgentInstancesRequestObject) (gen.ListAgentInstancesResponseObject, error) {
-	return nil, notBuilt()
+// ListAgentInstances lists the module instances that serve an agent, the
+// latest connection first (P1-04, step 8).
+func (s Server) ListAgentInstances(ctx context.Context, request gen.ListAgentInstancesRequestObject) (gen.ListAgentInstancesResponseObject, error) {
+	p, err := s.inventoryCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	size, err := PageSize(request.Params.Limit)
+	if err != nil {
+		return nil, err
+	}
+	var before *inventory.InstancePosition
+	if request.Params.Cursor != nil {
+		var pos instancePosition
+		if err := DecodeCursor(*request.Params.Cursor, &pos); err != nil {
+			return nil, err
+		}
+		before = &inventory.InstancePosition{ConnectedAt: pos.ConnectedAt, ID: pos.ID}
+	}
+	instances, more, err := s.inventory.Instances(ctx, *p, request.Id, before, size)
+	if err != nil {
+		return nil, inventoryError(err)
+	}
+	res := gen.ListAgentInstances200JSONResponse{Instances: make([]gen.Instance, len(instances))}
+	for i, in := range instances {
+		res.Instances[i] = gen.Instance{
+			Id:                   in.ID,
+			ModuleId:             in.ModuleID,
+			ModuleSlug:           in.ModuleSlug,
+			InstanceKey:          in.InstanceKey,
+			ModuleVersion:        in.ModuleVersion,
+			ContractVersion:      in.ContractVersion,
+			Host:                 optionalText(in.Host),
+			Status:               gen.InstanceStatus(in.Status),
+			ConnectedAt:          in.ConnectedAt,
+			LastSeenAt:           in.LastSeenAt,
+			DisconnectedAt:       in.DisconnectedAt,
+			ActiveBundleVersion:  in.ActiveBundleVersion,
+			ObservedStateVersion: in.ObservedStateVersion,
+		}
+	}
+	if more {
+		last := instances[len(instances)-1]
+		next, err := EncodeCursor(instancePosition{ConnectedAt: last.ConnectedAt, ID: last.ID})
+		if err != nil {
+			return nil, err
+		}
+		res.NextCursor = &next
+	}
+	return res, nil
 }
 
 // ListAgentOwners lists an agent's owner assignments, current ones first,

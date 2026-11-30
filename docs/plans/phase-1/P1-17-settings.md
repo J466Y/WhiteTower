@@ -137,7 +137,7 @@ Some changes must reach state outside the `settings` table: after a change of `k
 
 ### 6. The seeded keys
 
-The first migration seeds eight keys (`00001_init.sql`). This plan registers P1-04's five seeded keys, which need no effect, on its behalf and in its package, with the rules its plan gives. Where it gave none, the bounds below are the ones the maintainer accepted on 2026-10-22.
+The first migration seeds eight keys (`00001_init.sql`). This plan registers P1-04's five seeded keys, which need no effect, on its behalf and in its package, with the rules its plan gives, and the key that P1-04 pull request 6a seeds (`00014_coverage.sql`). Where its plan gave none, the bounds below are the ones the maintainer accepted on 2026-10-22.
 
 | Key | Owner | Default | Rules | Notifies |
 | --- | --- | --- | --- | --- |
@@ -146,10 +146,11 @@ The first migration seeds eight keys (`00001_init.sql`). This plan registers P1-
 | `lifecycle.review_grace_days` | `inventory` (P1-04) | 14 | 0 to 90 days | Yes: a longer grace period delays the automatic suspension (INV-05) |
 | `lifecycle.review_reminder_days` | `inventory` (P1-04) | 30, 7 and 1 | 1 to 10 distinct numbers of days before the due date, each 1 to 365 | No |
 | `lifecycle.review_signoff_risk_tiers` | `inventory` (P1-04) | High and critical | Distinct risk tiers, which include `high` and `critical`, whose reviews P1-04 step 6 and the permission matrix give an advisory sign-off; `low` and `medium` can be added | No: `high` and `critical` always stay, so no change removes a sign-off that P1-04 step 6 and the permission matrix require |
+| `inventory.coverage_period_days` | `inventory` (P1-04) | 90 | 1 to 365 days, within which a credential's use, an enforcement point's decisions and a halt or a drill count for coverage C1, C2 and C3 (INV-08; the maintainer's decision of 2026-11-30) | Yes: a longer period overstates coverage |
 
 **A removed category is never written.** At read committed, a change that removes a category and a proposal or an edit that names it would miss each other: the validator counts, in the change's transaction, the agents and use cases that name the category, while the inventory reads the setting with a plain `SELECT` where it checks categories (`checkCategories`). Pull request 1 therefore makes the inventory read the setting `FOR SHARE` there, in proposals, new use cases and edits of the categories of agents and use cases, before the transaction takes its governance state version (`StateVersions.Next`), as [P1-08's design note](P1-08-kill-switch.md#progress-notes) asks of every row lock (section 2). A removal then waits for the proposals and edits under way, and they wait for it and read the new value.
 
-None of these keys needs an effect. A review stores its due date, the end of its grace period and whether it needs a sign-off when it is scheduled (`reviews.due_at`, `grace_ends_at` and `signoff_required`), so a change of the interval, the grace period or the sign-off tiers applies to the reviews scheduled after it; the reminders and the categories are read at use. Nothing reads the four `lifecycle.review_*` keys before P1-04 pull request 5, which builds the reviews and the guard job and reads them at use; it may tighten these rules in their registration.
+None of these keys needs an effect. The coverage period is read at use, by every read of a coverage level. A review stores its due date, the end of its grace period and whether it needs a sign-off when it is scheduled (`reviews.due_at`, `grace_ends_at` and `signoff_required`), so a change of the interval, the grace period or the sign-off tiers applies to the reviews scheduled after it; the reminders and the categories are read at use. Nothing reads the four `lifecycle.review_*` keys before P1-04 pull request 5, which builds the reviews and the guard job and reads them at use; it may tighten these rules in their registration.
 
 The other seeded keys stay read-only:
 
