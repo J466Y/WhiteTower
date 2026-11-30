@@ -167,7 +167,7 @@ func (inv *Inventory) AgentReviews(ctx context.Context, caller auth.Principal, a
 	if size < 1 || size > maxPage {
 		return nil, false, fmt.Errorf("a page of %d reviews: want 1 to %d", size, maxPage)
 	}
-	if _, err := inv.Get(ctx, caller, agentID); err != nil {
+	if _, err := inv.find(ctx, caller, agentID); err != nil {
 		return nil, false, err
 	}
 	params := inventorydb.ListAgentReviewsParams{AgentID: agentID, PageLimit: int32(size + 1)} //nolint:gosec // G115: size is at most maxPage

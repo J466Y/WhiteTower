@@ -325,6 +325,9 @@ func serve(ctx context.Context, cfg config.Config, stdout io.Writer) error {
 		// Until plan P1-16 brings the agents' tooling, a review lists no
 		// candidate to disable.
 		Tooling: inventory.NoTooling{},
+		// Until plan P1-08 brings halts and drills, none covers an agent, so
+		// no agent reaches coverage C3.
+		HaltCoverage: inventory.NoHaltCoverage{},
 	})
 
 	api := rest.Handler(rest.Options{

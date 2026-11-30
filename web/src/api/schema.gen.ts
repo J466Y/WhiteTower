@@ -1877,10 +1877,15 @@ export interface components {
          */
         HaltMode: "block" | "interrupt" | "terminate";
         /**
-         * @description How deeply White Tower governs the agent (INV-08): C0, declared in the
-         *     inventory; C1, it authenticates with White Tower credentials; C2, an
-         *     enforcement point governs it and reports its decisions; C3, a halt or
-         *     a drill of it was confirmed within the configured period.
+         * @description How deeply White Tower governs the agent (INV-08): the highest level
+         *     whose facts hold within the period of the setting
+         *     `inventory.coverage_period_days` (90 days by default). C0, declared in
+         *     the inventory; C1, an active credential of the agent's own was used;
+         *     C2, a connected enforcement point that serves the agent reported
+         *     decisions on it; C3, a halt or a drill covered the agent, which had at
+         *     least one expected pair of instance and agent, and each pair
+         *     acknowledged it within its target: 5 seconds for an enforcement point,
+         *     10 seconds for a runtime-control module.
          * @enum {string}
          */
         CoverageLevel: "C0" | "C1" | "C2" | "C3";

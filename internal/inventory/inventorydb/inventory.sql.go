@@ -245,6 +245,65 @@ func (q *Queries) CompleteReview(ctx context.Context, arg CompleteReviewParams) 
 	return result.RowsAffected(), nil
 }
 
+const coverageFacts = `-- name: CoverageFacts :many
+SELECT a.id,
+  EXISTS (
+    SELECT 1 FROM whitetower.machine_credentials c
+    WHERE coalesce(c.agent_id, c.module_id) = a.id AND c.agent_id IS NOT NULL AND c.status = 'active'
+      AND (c.expires_at IS NULL OR c.expires_at > $1::timestamptz)
+      AND c.last_used_at >= $2::timestamptz
+  ) AS identified,
+  EXISTS (
+    SELECT 1 FROM whitetower.instance_agent_decisions d
+    JOIN whitetower.instance_agents s ON s.instance_id = d.instance_id AND s.agent_id = d.agent_id
+    JOIN whitetower.module_instances i ON i.id = d.instance_id
+    JOIN whitetower.modules m ON m.id = i.module_id
+    WHERE d.agent_id = a.id AND d.last_decision_at >= $2::timestamptz
+      AND i.status = 'connected' AND m.status = 'approved' AND 'enforcement-point' = ANY(m.capabilities)
+  ) AS governed
+FROM whitetower.agents a
+WHERE a.id = ANY($3::uuid[])
+`
+
+type CoverageFactsParams struct {
+	Now      time.Time
+	Since    time.Time
+	AgentIds []uuid.UUID
+}
+
+type CoverageFactsRow struct {
+	ID         uuid.UUID
+	Identified bool
+	Governed   bool
+}
+
+// What decides coverage C1 and C2 of the agents (INV-08), within the period
+// that starts at since, both times from the application's clock. identified:
+// an active credential of the agent's own, unexpired, was used, a condition
+// that the index machine_credentials_key_id serves. governed: a connected
+// instance of an approved module that declares the enforcement-point
+// capability serves the agent and reported decisions on it, as that same
+// pair. A read without a lock.
+func (q *Queries) CoverageFacts(ctx context.Context, arg CoverageFactsParams) ([]CoverageFactsRow, error) {
+	rows, err := q.db.Query(ctx, coverageFacts, arg.Now, arg.Since, arg.AgentIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CoverageFactsRow
+	for rows.Next() {
+		var i CoverageFactsRow
+		if err := rows.Scan(&i.ID, &i.Identified, &i.Governed); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const createAgent = `-- name: CreateAgent :exec
 INSERT INTO whitetower.agents (
   id, slug, name, description, kind, vendor, framework, deployment_location, environments,
@@ -704,6 +763,83 @@ func (q *Queries) IsOwner(ctx context.Context, arg IsOwnerParams) (bool, error) 
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const listAgentInstances = `-- name: ListAgentInstances :many
+SELECT i.id, i.module_id, m.slug AS module_slug, i.instance_key, i.module_version, i.contract_version, i.host,
+  i.status, i.connected_at, i.last_seen_at, i.disconnected_at, s.active_bundle_version, s.observed_state_version
+FROM whitetower.instance_agents s
+JOIN whitetower.module_instances i ON i.id = s.instance_id
+JOIN whitetower.modules m ON m.id = i.module_id
+WHERE s.agent_id = $1
+  AND ($2::timestamptz IS NULL
+       OR (i.connected_at, i.id) < ($2::timestamptz, $3::uuid))
+ORDER BY i.connected_at DESC, i.id DESC
+LIMIT $4
+`
+
+type ListAgentInstancesParams struct {
+	AgentID         uuid.UUID
+	BeforeConnected *time.Time
+	BeforeID        *uuid.UUID
+	PageLimit       int32
+}
+
+type ListAgentInstancesRow struct {
+	ID                   uuid.UUID
+	ModuleID             uuid.UUID
+	ModuleSlug           string
+	InstanceKey          string
+	ModuleVersion        string
+	ContractVersion      string
+	Host                 *string
+	Status               string
+	ConnectedAt          time.Time
+	LastSeenAt           time.Time
+	DisconnectedAt       *time.Time
+	ActiveBundleVersion  *int64
+	ObservedStateVersion *int64
+}
+
+// A page of the module instances that serve the agent, the latest connection
+// first, before the position given, with what each applies of the agent.
+func (q *Queries) ListAgentInstances(ctx context.Context, arg ListAgentInstancesParams) ([]ListAgentInstancesRow, error) {
+	rows, err := q.db.Query(ctx, listAgentInstances,
+		arg.AgentID,
+		arg.BeforeConnected,
+		arg.BeforeID,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAgentInstancesRow
+	for rows.Next() {
+		var i ListAgentInstancesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ModuleID,
+			&i.ModuleSlug,
+			&i.InstanceKey,
+			&i.ModuleVersion,
+			&i.ContractVersion,
+			&i.Host,
+			&i.Status,
+			&i.ConnectedAt,
+			&i.LastSeenAt,
+			&i.DisconnectedAt,
+			&i.ActiveBundleVersion,
+			&i.ObservedStateVersion,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listAgentReviews = `-- name: ListAgentReviews :many

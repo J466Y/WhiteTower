@@ -40,6 +40,7 @@ type fixture struct {
 	policies *policies
 	halts    *selectorHalts
 	tooling  *tooling
+	covered  *haltCoverage
 	// olivia and otto are owners, alex is on the advisory committee, omar is
 	// an operator and uma a user.
 	olivia, otto, alex, omar, uma auth.Principal
@@ -57,6 +58,7 @@ func setup(t *testing.T) *fixture {
 	active := &policies{active: map[uuid.UUID]bool{}}
 	halts := &selectorHalts{labels: map[string]uuid.UUID{}}
 	unused := &tooling{unused: map[uuid.UUID][]inventory.UnusedTool{}}
+	covered := &haltCoverage{issued: map[uuid.UUID]time.Time{}}
 	f := &fixture{
 		database: database,
 		pool:     pool,
@@ -64,6 +66,7 @@ func setup(t *testing.T) *fixture {
 		policies: active,
 		halts:    halts,
 		tooling:  unused,
+		covered:  covered,
 		opts: inventory.Options{
 			DB:            pool,
 			Clock:         clk,
@@ -73,6 +76,7 @@ func setup(t *testing.T) *fixture {
 			Policies:      active,
 			SelectorHalts: halts,
 			Tooling:       unused,
+			HaltCoverage:  covered,
 			RoleMapping: map[string]string{
 				"wt-owner": "owner", "wt-advisory": "advisory", "wt-operator": "operator", "wt-user": "user",
 			},
@@ -154,6 +158,51 @@ func (u *tooling) set(agentID uuid.UUID, unused ...inventory.UnusedTool) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.unused[agentID] = unused
+}
+
+// haltCoverage stands for plan P1-08: each agent it holds was covered, each
+// of its expected pairs acknowledged within its target, by a halt or a drill
+// issued at the time it gives, and no other agent was. It counts how often it
+// is asked.
+type haltCoverage struct {
+	mu     sync.Mutex
+	issued map[uuid.UUID]time.Time
+	asked  [][]uuid.UUID
+}
+
+func (h *haltCoverage) Covered(_ context.Context, _ *db.Tx, agentIDs []uuid.UUID, since time.Time) ([]uuid.UUID, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.asked = append(h.asked, slices.Clone(agentIDs))
+	var covered []uuid.UUID
+	for _, id := range agentIDs {
+		if at, ok := h.issued[id]; ok && !at.Before(since) {
+			covered = append(covered, id)
+		}
+	}
+	return covered, nil
+}
+
+// set records that a halt or a drill issued at the time given covered the
+// agent, or forgets that one did when at is zero.
+func (h *haltCoverage) set(agentID uuid.UUID, at time.Time) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if at.IsZero() {
+		delete(h.issued, agentID)
+		return
+	}
+	h.issued[agentID] = at
+}
+
+// questions returns the agents that each question to it named, oldest
+// first, and forgets them.
+func (h *haltCoverage) questions() [][]uuid.UUID {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	asked := h.asked
+	h.asked = nil
+	return asked
 }
 
 // person stores a human principal in the IdP group of the role given, and

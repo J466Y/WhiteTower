@@ -79,6 +79,7 @@ func inventoryStore(t *testing.T, people map[string]string) (Options, *db.DB) {
 		Policies:      inventory.NoAgentPolicies{},
 		SelectorHalts: inventory.NoSelectorHalts{},
 		Tooling:       inventory.NoTooling{},
+		HaltCoverage:  inventory.NoHaltCoverage{},
 		RoleMapping:   map[string]string{"wt-owner": "owner"},
 	})
 	return opts, pool
@@ -100,7 +101,7 @@ func ifMatch(etag string) http.Header { return http.Header{"If-Match": []string{
 // unbuilt lists the operations of plans P1-04 and P1-16 whose server side is
 // not built yet. The pull request that builds one removes it from here.
 var unbuilt = []string{
-	"exportAgents", "listAgentInstances", "listInboxItems",
+	"exportAgents", "listInboxItems",
 	// P1-16: the catalog's blocks and usage rules, and agents' tooling.
 	"listCatalogBlocks", "issueCatalogBlock", "getCatalogBlock",
 	"requestCatalogUnblock", "approveCatalogUnblock", "declineCatalogUnblock", "compileUsageRules",
@@ -667,5 +668,102 @@ func TestReviewsThroughTheAPI(t *testing.T) {
 	if res = send(http.MethodGet, reviews+"?limit=1&cursor="+*list.NextCursor, olivia, "", nil); res.status != http.StatusOK ||
 		json.Unmarshal(res.body, decoded(&list)) != nil || len(list.Reviews) != 1 || list.Reviews[0].Id != id || list.NextCursor != nil {
 		t.Fatalf("listAgentReviews, last page: %d %s", res.status, res.body)
+	}
+}
+
+// The instances of an agent and its coverage level through the API: the
+// instances a page at a time, latest connection first, with only the members
+// of the schema; a bad cursor; a caller who may not see the agent, refused
+// word for word as for an agent that does not exist; a token without the
+// scope; and the level that a credential of the agent's own gives.
+func TestInstancesAndCoverageThroughTheAPI(t *testing.T) {
+	opts, pool := inventoryStore(t, map[string]string{olivia: "Olivia Owner"})
+	send := sender(Handler(opts))
+	as := func(p auth.Principal) func(method, path, as, body string, header http.Header) result {
+		o := opts
+		o.Authenticator = fixedAuthenticator{p: p}
+		return sender(Handler(o))
+	}
+	asUma := as(auth.Principal{ID: uuid.NewString(), Kind: auth.Human, Name: "Uma User", Roles: []string{"user"}})
+	asScoped := as(auth.Principal{ID: olivia, Kind: auth.Human, Name: "Olivia Owner", Roles: []string{"owner"}, Scopes: []string{"identity.me.read"}})
+	set := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(context.Background(), sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res := send(http.MethodPost, "/use-cases", olivia, useCaseJSON, nil)
+	var uc gen.UseCase
+	if res.status != http.StatusCreated || json.Unmarshal(res.body, &uc) != nil {
+		t.Fatalf("createUseCase: %d %s", res.status, res.body)
+	}
+	res = send(http.MethodPost, "/agents", olivia, proposalJSON(uc.Id), nil)
+	var agent gen.Agent
+	if res.status != http.StatusCreated || json.Unmarshal(res.body, &agent) != nil {
+		t.Fatalf("proposeAgent: %d %s", res.status, res.body)
+	}
+
+	// An enforcement point's module, and three of its instances that serve
+	// the agent, as plan P1-07 will record them.
+	module, now := uuid.New(), time.Date(2026, 10, 19, 9, 0, 0, 0, time.UTC)
+	set(`INSERT INTO whitetower.modules (id, slug, name, vendor, module_version, manifest, manifest_sha256, capabilities,
+		  contract_versions, status, registered_by, approved_by, approved_at)
+		VALUES ($1, 'langgraph-ep', 'LangGraph EP', 'Example', '1.0.0', '{}', sha256('ep'), '{enforcement-point}', '{v1alpha1}',
+		  'approved', $2, $2, $3)`, module, uuid.MustParse(olivia), now)
+	var instances []uuid.UUID
+	for i, host := range []string{"node-1", "node-2", "node-3"} {
+		id := uuid.New()
+		set(`INSERT INTO whitetower.module_instances (id, module_id, instance_key, identity_kind, module_version,
+			  contract_version, host, status, lease_ttl_seconds, connected_at, last_seen_at)
+			VALUES ($1, $2, $3, 'module', '1.0.0', 'v1alpha1', $3, 'connected', 30, $4, $4)`,
+			id, module, host, now.Add(time.Duration(i)*time.Minute))
+		set(`INSERT INTO whitetower.instance_agents (instance_id, agent_id, observed_state_version) VALUES ($1, $2, 1)`, id, agent.Id)
+		instances = append(instances, id)
+	}
+	list := "/agents/" + agent.Id.String() + "/instances"
+	page := func(res result) gen.InstanceList {
+		t.Helper()
+		var l gen.InstanceList
+		dec := json.NewDecoder(strings.NewReader(string(res.body)))
+		dec.DisallowUnknownFields()
+		if res.status != http.StatusOK || dec.Decode(&l) != nil {
+			t.Fatalf("listAgentInstances: %d %s", res.status, res.body)
+		}
+		return l
+	}
+	first := page(send(http.MethodGet, list+"?limit=2", olivia, "", nil))
+	if len(first.Instances) != 2 || first.Instances[0].Id != instances[2] || first.Instances[1].Id != instances[1] || first.NextCursor == nil {
+		t.Fatalf("listAgentInstances, first page: %+v", first)
+	}
+	got := first.Instances[0]
+	if got.ModuleId != module || got.ModuleSlug != "langgraph-ep" || got.InstanceKey != "node-3" || *got.Host != "node-3" ||
+		got.Status != gen.Connected || got.ModuleVersion != "1.0.0" || got.ContractVersion != "v1alpha1" ||
+		*got.ObservedStateVersion != 1 || got.ActiveBundleVersion != nil || got.DisconnectedAt != nil {
+		t.Errorf("listAgentInstances: %+v", got)
+	}
+	last := page(send(http.MethodGet, list+"?limit=2&cursor="+*first.NextCursor, olivia, "", nil))
+	if len(last.Instances) != 1 || last.Instances[0].Id != instances[0] || last.NextCursor != nil {
+		t.Fatalf("listAgentInstances, last page: %+v", last)
+	}
+	problemOf(t, send(http.MethodGet, list+"?cursor=bm9wZQ", olivia, "", nil), problem.InvalidCursor)
+	missing := problemOf(t, asUma(http.MethodGet, "/agents/"+uuid.NewString()+"/instances", "", "", nil), problem.NotFound)
+	if hidden := problemOf(t, asUma(http.MethodGet, list, "", "", nil), problem.NotFound); hidden.Detail != missing.Detail {
+		t.Errorf("a draft: %q; an agent that does not exist: %q", hidden.Detail, missing.Detail)
+	}
+	problemOf(t, asScoped(http.MethodGet, list, "", "", nil), problem.Forbidden)
+
+	// A credential of the agent's own, used within the period, gives it C1.
+	set(`INSERT INTO whitetower.machine_credentials (id, agent_id, key_id, public_jwk, algorithm, thumbprint, environment,
+		  created_by, last_used_at)
+		VALUES ($1, $2, 'key-1', '{"kty": "OKP"}', 'EdDSA', 'thumbprint-1', 'production', $3, $4)`,
+		uuid.New(), agent.Id, uuid.MustParse(olivia), now.Add(-time.Hour))
+	if res = send(http.MethodGet, "/agents/"+agent.Id.String(), olivia, "", nil); res.status != http.StatusOK ||
+		json.Unmarshal(res.body, &agent) != nil || agent.Coverage != gen.C1 {
+		t.Errorf("getAgent: %d %s", res.status, res.body)
+	}
+	var agents gen.AgentList
+	if res = send(http.MethodGet, "/agents", olivia, "", nil); res.status != http.StatusOK || json.Unmarshal(res.body, &agents) != nil ||
+		len(agents.Agents) != 1 || agents.Agents[0].Coverage != gen.C1 {
+		t.Errorf("listAgents: %d %s", res.status, res.body)
 	}
 }

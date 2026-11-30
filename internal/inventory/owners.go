@@ -60,7 +60,7 @@ func (inv *Inventory) Owners(ctx context.Context, caller auth.Principal, agentID
 	if size < 1 || size > maxPage {
 		return nil, false, fmt.Errorf("a page of %d owner assignments: want 1 to %d", size, maxPage)
 	}
-	if _, err := inv.Get(ctx, caller, agentID); err != nil {
+	if _, err := inv.find(ctx, caller, agentID); err != nil {
 		return nil, false, err
 	}
 	q := inventorydb.New(inv.db)
@@ -181,7 +181,7 @@ func (inv *Inventory) Reassign(ctx context.Context, caller auth.Principal, agent
 	if err != nil {
 		return nil, err
 	}
-	return inv.load(ctx, inventorydb.New(inv.db), agentID)
+	return inv.read(ctx, agentID)
 }
 
 // AddDelegate makes a person with the owner role a delegate of the agent: the

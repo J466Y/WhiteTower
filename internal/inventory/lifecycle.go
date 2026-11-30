@@ -309,7 +309,7 @@ func (inv *Inventory) Transition(ctx context.Context, caller auth.Principal, age
 	if err != nil {
 		return nil, err
 	}
-	return inv.load(ctx, inventorydb.New(inv.db), agentID)
+	return inv.read(ctx, agentID)
 }
 
 // Action is a lifecycle action that an agent's state allows, as the caller
@@ -466,7 +466,7 @@ func (inv *Inventory) Transitions(ctx context.Context, caller auth.Principal, ag
 	if size < 1 || size > maxPage {
 		return nil, false, fmt.Errorf("a page of %d transitions: want 1 to %d", size, maxPage)
 	}
-	if _, err := inv.Get(ctx, caller, agentID); err != nil {
+	if _, err := inv.find(ctx, caller, agentID); err != nil {
 		return nil, false, err
 	}
 	rows, err := inventorydb.New(inv.db).ListTransitions(ctx, inventorydb.ListTransitionsParams{
