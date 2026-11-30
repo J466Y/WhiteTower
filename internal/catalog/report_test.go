@@ -18,6 +18,7 @@ import (
 
 	"github.com/J466Y/WhiteTower/api/events"
 	"github.com/J466Y/WhiteTower/internal/audit"
+	"github.com/J466Y/WhiteTower/internal/authz"
 	"github.com/J466Y/WhiteTower/internal/catalog"
 	"github.com/J466Y/WhiteTower/internal/platform/auth"
 	"github.com/J466Y/WhiteTower/internal/platform/clock/clocktest"
@@ -50,7 +51,9 @@ func setup(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	clk := clocktest.New(epoch)
-	opts := catalog.Options{DB: pool, Clock: clk, Writer: audit.NewWriter(eventCatalog, clk), Policies: catalog.NoPolicies{}}
+	opts := catalog.Options{
+		DB: pool, Clock: clk, Writer: audit.NewWriter(eventCatalog, clk), Policies: catalog.NoPolicies{}, Authorizer: authz.NewAuthorizer(),
+	}
 	f := &fixture{database: database, pool: pool, clk: clk, opts: opts, cat: catalog.New(opts)}
 	f.agent, f.other = addAgent(t, pool, "invoice-triage"), addAgent(t, pool, "support-bot")
 	f.caller = catalog.ReportCaller{Instance: uuid.New(), Agents: []uuid.UUID{f.agent, f.other}}

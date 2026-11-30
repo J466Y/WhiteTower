@@ -81,7 +81,9 @@ func catalogAPI(t *testing.T) (*resttest.Server, string) {
 		sum[:], []byte(storedDefinition), clk.Now()); err != nil {
 		t.Fatal(err)
 	}
-	cat := catalog.New(catalog.Options{DB: pool, Clock: clk, Writer: audit.NewWriter(eventCatalog, clk), Policies: catalog.NoPolicies{}})
+	cat := catalog.New(catalog.Options{
+		DB: pool, Clock: clk, Writer: audit.NewWriter(eventCatalog, clk), Policies: catalog.NoPolicies{}, Authorizer: authz.NewAuthorizer(),
+	})
 	server := 0
 	if _, err := cat.RecordReport(ctx, catalog.ReportCaller{Instance: uuid.New(), Agents: []uuid.UUID{agent}}, catalog.Report{
 		Agent: agent,

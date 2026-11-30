@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/J466Y/WhiteTower/internal/audit"
+	"github.com/J466Y/WhiteTower/internal/authz"
 	"github.com/J466Y/WhiteTower/internal/catalog"
 	"github.com/J466Y/WhiteTower/internal/platform/auth"
 	"github.com/J466Y/WhiteTower/internal/platform/db"
@@ -497,14 +498,41 @@ func TestDecliningEverythingAnAgentBroughtLeavesWhatOthersBrought(t *testing.T) 
 
 func TestOnlyAPersonOfTheAdvisoryCommitteeApprovesOrDeclines(t *testing.T) {
 	f := setup(t)
-	ctx := context.Background()
 	f.record(t, f.agent, reviewReport())
-	gh, tool, model := f.server(t, "githubcopilot"), f.tool(t, "agent/send_email"), f.model(t, "openai/gpt-4o")
 	breakglass := f.person(t, "Break glass", "operator")
 	breakglass.IsBreakglass = true
-	for _, caller := range []auth.Principal{
-		f.serviceAccount(t, "advisory"), f.person(t, "Olivia Owner", "owner"), f.person(t, "Steve Steering", "steering"), breakglass,
-	} {
+	// Adam's API tokens decide only within their scopes, which need both
+	// catalog.entry.approve and catalog.view, as the public API does.
+	unscoped, unviewing := f.adam, f.adam
+	unscoped.Name, unscoped.Scopes = "A token without catalog.entry.approve", []string{string(authz.PermissionCatalogView)}
+	unviewing.Name, unviewing.Scopes = "A token without catalog.view", []string{string(authz.PermissionCatalogEntryApprove)}
+	f.refusesEveryDecision(t, f.serviceAccount(t, "advisory"), f.person(t, "Olivia Owner", "owner"),
+		f.person(t, "Steve Steering", "steering"), breakglass, unscoped, unviewing)
+
+	scoped := f.adam
+	scoped.Scopes = []string{string(authz.PermissionCatalogView), string(authz.PermissionCatalogEntryApprove)}
+	gpt := f.model(t, "openai/gpt-4o")
+	if got, err := f.cat.ApproveModel(context.Background(), scoped, gpt.ID, gpt.Version, ""); err != nil || got.Status != "approved" {
+		t.Fatalf("a token with both scopes: %+v %v", got, err)
+	}
+}
+
+// Security test ST-20: A break-glass session approves and declines nothing in the catalog, even of a person of the advisory committee
+func TestABreakGlassSessionApprovesAndDeclinesNothing(t *testing.T) {
+	f := setup(t)
+	f.record(t, f.agent, reviewReport())
+	breakglass := f.adam
+	breakglass.Name, breakglass.IsBreakglass = "Adam in a break-glass session", true
+	f.refusesEveryDecision(t, breakglass)
+}
+
+// refusesEveryDecision checks that the catalog refuses each decision to each
+// caller, and records no event of one.
+func (f *fixture) refusesEveryDecision(t *testing.T, callers ...auth.Principal) {
+	t.Helper()
+	ctx := context.Background()
+	gh, tool, model := f.server(t, "githubcopilot"), f.tool(t, "agent/send_email"), f.model(t, "openai/gpt-4o")
+	for _, caller := range callers {
 		for name, err := range map[string]error{
 			"approve a server": func() error { _, err := f.cat.ApproveServer(ctx, caller, gh.ID, gh.Version, nil); return err }(),
 			"approve a tool": func() error {
@@ -567,6 +595,9 @@ func TestARefusedDecisionTakesNoLock(t *testing.T) {
 	gh, list, gpu := f.server(t, "githubcopilot"), f.tool(t, "githubcopilot/list_issues"), f.model(t, "gpu-01/llama3.1-8b")
 	send := f.tool(t, "agent/send_email")
 	sa, owner := f.serviceAccount(t, "advisory"), f.person(t, "Olivia Owner", "owner")
+	breakglass, unscoped := f.adam, f.adam
+	breakglass.IsBreakglass = true
+	unscoped.Scopes = []string{string(authz.PermissionCatalogView)}
 	for _, tt := range []struct {
 		name string
 		err  error
@@ -574,6 +605,14 @@ func TestARefusedDecisionTakesNoLock(t *testing.T) {
 	}{
 		{"an approval by a service account", func() error { _, err := impatient.ApproveServer(ctx, sa, gh.ID, gh.Version, nil); return err }(), catalog.Forbidden},
 		{"a decline by an owner", func() error { _, err := impatient.DeclineServer(ctx, owner, gh.ID, gh.Version, "No."); return err }(), catalog.Forbidden},
+		{"an approval in a break-glass session of the advisory committee", func() error {
+			_, err := impatient.ApproveServer(ctx, breakglass, gh.ID, gh.Version, nil)
+			return err
+		}(), catalog.Forbidden},
+		{"a decline by a token without catalog.entry.approve", func() error {
+			_, err := impatient.DeclineServer(ctx, unscoped, gh.ID, gh.Version, "No.")
+			return err
+		}(), catalog.Forbidden},
 		{"a decline without a reason", func() error { _, err := impatient.DeclineServer(ctx, f.adam, gh.ID, gh.Version, ""); return err }(), catalog.Invalid},
 		{"an approval of a version not read", func() error { _, err := impatient.ApproveServer(ctx, f.adam, gh.ID, gh.Version+1, nil); return err }(), catalog.Stale},
 		{"an approval of a tool whose server waits", func() error {

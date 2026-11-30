@@ -12,6 +12,7 @@ import (
 	"fmt"
 
 	"github.com/J466Y/WhiteTower/internal/audit"
+	"github.com/J466Y/WhiteTower/internal/platform/auth"
 	"github.com/J466Y/WhiteTower/internal/platform/clock"
 	"github.com/J466Y/WhiteTower/internal/platform/db"
 )
@@ -28,19 +29,24 @@ type Options struct {
 	// Policies tells which declared arguments active policy versions read,
 	// which an approval must keep.
 	Policies Policies
+	// Authorizer decides who may approve and decline, as the public API
+	// does: it also applies an API token's scopes and the limits of a
+	// break-glass session.
+	Authorizer auth.Authorizer
 }
 
 // Catalog keeps the MCP servers, tools and models of the organization.
 type Catalog struct {
-	db       *db.DB
-	clk      clock.Clock
-	writer   *audit.Writer
-	policies Policies
+	db         *db.DB
+	clk        clock.Clock
+	writer     *audit.Writer
+	policies   Policies
+	authorizer auth.Authorizer
 }
 
 // New returns the catalog.
 func New(opts Options) *Catalog {
-	return &Catalog{db: opts.DB, clk: opts.Clock, writer: opts.Writer, policies: opts.Policies}
+	return &Catalog{db: opts.DB, clk: opts.Clock, writer: opts.Writer, policies: opts.Policies, authorizer: opts.Authorizer}
 }
 
 // RefusalKind says why the catalog refuses a request, so that each API maps

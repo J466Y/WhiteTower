@@ -2,6 +2,8 @@ package catalog
 
 import (
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -78,6 +80,58 @@ func TestADefinitionIsReadForItsNameAndInputSchema(t *testing.T) {
 			t.Errorf("%s read as a definition", bad)
 		}
 	}
+}
+
+// The parser of definitions reads what enforcement points report: untrusted
+// bytes. Whatever they hold, and whatever path a reviewer declares, it never
+// panics, and the type it reads is one of the five types of Cedar that
+// declarations take, or none.
+func FuzzTheParserOfDefinitions(f *testing.F) {
+	deep := `{"type":"string"}`
+	var path []string
+	for i := range maxPathLength {
+		name := fmt.Sprintf("p%d", maxPathLength-1-i)
+		deep = fmt.Sprintf(`{"type":"object","properties":{%q:%s}}`, name, deep)
+		path = append([]string{name}, path...)
+	}
+	for _, seed := range []struct{ definition, path string }{
+		{`{"name":"x","inputSchema":` + inputSchema + `}`, "base"},
+		{`{"name":"x","inputSchema":` + inputSchema + `}`, "options.deep.x"},
+		{`{"name":"x","inputSchema":` + inputSchema + `}`, "files.path"},
+		{`{"name":"x","inputSchema":` + inputSchema + `}`, "labels"},
+		{`{"name":"x","inputSchema":` + deep + `}`, strings.Join(path, ".")},
+		{`{"name":"x","inputSchema":{"$defs":{"a":{"type":"string"}},"properties":{"a":{"$ref":"#/$defs/a"}},"type":"object"}}`, "a"},
+		{`{"name":"x","inputSchema":{"properties":{"a":{"anyOf":[{"type":"string"},{"type":"null"}]}},"type":"object"}}`, "a"},
+		{`{"name":"x","inputSchema":{"properties":{"a":{"type":["string","null"]}},"type":"object"}}`, "a"},
+		{`{"name":"x","inputSchema":{"Properties":{"b":{"type":"string"}},"Type":"object","properties":{"a":{"TYPE":"integer","type":"string"}},"type":"object"}}`, "a"},
+		{`{"name":"x","inputSchema":{"Properties":{"b":{"type":"string"}},"Type":"object","properties":{"a":{"TYPE":"integer","type":"string"}},"type":"object"}}`, "b"},
+		{`{"name":"x","inputSchema":{"properties":["a"],"type":"object"}}`, "a"},
+		{`{"name":"x","inputSchema":{"properties":"a","type":"object"}}`, "a"},
+		{`{"name":"x","inputSchema":{"properties":null,"type":"object"}}`, "a"},
+		{`{"name":"x","inputSchema":{"properties":{"n":{"maximum":18446744073709551615,"type":"integer"}},"type":"object"}}`, "n"},
+		{`{"name":"x","inputSchema":{"properties":{"s":{"items":{"type":"integer"},"type":"array"}},"type":"object"}}`, "s"},
+		{`{"name":"x"}`, "a"},
+		{`{"name":1}`, "a"},
+		{`[]`, ""},
+		{`not json`, "a"},
+		{``, ""},
+	} {
+		f.Add([]byte(seed.definition), seed.path)
+	}
+	types := []string{"String", "Long", "Bool", "Set<String>", "Set<Long>"}
+	f.Fuzz(func(t *testing.T, canonical []byte, path string) {
+		d, ok := parseDefinition(canonical)
+		schema := d.inputSchema
+		if !ok {
+			// The bytes are read as a schema too, so that the fuzzer reaches
+			// the walk without having to build a definition first.
+			schema = canonical
+		}
+		typ, found := argumentType(schema, strings.Split(path, "."))
+		if found != slices.Contains(types, typ) {
+			t.Fatalf("the path %q of %q gives the type %q, found %v", path, schema, typ, found)
+		}
+	})
 }
 
 func TestMalformedDeclarationsAreRefused(t *testing.T) {

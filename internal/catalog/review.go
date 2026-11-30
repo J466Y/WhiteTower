@@ -59,7 +59,7 @@ type Declined struct {
 // is refused if one of them is. Approving never enables anything for an
 // agent (CAT-03).
 func (c *Catalog) ApproveServer(ctx context.Context, caller auth.Principal, id uuid.UUID, version int64, tools []ToolApproval) (*Server, error) {
-	actor, err := reviewer(caller)
+	actor, err := c.reviewer(ctx, caller)
 	if err != nil {
 		return nil, err
 	}
@@ -129,7 +129,7 @@ func (c *Catalog) ApproveServer(ctx context.Context, caller auth.Principal, id u
 // only its classification and declared arguments. Approving never enables
 // anything for an agent (CAT-03).
 func (c *Catalog) ApproveTool(ctx context.Context, caller auth.Principal, id uuid.UUID, version int64, a ToolApproval) (*Tool, error) {
-	actor, err := reviewer(caller)
+	actor, err := c.reviewer(ctx, caller)
 	if err != nil {
 		return nil, err
 	}
@@ -165,7 +165,7 @@ func (c *Catalog) ApproveTool(ctx context.Context, caller auth.Principal, id uui
 // runtime reported; a model whose runtime reported none is approved without
 // one. Approving never enables anything for an agent (CAT-03).
 func (c *Catalog) ApproveModel(ctx context.Context, caller auth.Principal, id uuid.UUID, version int64, digest string) (*Model, error) {
-	actor, err := reviewer(caller)
+	actor, err := c.reviewer(ctx, caller)
 	if err != nil {
 		return nil, err
 	}
@@ -218,7 +218,7 @@ func (c *Catalog) ApproveModel(ctx context.Context, caller auth.Principal, id uu
 // is still at the version the caller read. It stays discovered, so its tools
 // stay denied, and it can still be approved later.
 func (c *Catalog) DeclineServer(ctx context.Context, caller auth.Principal, id uuid.UUID, version int64, reason string) (*Server, error) {
-	d, err := c.newDecline(caller, reason)
+	d, err := c.newDecline(ctx, caller, reason)
 	if err != nil {
 		return nil, err
 	}
@@ -256,7 +256,7 @@ func (c *Catalog) DeclineServer(ctx context.Context, caller auth.Principal, id u
 // discovered tool and every definition of it that waits for review. An
 // approved tool keeps its pinned definition, and is never declined itself.
 func (c *Catalog) DeclineTool(ctx context.Context, caller auth.Principal, id uuid.UUID, version int64, definition, reason string) (*Tool, error) {
-	d, err := c.newDecline(caller, reason)
+	d, err := c.newDecline(ctx, caller, reason)
 	if err != nil {
 		return nil, err
 	}
@@ -304,7 +304,7 @@ func (c *Catalog) DeclineTool(ctx context.Context, caller auth.Principal, id uui
 // discovered model and every digest of it that waits for review. An approved
 // model keeps its pinned digest, and is never declined itself.
 func (c *Catalog) DeclineModel(ctx context.Context, caller auth.Principal, id uuid.UUID, version int64, digest, reason string) (*Model, error) {
-	d, err := c.newDecline(caller, reason)
+	d, err := c.newDecline(ctx, caller, reason)
 	if err != nil {
 		return nil, err
 	}
@@ -351,7 +351,7 @@ func (c *Catalog) DeclineModel(ctx context.Context, caller auth.Principal, id uu
 // an agent that floods the queue (threat model, T-74). What it declines stays
 // denied, and approved entries keep what they pinned.
 func (c *Catalog) DeclinePendingFrom(ctx context.Context, caller auth.Principal, agent uuid.UUID, reason string) (Declined, error) {
-	d, err := c.newDecline(caller, reason)
+	d, err := c.newDecline(ctx, caller, reason)
 	if err != nil {
 		return Declined{}, err
 	}
@@ -379,17 +379,20 @@ func (c *Catalog) DeclinePendingFrom(ctx context.Context, caller auth.Principal,
 	return d.count, nil
 }
 
-// reviewer returns the ID of the caller, who must be a person of the advisory
-// committee: only they approve or decline (RFC-0002, section 10). The public
-// API also checks the permission, within an API token's scopes, before it
-// calls the catalog, and the database refuses a decision by anyone but a
-// person.
-func reviewer(caller auth.Principal) (uuid.UUID, error) {
+// reviewer returns the ID of the caller, who must be a person whom the
+// Authorizer lets approve and decline entries of the catalog, and view them:
+// the advisory committee (RFC-0002, section 10), within an API token's scopes,
+// and never in a break-glass session (HUM-06). The public API checks the same
+// before it calls the catalog; this check holds wherever else the catalog is
+// called, and the database refuses a decision by anyone but a person.
+func (c *Catalog) reviewer(ctx context.Context, caller auth.Principal) (uuid.UUID, error) {
 	if caller.Kind != auth.Human {
 		return uuid.Nil, refuse(Forbidden, "only a person approves or declines")
 	}
-	if !authz.Allows(caller.Roles, authz.PermissionCatalogEntryApprove, authz.Relationship{}) {
-		return uuid.Nil, refuse(Forbidden, "only the advisory committee approves or declines")
+	for _, perm := range []authz.Permission{authz.PermissionCatalogEntryApprove, authz.PermissionCatalogView} {
+		if err := c.authorizer.Authorize(ctx, &caller, string(perm)); err != nil {
+			return uuid.Nil, refuse(Forbidden, "your roles do not permit this")
+		}
 	}
 	id, err := uuid.Parse(caller.ID)
 	if err != nil {
@@ -809,8 +812,8 @@ type decline struct {
 
 // newDecline checks the caller and the reason of a decline, before anything
 // is read.
-func (c *Catalog) newDecline(caller auth.Principal, reason string) (*decline, error) {
-	actor, err := reviewer(caller)
+func (c *Catalog) newDecline(ctx context.Context, caller auth.Principal, reason string) (*decline, error) {
+	actor, err := c.reviewer(ctx, caller)
 	if err != nil {
 		return nil, err
 	}
