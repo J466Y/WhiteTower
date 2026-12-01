@@ -165,3 +165,74 @@ WHERE i.kind = 'catalog_review' AND i.resolved_at IS NULL AND i.subject_id = ANY
       AND ((m.status = 'discovered' AND m.declined_at IS NULL) OR EXISTS (
         SELECT FROM whitetower.catalog_reported_digests d
         WHERE d.model_id = m.id AND d.approved_at IS NULL AND d.declined_at IS NULL AND d.digest IS DISTINCT FROM m.digest)));
+
+-- When enabled tooling was last used (CAT-09) -------------------------------------
+
+-- name: SettingValue :one
+-- The value of a setting, as JSON (domain model, section 5).
+SELECT value FROM whitetower.settings WHERE key = $1;
+
+-- name: UnusedTooling :many
+-- The tools and models enabled for the agent that it has used neither since
+-- the time given nor since they were enabled, by kind and key.
+SELECT (CASE WHEN a.tool_id IS NULL THEN 'model' ELSE 'tool' END)::text AS kind, coalesce(t.key, m.key)::text AS key,
+  a.last_used_at
+FROM whitetower.agent_tooling a
+LEFT JOIN whitetower.catalog_tools t ON t.id = a.tool_id
+LEFT JOIN whitetower.catalog_models m ON m.id = a.model_id
+WHERE a.agent_id = sqlc.arg(agent_id) AND a.disabled_at IS NULL
+  AND coalesce(a.last_used_at, a.enabled_at) < sqlc.arg(since)::timestamptz
+ORDER BY 1, 2, a.id;
+
+-- name: ReadUpTo :one
+-- The position up to which a job has read the sequence it reads, -1 before
+-- it read anything.
+SELECT coalesce((SELECT read_up_to FROM whitetower.job_state WHERE name = $1), -1)::bigint;
+
+-- name: SetReadUpTo :exec
+-- Moves the position of a job forward, never back, should a replica that
+-- lost the job's lock still run it.
+INSERT INTO whitetower.job_state (name, read_up_to) VALUES (sqlc.arg(name), sqlc.arg(read_up_to))
+ON CONFLICT (name) DO UPDATE SET read_up_to = greatest(whitetower.job_state.read_up_to, excluded.read_up_to);
+
+-- name: LastLeafWithin :one
+-- The last leaf of the audit log after one leaf index and at most another;
+-- the first of them when there is none.
+SELECT coalesce(max(leaf_index), sqlc.arg(after))::bigint FROM whitetower.audit_leaves
+WHERE leaf_index > sqlc.arg(after) AND leaf_index <= sqlc.arg(up_to);
+
+-- name: UsageEvents :many
+-- The events that the leaves after one leaf index and up to another seal and
+-- that may record a use of tooling: the allowed decisions on calls of tools
+-- and models, and the calls that enforcement points saw executed, among them
+-- the provider-run ones, with their agent and their canonical bytes.
+SELECT e.id, e.type, e.subject_agent_id, e.canonical
+FROM whitetower.audit_leaves l
+JOIN whitetower.audit_events e ON e.ingested_at = l.ingested_at AND e.id = l.audit_id
+WHERE l.leaf_index > sqlc.arg(after) AND l.leaf_index <= sqlc.arg(up_to)
+  AND e.subject_agent_id IS NOT NULL AND e.action IN ('tool.invoke', 'model.invoke')
+  AND ((e.type = 'whitetower.decision.made.v1' AND e.outcome = 'allow') OR e.type = 'whitetower.action.executed.v1')
+ORDER BY l.leaf_index;
+
+-- name: MarkToolingUsed :exec
+-- Records that agents used the entries with these keys at the time given:
+-- each agent's enabled row of each entry once, locked FOR NO KEY UPDATE in
+-- the order of their IDs, so that the job and a disable never wait for each
+-- other in a cycle. A row that a run marked at that time already is left as
+-- it is.
+WITH used AS (
+  SELECT DISTINCT u.agent_id, u.kind, u.key
+  FROM (SELECT unnest(sqlc.arg(agent_ids)::uuid[]) AS agent_id, unnest(sqlc.arg(kinds)::text[]) AS kind,
+          unnest(sqlc.arg(keys)::text[]) AS key) AS u
+), target AS (
+  SELECT a.id FROM whitetower.agent_tooling a
+  JOIN used ON used.agent_id = a.agent_id
+  LEFT JOIN whitetower.catalog_tools t ON t.id = a.tool_id
+  LEFT JOIN whitetower.catalog_models m ON m.id = a.model_id
+  WHERE a.disabled_at IS NULL AND (a.last_used_at IS NULL OR a.last_used_at < sqlc.arg(used_at)::timestamptz)
+    AND ((used.kind = 'tool' AND t.key = used.key) OR (used.kind = 'model' AND m.key = used.key))
+  ORDER BY a.id
+  FOR NO KEY UPDATE OF a
+)
+UPDATE whitetower.agent_tooling SET last_used_at = sqlc.arg(used_at)::timestamptz
+WHERE id IN (SELECT id FROM target);

@@ -28,9 +28,8 @@ func (f *fixture) openItems(t *testing.T, kind string, subject uuid.UUID) int {
 	return n
 }
 
-// impatient returns the catalog on connections that wait at most 200 ms for
-// a lock.
-func (f *fixture) impatient(t *testing.T) *catalog.Catalog {
+// impatientPool opens connections that wait at most 200 ms for a lock.
+func (f *fixture) impatientPool(t *testing.T) *db.DB {
 	t.Helper()
 	cfg := f.database.Config
 	cfg.URL += "&lock_timeout=200ms"
@@ -39,8 +38,15 @@ func (f *fixture) impatient(t *testing.T) *catalog.Catalog {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
+	return pool
+}
+
+// impatient returns the catalog on connections that wait at most 200 ms for
+// a lock.
+func (f *fixture) impatient(t *testing.T) *catalog.Catalog {
+	t.Helper()
 	opts := f.opts
-	opts.DB = pool
+	opts.DB = f.impatientPool(t)
 	return catalog.New(opts)
 }
 

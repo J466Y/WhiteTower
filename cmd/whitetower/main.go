@@ -309,6 +309,10 @@ func serve(ctx context.Context, cfg config.Config, stdout io.Writer) error {
 	// the version counter, through the same Versions, which announces each
 	// change on the bus once it commits.
 	versions := govstate.NewVersions(bus, logger)
+	// When each agent last used its enabled tooling, which reviews read for
+	// their candidates to disable, and the job that keeps it from the audit
+	// log.
+	usage := catalog.NewUsage(catalog.UsageOptions{DB: database, Clock: clock.System, Logger: logger})
 	inv := inventory.New(inventory.Options{
 		DB:          database,
 		Clock:       clock.System,
@@ -322,9 +326,9 @@ func serve(ctx context.Context, cfg config.Config, stdout io.Writer) error {
 		// Until plan P1-08 brings selector halts, none is active for a
 		// write of an agent's governance state to add.
 		SelectorHalts: inventory.NoSelectorHalts{},
-		// Until plan P1-16 brings the agents' tooling, a review lists no
-		// candidate to disable.
-		Tooling: inventory.NoTooling{},
+		// A review lists the enabled tooling unused for
+		// lifecycle.review_unused_tooling_days as candidates to disable.
+		Tooling: usage,
 		// Until plan P1-08 brings halts and drills, none covers an agent, so
 		// no agent reaches coverage C3.
 		HaltCoverage: inventory.NoHaltCoverage{},
@@ -378,8 +382,9 @@ func serve(ctx context.Context, cfg config.Config, stdout io.Writer) error {
 	replica, _ := os.Hostname()
 	runner := jobs.New(jobs.Options{DB: database, Replica: replica, Logger: logger, Metrics: metrics.NewJobs(registry)})
 	// The lifecycle guard suspends the agents whose owner left or whose review
-	// lapsed, and reminds owners of their reviews.
-	for _, job := range []jobs.Job{authn.CleanupSessionsJob(sessionStore), inv.GuardJob(logger)} {
+	// lapsed, and reminds owners of their reviews; the use of tooling keeps
+	// when each enabled entry was last used.
+	for _, job := range []jobs.Job{authn.CleanupSessionsJob(sessionStore), inv.GuardJob(logger), usage.Job()} {
 		if err := runner.Add(job); err != nil {
 			return err
 		}

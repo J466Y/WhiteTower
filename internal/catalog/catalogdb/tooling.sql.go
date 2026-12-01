@@ -415,6 +415,25 @@ func (q *Queries) InsertToolingRequest(ctx context.Context, arg InsertToolingReq
 	return err
 }
 
+const lastLeafWithin = `-- name: LastLeafWithin :one
+SELECT coalesce(max(leaf_index), $1)::bigint FROM whitetower.audit_leaves
+WHERE leaf_index > $1 AND leaf_index <= $2
+`
+
+type LastLeafWithinParams struct {
+	After int64
+	UpTo  int64
+}
+
+// The last leaf of the audit log after one leaf index and at most another;
+// the first of them when there is none.
+func (q *Queries) LastLeafWithin(ctx context.Context, arg LastLeafWithinParams) (int64, error) {
+	row := q.db.QueryRow(ctx, lastLeafWithin, arg.After, arg.UpTo)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const listToolingRequests = `-- name: ListToolingRequests :many
 SELECT r.id, r.agent_id, r.server_id, r.tool_id, r.model_id, coalesce(s.key, t.key, m.key)::text AS entry_key,
   r.reason, r.requested_by, rp.display_name AS requester_name, rp.status AS requester_status, r.requested_at, r.status,
@@ -586,6 +605,60 @@ func (q *Queries) LockToolingRequest(ctx context.Context, id uuid.UUID) (Whiteto
 	return i, err
 }
 
+const markToolingUsed = `-- name: MarkToolingUsed :exec
+WITH used AS (
+  SELECT DISTINCT u.agent_id, u.kind, u.key
+  FROM (SELECT unnest($2::uuid[]) AS agent_id, unnest($3::text[]) AS kind,
+          unnest($4::text[]) AS key) AS u
+), target AS (
+  SELECT a.id FROM whitetower.agent_tooling a
+  JOIN used ON used.agent_id = a.agent_id
+  LEFT JOIN whitetower.catalog_tools t ON t.id = a.tool_id
+  LEFT JOIN whitetower.catalog_models m ON m.id = a.model_id
+  WHERE a.disabled_at IS NULL AND (a.last_used_at IS NULL OR a.last_used_at < $1::timestamptz)
+    AND ((used.kind = 'tool' AND t.key = used.key) OR (used.kind = 'model' AND m.key = used.key))
+  ORDER BY a.id
+  FOR NO KEY UPDATE OF a
+)
+UPDATE whitetower.agent_tooling SET last_used_at = $1::timestamptz
+WHERE id IN (SELECT id FROM target)
+`
+
+type MarkToolingUsedParams struct {
+	UsedAt   time.Time
+	AgentIds []uuid.UUID
+	Kinds    []string
+	Keys     []string
+}
+
+// Records that agents used the entries with these keys at the time given:
+// each agent's enabled row of each entry once, locked FOR NO KEY UPDATE in
+// the order of their IDs, so that the job and a disable never wait for each
+// other in a cycle. A row that a run marked at that time already is left as
+// it is.
+func (q *Queries) MarkToolingUsed(ctx context.Context, arg MarkToolingUsedParams) error {
+	_, err := q.db.Exec(ctx, markToolingUsed,
+		arg.UsedAt,
+		arg.AgentIds,
+		arg.Kinds,
+		arg.Keys,
+	)
+	return err
+}
+
+const readUpTo = `-- name: ReadUpTo :one
+SELECT coalesce((SELECT read_up_to FROM whitetower.job_state WHERE name = $1), -1)::bigint
+`
+
+// The position up to which a job has read the sequence it reads, -1 before
+// it read anything.
+func (q *Queries) ReadUpTo(ctx context.Context, name string) (int64, error) {
+	row := q.db.QueryRow(ctx, readUpTo, name)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const requestTools = `-- name: RequestTools :many
 SELECT tool_id FROM whitetower.tooling_request_tools WHERE request_id = $1 ORDER BY tool_id
 `
@@ -633,6 +706,37 @@ func (q *Queries) ResolveInboxItems(ctx context.Context, arg ResolveInboxItemsPa
 		arg.SubjectID,
 	)
 	return err
+}
+
+const setReadUpTo = `-- name: SetReadUpTo :exec
+INSERT INTO whitetower.job_state (name, read_up_to) VALUES ($1, $2)
+ON CONFLICT (name) DO UPDATE SET read_up_to = greatest(whitetower.job_state.read_up_to, excluded.read_up_to)
+`
+
+type SetReadUpToParams struct {
+	Name     string
+	ReadUpTo *int64
+}
+
+// Moves the position of a job forward, never back, should a replica that
+// lost the job's lock still run it.
+func (q *Queries) SetReadUpTo(ctx context.Context, arg SetReadUpToParams) error {
+	_, err := q.db.Exec(ctx, setReadUpTo, arg.Name, arg.ReadUpTo)
+	return err
+}
+
+const settingValue = `-- name: SettingValue :one
+
+SELECT value FROM whitetower.settings WHERE key = $1
+`
+
+// When enabled tooling was last used (CAT-09) -------------------------------------
+// The value of a setting, as JSON (domain model, section 5).
+func (q *Queries) SettingValue(ctx context.Context, key string) ([]byte, error) {
+	row := q.db.QueryRow(ctx, settingValue, key)
+	var value []byte
+	err := row.Scan(&value)
+	return value, err
 }
 
 const settleReviewItems = `-- name: SettleReviewItems :exec
@@ -692,4 +796,99 @@ func (q *Queries) ToolingRequestForDecision(ctx context.Context, id uuid.UUID) (
 		&i.Comment,
 	)
 	return i, err
+}
+
+const unusedTooling = `-- name: UnusedTooling :many
+SELECT (CASE WHEN a.tool_id IS NULL THEN 'model' ELSE 'tool' END)::text AS kind, coalesce(t.key, m.key)::text AS key,
+  a.last_used_at
+FROM whitetower.agent_tooling a
+LEFT JOIN whitetower.catalog_tools t ON t.id = a.tool_id
+LEFT JOIN whitetower.catalog_models m ON m.id = a.model_id
+WHERE a.agent_id = $1 AND a.disabled_at IS NULL
+  AND coalesce(a.last_used_at, a.enabled_at) < $2::timestamptz
+ORDER BY 1, 2, a.id
+`
+
+type UnusedToolingParams struct {
+	AgentID uuid.UUID
+	Since   time.Time
+}
+
+type UnusedToolingRow struct {
+	Kind       string
+	Key        string
+	LastUsedAt *time.Time
+}
+
+// The tools and models enabled for the agent that it has used neither since
+// the time given nor since they were enabled, by kind and key.
+func (q *Queries) UnusedTooling(ctx context.Context, arg UnusedToolingParams) ([]UnusedToolingRow, error) {
+	rows, err := q.db.Query(ctx, unusedTooling, arg.AgentID, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []UnusedToolingRow
+	for rows.Next() {
+		var i UnusedToolingRow
+		if err := rows.Scan(&i.Kind, &i.Key, &i.LastUsedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const usageEvents = `-- name: UsageEvents :many
+SELECT e.id, e.type, e.subject_agent_id, e.canonical
+FROM whitetower.audit_leaves l
+JOIN whitetower.audit_events e ON e.ingested_at = l.ingested_at AND e.id = l.audit_id
+WHERE l.leaf_index > $1 AND l.leaf_index <= $2
+  AND e.subject_agent_id IS NOT NULL AND e.action IN ('tool.invoke', 'model.invoke')
+  AND ((e.type = 'whitetower.decision.made.v1' AND e.outcome = 'allow') OR e.type = 'whitetower.action.executed.v1')
+ORDER BY l.leaf_index
+`
+
+type UsageEventsParams struct {
+	After int64
+	UpTo  int64
+}
+
+type UsageEventsRow struct {
+	ID             uuid.UUID
+	Type           string
+	SubjectAgentID *uuid.UUID
+	Canonical      []byte
+}
+
+// The events that the leaves after one leaf index and up to another seal and
+// that may record a use of tooling: the allowed decisions on calls of tools
+// and models, and the calls that enforcement points saw executed, among them
+// the provider-run ones, with their agent and their canonical bytes.
+func (q *Queries) UsageEvents(ctx context.Context, arg UsageEventsParams) ([]UsageEventsRow, error) {
+	rows, err := q.db.Query(ctx, usageEvents, arg.After, arg.UpTo)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []UsageEventsRow
+	for rows.Next() {
+		var i UsageEventsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Type,
+			&i.SubjectAgentID,
+			&i.Canonical,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

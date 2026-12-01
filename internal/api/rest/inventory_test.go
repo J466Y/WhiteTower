@@ -17,6 +17,7 @@ import (
 	"github.com/J466Y/WhiteTower/internal/api/rest/problem"
 	"github.com/J466Y/WhiteTower/internal/audit"
 	"github.com/J466Y/WhiteTower/internal/authz"
+	"github.com/J466Y/WhiteTower/internal/catalog"
 	"github.com/J466Y/WhiteTower/internal/govstate"
 	"github.com/J466Y/WhiteTower/internal/inventory"
 	"github.com/J466Y/WhiteTower/internal/platform/auth"
@@ -60,7 +61,7 @@ func inventoryStore(t *testing.T, people map[string]string) (Options, *db.DB) {
 	t.Helper()
 	ctx := context.Background()
 	pool := dbtest.New(t).Open(t)
-	catalog, err := audit.LoadCatalog(events.Files)
+	eventCatalog, err := audit.LoadCatalog(events.Files)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,11 +75,11 @@ func inventoryStore(t *testing.T, people map[string]string) (Options, *db.DB) {
 	opts := options(io.Discard)
 	opts.Authorizer = authz.NewAuthorizer()
 	opts.Inventory = inventory.New(inventory.Options{
-		DB: pool, Clock: clk, Writer: audit.NewWriter(catalog, clk), Authorizer: opts.Authorizer,
+		DB: pool, Clock: clk, Writer: audit.NewWriter(eventCatalog, clk), Authorizer: opts.Authorizer,
 		Versions:      govstate.NewVersions(notify.NewMemory(), opts.Logger),
 		Policies:      inventory.NoAgentPolicies{},
 		SelectorHalts: inventory.NoSelectorHalts{},
-		Tooling:       inventory.NoTooling{},
+		Tooling:       catalog.NewUsage(catalog.UsageOptions{DB: pool, Clock: clk, Logger: opts.Logger}),
 		HaltCoverage:  inventory.NoHaltCoverage{},
 		RoleMapping:   map[string]string{"wt-owner": "owner"},
 	})
