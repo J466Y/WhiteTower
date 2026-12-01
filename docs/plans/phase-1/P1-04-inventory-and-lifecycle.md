@@ -652,4 +652,4 @@ A person who keeps only the user role after they were offered a transfer of an a
 - The statement timeout bounds the filtered reads of the inventory only. No other read of the core has one, and every request shares one pool, of ten connections by default: a slow query elsewhere, such as an audit search, can still hold the pool (threat model, T-72).
 - The gates are per replica, in memory: two replicas run twice as many searches and exports.
 - A trigram index (`pg_trgm`, an extension) would make searches cheaper at scale, if P1-13's measurements ask for it; it needs the maintainer's agreement.
-- The threat model's T-09 and ST-24 name the first four characters only; the export also neutralizes tabs, carriage returns, leading spaces and the parts after a `;`. The review decides whether they say so.
+- The threat model's T-09 and ST-24 named the first four characters only; the export also neutralizes tabs, carriage returns, leading spaces and the parts after a `;`. Since the review of 2026-12-01 they say so (threat model v0.1.9), and the framework mapping names `inventory.exported` among the evidence of GDPR article 32.
