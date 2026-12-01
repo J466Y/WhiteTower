@@ -52,6 +52,9 @@ type Agents interface {
 	// primary owner or one of its delegates, or created the agent or its use
 	// case: whom separation of duties keeps from deciding on the agent.
 	IsParty(ctx context.Context, agentID, principalID uuid.UUID) (bool, error)
+	// Coverage returns the agent's coverage level now (INV-08), C0 to C3,
+	// read in a transaction of its own.
+	Coverage(ctx context.Context, agentID uuid.UUID) (string, error)
 }
 
 // Catalog keeps the MCP servers, tools and models of the organization.

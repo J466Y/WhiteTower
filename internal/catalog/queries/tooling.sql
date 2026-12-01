@@ -236,3 +236,60 @@ WITH used AS (
 )
 UPDATE whitetower.agent_tooling SET last_used_at = sqlc.arg(used_at)::timestamptz
 WHERE id IN (SELECT id FROM target);
+
+-- Declared tooling (CAT-08) ---------------------------------------------------------
+
+-- name: GetDeclaration :one
+-- The tooling declared for an agent, with who declared it last.
+SELECT d.declaration, d.declared_by, p.display_name, p.status, d.declared_at, d.version
+FROM whitetower.tooling_declarations d
+JOIN whitetower.principals p ON p.id = d.declared_by
+WHERE d.agent_id = $1;
+
+-- name: LockDeclaration :one
+-- Locks an agent's declaration FOR NO KEY UPDATE, so that two declarations
+-- happen one after the other, and the second sees the first.
+SELECT declaration, version FROM whitetower.tooling_declarations WHERE agent_id = $1 FOR NO KEY UPDATE;
+
+-- name: InsertDeclaration :execrows
+-- An agent's first declaration, unless a concurrent one made it first.
+INSERT INTO whitetower.tooling_declarations (agent_id, declaration, declared_by, declared_at, version)
+VALUES (sqlc.arg(agent_id), sqlc.arg(declaration), sqlc.arg(declared_by), sqlc.arg(declared_at), 1)
+ON CONFLICT (agent_id) DO NOTHING;
+
+-- name: UpdateDeclaration :exec
+UPDATE whitetower.tooling_declarations
+SET declaration = sqlc.arg(declaration), declared_by = sqlc.arg(declared_by), declared_at = sqlc.arg(declared_at),
+  version = version + 1
+WHERE agent_id = sqlc.arg(agent_id);
+
+-- name: DeclaredEntries :many
+-- The entries of the agent's current declaration, as its observations hold
+-- them.
+SELECT server_id, tool_id, model_id FROM whitetower.tooling_observations
+WHERE agent_id = $1 AND declared_by IS NOT NULL AND ended_at IS NULL;
+
+-- name: EndDeclaredObservations :exec
+-- Marks as no longer declared what the agent's new declaration leaves out,
+-- and what someone else declared before: a declaration replaces the one
+-- before it, whoever made it.
+UPDATE whitetower.tooling_observations SET ended_at = sqlc.arg(ended_at)
+WHERE agent_id = sqlc.arg(agent_id) AND declared_by IS NOT NULL AND ended_at IS NULL
+  AND NOT (declared_by = sqlc.arg(declared_by) AND coalesce(server_id, tool_id, model_id) = ANY(sqlc.arg(entry_ids)::uuid[]));
+
+-- name: ObserveDeclared :exec
+-- Records that the person declared these entries for the agent, in the
+-- order given: an entry declared before by the same person is declared
+-- again, and keeps when it was first.
+INSERT INTO whitetower.tooling_observations (id, agent_id, server_id, tool_id, model_id, declared_by, first_seen_at, last_seen_at)
+SELECT o.id, sqlc.arg(agent_id)::uuid, CASE WHEN o.kind = 'server' THEN o.entry END,
+  CASE WHEN o.kind = 'tool' THEN o.entry END, CASE WHEN o.kind = 'model' THEN o.entry END,
+  sqlc.arg(declared_by)::uuid, sqlc.arg(seen_at)::timestamptz, sqlc.arg(seen_at)::timestamptz
+FROM (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id, unnest(sqlc.arg(kinds)::text[]) AS kind,
+        unnest(sqlc.arg(entry_ids)::uuid[]) AS entry) AS o
+ON CONFLICT (agent_id, server_id, tool_id, model_id, instance_id, declared_by)
+DO UPDATE SET last_seen_at = excluded.last_seen_at, ended_at = NULL;
+
+-- name: ServerEntries :many
+-- Servers by their IDs, with their keys and references.
+SELECT id, key, reference FROM whitetower.catalog_servers WHERE id = ANY(sqlc.arg(ids)::uuid[]) ORDER BY key;

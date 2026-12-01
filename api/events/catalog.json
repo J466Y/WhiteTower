@@ -454,6 +454,16 @@
       "subject": "required",
       "schema": "schemas/whitetower.tooling.disabled.v1.json",
       "example": "examples/whitetower.tooling.disabled.v1.json"
+    },
+    {
+      "type": "whitetower.tooling.observed.v1",
+      "summary": "The tooling known of an agent changed: entries added and removed, with the reporting instance or the person who declared it (RFC-0002, section 9). They are named by key and by the SHA-256 of their references.",
+      "emitters": [
+        "core"
+      ],
+      "subject": "required",
+      "schema": "schemas/whitetower.tooling.observed.v1.json",
+      "example": "examples/whitetower.tooling.observed.v1.json"
     }
   ]
 }

@@ -492,7 +492,7 @@ func Handler(opts Options) http.Handler {
 		ErrorHandlerFunc: parameterError,
 	})
 	mux.Handle(BasePath+"/", unmatched(mux))
-	return chain(routed(mux), opts)
+	return chain(refuseLoneSurrogates(routed(mux)), opts)
 }
 
 // chain puts the middleware around the API's router. From the outside in:

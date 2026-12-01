@@ -122,6 +122,73 @@ func (s Server) DisableAgentTooling(ctx context.Context, request gen.DisableAgen
 	return res, nil
 }
 
+// GetAgentDeclaredTooling returns the tooling declared for an agent, with
+// its ETag (P1-16, step 3).
+func (s Server) GetAgentDeclaredTooling(ctx context.Context, request gen.GetAgentDeclaredToolingRequestObject) (gen.GetAgentDeclaredToolingResponseObject, error) {
+	if err := s.checkCatalog(); err != nil {
+		return nil, err
+	}
+	d, err := s.catalog.DeclaredTooling(ctx, request.Id)
+	if err != nil {
+		return nil, catalogError(err)
+	}
+	return gen.GetAgentDeclaredTooling200JSONResponse{Body: declaredToolingOf(d), Headers: gen.GetAgentDeclaredTooling200ResponseHeaders{ETag: ETag(d.Version)}}, nil
+}
+
+// DeclareAgentTooling replaces the tooling declared for an agent (P1-16,
+// step 3).
+func (s Server) DeclareAgentTooling(ctx context.Context, request gen.DeclareAgentToolingRequestObject) (gen.DeclareAgentToolingResponseObject, error) {
+	p, version, err := s.reviewOf(ctx, request.Params.IfMatch)
+	if err != nil {
+		return nil, err
+	}
+	body := request.Body
+	d := catalog.Declaration{
+		Servers: make([]catalog.DeclaredServer, len(body.Servers)), Tools: make([]catalog.DeclaredTool, len(body.Tools)),
+		Models: make([]catalog.DeclaredModel, len(body.Models)),
+	}
+	for i, s := range body.Servers {
+		d.Servers[i] = catalog.DeclaredServer{
+			Reference: s.Reference, Transport: string(s.Transport), Name: value(s.Name), Version: value(s.Version), Display: value(s.DisplayForm),
+		}
+	}
+	for i, t := range body.Tools {
+		d.Tools[i] = catalog.DeclaredTool{Kind: string(t.Kind), Name: t.Name, Server: t.Server, Provider: value(t.Provider), Type: value(t.Type)}
+	}
+	for i, m := range body.Models {
+		d.Models[i] = catalog.DeclaredModel{Provider: m.Provider, Endpoint: m.Endpoint, Name: m.Name}
+	}
+	declared, err := s.catalog.DeclareTooling(ctx, *p, request.Id, version, d)
+	if err != nil {
+		return nil, catalogError(err)
+	}
+	return gen.DeclareAgentTooling200JSONResponse{Body: declaredToolingOf(declared), Headers: gen.DeclareAgentTooling200ResponseHeaders{ETag: ETag(declared.Version)}}, nil
+}
+
+// declaredToolingOf is how the API shows the tooling declared for an agent.
+func declaredToolingOf(d *catalog.Declaration) gen.DeclaredTooling {
+	res := gen.DeclaredTooling{
+		Servers: make([]gen.DeclaredServer, len(d.Servers)), Tools: make([]gen.DeclaredTool, len(d.Tools)),
+		Models: make([]gen.DeclaredModel, len(d.Models)), DeclaredAt: d.DeclaredAt,
+	}
+	for i, s := range d.Servers {
+		res.Servers[i] = gen.DeclaredServer{
+			Reference: s.Reference, Transport: gen.DeclaredServerTransport(s.Transport), Name: optionalText(s.Name),
+			Version: optionalText(s.Version), DisplayForm: optionalText(s.Display),
+		}
+	}
+	for i, t := range d.Tools {
+		res.Tools[i] = gen.DeclaredTool{Kind: gen.ToolKind(t.Kind), Name: t.Name, Server: t.Server, Provider: optionalText(t.Provider), Type: optionalText(t.Type)}
+	}
+	for i, m := range d.Models {
+		res.Models[i] = gen.DeclaredModel{Provider: m.Provider, Endpoint: m.Endpoint, Name: m.Name}
+	}
+	if d.DeclaredBy != nil {
+		res.DeclaredBy = new(catalogPersonOf(*d.DeclaredBy))
+	}
+	return res
+}
+
 // toolingRequestOf is how the API shows a request to enable tooling.
 func toolingRequestOf(r *catalog.ToolingRequest) gen.ToolingRequest {
 	res := gen.ToolingRequest{

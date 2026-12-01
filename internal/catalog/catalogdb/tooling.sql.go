@@ -158,6 +158,39 @@ func (q *Queries) DecideToolingRequest(ctx context.Context, arg DecideToolingReq
 	return err
 }
 
+const declaredEntries = `-- name: DeclaredEntries :many
+SELECT server_id, tool_id, model_id FROM whitetower.tooling_observations
+WHERE agent_id = $1 AND declared_by IS NOT NULL AND ended_at IS NULL
+`
+
+type DeclaredEntriesRow struct {
+	ServerID *uuid.UUID
+	ToolID   *uuid.UUID
+	ModelID  *uuid.UUID
+}
+
+// The entries of the agent's current declaration, as its observations hold
+// them.
+func (q *Queries) DeclaredEntries(ctx context.Context, agentID uuid.UUID) ([]DeclaredEntriesRow, error) {
+	rows, err := q.db.Query(ctx, declaredEntries, agentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DeclaredEntriesRow
+	for rows.Next() {
+		var i DeclaredEntriesRow
+		if err := rows.Scan(&i.ServerID, &i.ToolID, &i.ModelID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const disableTooling = `-- name: DisableTooling :exec
 UPDATE whitetower.agent_tooling
 SET disabled_by = $1::uuid, disabled_at = $2::timestamptz,
@@ -366,6 +399,92 @@ func (q *Queries) EnabledFor(ctx context.Context, arg EnabledForParams) ([]Enabl
 	return items, nil
 }
 
+const endDeclaredObservations = `-- name: EndDeclaredObservations :exec
+UPDATE whitetower.tooling_observations SET ended_at = $1
+WHERE agent_id = $2 AND declared_by IS NOT NULL AND ended_at IS NULL
+  AND NOT (declared_by = $3 AND coalesce(server_id, tool_id, model_id) = ANY($4::uuid[]))
+`
+
+type EndDeclaredObservationsParams struct {
+	EndedAt    *time.Time
+	AgentID    uuid.UUID
+	DeclaredBy *uuid.UUID
+	EntryIds   []uuid.UUID
+}
+
+// Marks as no longer declared what the agent's new declaration leaves out,
+// and what someone else declared before: a declaration replaces the one
+// before it, whoever made it.
+func (q *Queries) EndDeclaredObservations(ctx context.Context, arg EndDeclaredObservationsParams) error {
+	_, err := q.db.Exec(ctx, endDeclaredObservations,
+		arg.EndedAt,
+		arg.AgentID,
+		arg.DeclaredBy,
+		arg.EntryIds,
+	)
+	return err
+}
+
+const getDeclaration = `-- name: GetDeclaration :one
+
+SELECT d.declaration, d.declared_by, p.display_name, p.status, d.declared_at, d.version
+FROM whitetower.tooling_declarations d
+JOIN whitetower.principals p ON p.id = d.declared_by
+WHERE d.agent_id = $1
+`
+
+type GetDeclarationRow struct {
+	Declaration []byte
+	DeclaredBy  uuid.UUID
+	DisplayName string
+	Status      string
+	DeclaredAt  time.Time
+	Version     int64
+}
+
+// Declared tooling (CAT-08) ---------------------------------------------------------
+// The tooling declared for an agent, with who declared it last.
+func (q *Queries) GetDeclaration(ctx context.Context, agentID uuid.UUID) (GetDeclarationRow, error) {
+	row := q.db.QueryRow(ctx, getDeclaration, agentID)
+	var i GetDeclarationRow
+	err := row.Scan(
+		&i.Declaration,
+		&i.DeclaredBy,
+		&i.DisplayName,
+		&i.Status,
+		&i.DeclaredAt,
+		&i.Version,
+	)
+	return i, err
+}
+
+const insertDeclaration = `-- name: InsertDeclaration :execrows
+INSERT INTO whitetower.tooling_declarations (agent_id, declaration, declared_by, declared_at, version)
+VALUES ($1, $2, $3, $4, 1)
+ON CONFLICT (agent_id) DO NOTHING
+`
+
+type InsertDeclarationParams struct {
+	AgentID     uuid.UUID
+	Declaration []byte
+	DeclaredBy  uuid.UUID
+	DeclaredAt  time.Time
+}
+
+// An agent's first declaration, unless a concurrent one made it first.
+func (q *Queries) InsertDeclaration(ctx context.Context, arg InsertDeclarationParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertDeclaration,
+		arg.AgentID,
+		arg.Declaration,
+		arg.DeclaredBy,
+		arg.DeclaredAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const insertRequestTools = `-- name: InsertRequestTools :exec
 INSERT INTO whitetower.tooling_request_tools (request_id, tool_id)
 SELECT $1::uuid, unnest($2::uuid[])
@@ -526,6 +645,24 @@ func (q *Queries) ListToolingRequests(ctx context.Context, arg ListToolingReques
 	return items, nil
 }
 
+const lockDeclaration = `-- name: LockDeclaration :one
+SELECT declaration, version FROM whitetower.tooling_declarations WHERE agent_id = $1 FOR NO KEY UPDATE
+`
+
+type LockDeclarationRow struct {
+	Declaration []byte
+	Version     int64
+}
+
+// Locks an agent's declaration FOR NO KEY UPDATE, so that two declarations
+// happen one after the other, and the second sees the first.
+func (q *Queries) LockDeclaration(ctx context.Context, agentID uuid.UUID) (LockDeclarationRow, error) {
+	row := q.db.QueryRow(ctx, lockDeclaration, agentID)
+	var i LockDeclarationRow
+	err := row.Scan(&i.Declaration, &i.Version)
+	return i, err
+}
+
 const lockEnabledTooling = `-- name: LockEnabledTooling :many
 
 SELECT a.id, a.tool_id, a.model_id FROM whitetower.agent_tooling a
@@ -646,6 +783,41 @@ func (q *Queries) MarkToolingUsed(ctx context.Context, arg MarkToolingUsedParams
 	return err
 }
 
+const observeDeclared = `-- name: ObserveDeclared :exec
+INSERT INTO whitetower.tooling_observations (id, agent_id, server_id, tool_id, model_id, declared_by, first_seen_at, last_seen_at)
+SELECT o.id, $1::uuid, CASE WHEN o.kind = 'server' THEN o.entry END,
+  CASE WHEN o.kind = 'tool' THEN o.entry END, CASE WHEN o.kind = 'model' THEN o.entry END,
+  $2::uuid, $3::timestamptz, $3::timestamptz
+FROM (SELECT unnest($4::uuid[]) AS id, unnest($5::text[]) AS kind,
+        unnest($6::uuid[]) AS entry) AS o
+ON CONFLICT (agent_id, server_id, tool_id, model_id, instance_id, declared_by)
+DO UPDATE SET last_seen_at = excluded.last_seen_at, ended_at = NULL
+`
+
+type ObserveDeclaredParams struct {
+	AgentID    uuid.UUID
+	DeclaredBy uuid.UUID
+	SeenAt     time.Time
+	Ids        []uuid.UUID
+	Kinds      []string
+	EntryIds   []uuid.UUID
+}
+
+// Records that the person declared these entries for the agent, in the
+// order given: an entry declared before by the same person is declared
+// again, and keeps when it was first.
+func (q *Queries) ObserveDeclared(ctx context.Context, arg ObserveDeclaredParams) error {
+	_, err := q.db.Exec(ctx, observeDeclared,
+		arg.AgentID,
+		arg.DeclaredBy,
+		arg.SeenAt,
+		arg.Ids,
+		arg.Kinds,
+		arg.EntryIds,
+	)
+	return err
+}
+
 const readUpTo = `-- name: ReadUpTo :one
 SELECT coalesce((SELECT read_up_to FROM whitetower.job_state WHERE name = $1), -1)::bigint
 `
@@ -706,6 +878,37 @@ func (q *Queries) ResolveInboxItems(ctx context.Context, arg ResolveInboxItemsPa
 		arg.SubjectID,
 	)
 	return err
+}
+
+const serverEntries = `-- name: ServerEntries :many
+SELECT id, key, reference FROM whitetower.catalog_servers WHERE id = ANY($1::uuid[]) ORDER BY key
+`
+
+type ServerEntriesRow struct {
+	ID        uuid.UUID
+	Key       string
+	Reference string
+}
+
+// Servers by their IDs, with their keys and references.
+func (q *Queries) ServerEntries(ctx context.Context, ids []uuid.UUID) ([]ServerEntriesRow, error) {
+	rows, err := q.db.Query(ctx, serverEntries, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ServerEntriesRow
+	for rows.Next() {
+		var i ServerEntriesRow
+		if err := rows.Scan(&i.ID, &i.Key, &i.Reference); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const setReadUpTo = `-- name: SetReadUpTo :exec
@@ -840,6 +1043,30 @@ func (q *Queries) UnusedTooling(ctx context.Context, arg UnusedToolingParams) ([
 		return nil, err
 	}
 	return items, nil
+}
+
+const updateDeclaration = `-- name: UpdateDeclaration :exec
+UPDATE whitetower.tooling_declarations
+SET declaration = $1, declared_by = $2, declared_at = $3,
+  version = version + 1
+WHERE agent_id = $4
+`
+
+type UpdateDeclarationParams struct {
+	Declaration []byte
+	DeclaredBy  uuid.UUID
+	DeclaredAt  time.Time
+	AgentID     uuid.UUID
+}
+
+func (q *Queries) UpdateDeclaration(ctx context.Context, arg UpdateDeclarationParams) error {
+	_, err := q.db.Exec(ctx, updateDeclaration,
+		arg.Declaration,
+		arg.DeclaredBy,
+		arg.DeclaredAt,
+		arg.AgentID,
+	)
+	return err
 }
 
 const usageEvents = `-- name: UsageEvents :many

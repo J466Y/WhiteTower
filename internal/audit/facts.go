@@ -86,6 +86,7 @@ var rules = map[string]rule{
 	"whitetower.tooling.request_declined.v1": {actor: "actor", reason: "reason"},
 	"whitetower.tooling.enabled.v1":          {actor: "actor"},
 	"whitetower.tooling.disabled.v1":         {actor: "actor", reason: "reason"},
+	"whitetower.tooling.observed.v1":         {actor: "actor"},
 }
 
 // outcomes maps the outcomes that events tell to those the audit log

@@ -1,0 +1,36 @@
+{
+  "specversion": "1.0",
+  "id": "0192f1d0-3c5a-7e21-8a4b-000000000039",
+  "source": "/core",
+  "type": "whitetower.tooling.observed.v1",
+  "time": "2026-11-30T16:20:11.902Z",
+  "subject": "0192f1c2-7a3b-7c4d-8e5f-000000000002",
+  "datacontenttype": "application/json",
+  "data": {
+    "declaration_version": 2,
+    "added": [
+      {
+        "type": "server",
+        "key": "githubcopilot",
+        "reference_sha256": "ca602dd499edea084d35bd6584aea648dec2778e67b48e10ab008ae0c1d06284"
+      },
+      {
+        "type": "tool",
+        "key": "githubcopilot/list_issues",
+        "reference_sha256": "18b8028200e4015eb5a7d7a45bb04607f3f15c06b608f729b1eee199acd821c7",
+        "discovered": true
+      }
+    ],
+    "removed": [
+      {
+        "type": "model",
+        "key": "openai/gpt-4o",
+        "reference_sha256": "552ee0c1121a25da5906e043255dfd351d0660140642ebf0faf7b5ad579dcac5"
+      }
+    ],
+    "actor": {
+      "type": "human",
+      "id": "0192f1c2-7a3b-7c4d-8e5f-0000000000a1"
+    }
+  }
+}

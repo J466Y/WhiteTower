@@ -1,6 +1,7 @@
 package rest_test
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"testing"
@@ -287,5 +288,67 @@ func TestDisablingAgentToolingThroughTheAPI(t *testing.T) {
 	again, err := f.api.Client.DisableAgentToolingWithResponse(ctx, f.agent, body, resttest.As(owen))
 	if err != nil || again.JSON200 == nil || len(again.JSON200.Entries) != 0 {
 		t.Fatalf("a second disable: %v %d %s", err, again.StatusCode(), again.Body)
+	}
+}
+
+// A declaration goes through the API with the ETag of the version read, for
+// the agent's owners and operators, and a body with the escape of a lone
+// surrogate is refused before it is decoded.
+func TestDeclaringAgentToolingThroughTheAPI(t *testing.T) {
+	f := toolingAPI(t)
+	ctx := context.Background()
+	empty, err := f.api.Client.GetAgentDeclaredToolingWithResponse(ctx, f.agent, resttest.As(auditor))
+	if err != nil || empty.JSON200 == nil || empty.HTTPResponse.Header.Get("ETag") != `"0"` || len(empty.JSON200.Servers) != 0 ||
+		empty.JSON200.Servers == nil || empty.JSON200.DeclaredBy != nil {
+		t.Fatalf("an agent without a declaration: %v %d %s", err, empty.StatusCode(), empty.Body)
+	}
+	body := apiclient.DeclareAgentToolingJSONRequestBody{
+		Servers: []apiclient.DeclaredServer{{Reference: "https://api.githubcopilot.com/mcp/", Transport: apiclient.DeclaredServerTransportHttp, Name: new("github")}},
+		Tools:   []apiclient.DeclaredTool{{Kind: apiclient.ToolKindMcp, Name: "create_issue", Server: new(0)}},
+		Models:  []apiclient.DeclaredModel{{Provider: "openai", Endpoint: "https://api.openai.com/v1", Name: "gpt-4o"}},
+	}
+	for _, tt := range []struct {
+		who     auth.Principal
+		ifMatch *string
+		status  int
+	}{
+		{owen, nil, http.StatusPreconditionRequired},
+		{owen, new(`"3"`), http.StatusPreconditionFailed},
+		{bob, new(`"0"`), http.StatusForbidden},
+		{alice, new(`"0"`), http.StatusForbidden},
+		{custodian, new(`"0"`), http.StatusForbidden},
+	} {
+		res, err := f.api.Client.DeclareAgentToolingWithResponse(ctx, f.agent, &apiclient.DeclareAgentToolingParams{IfMatch: tt.ifMatch}, body, resttest.As(tt.who))
+		if err != nil || res.StatusCode() != tt.status {
+			t.Fatalf("a declaration by %v with If-Match %v: %v %d %s", tt.who.Roles, tt.ifMatch, err, res.StatusCode(), res.Body)
+		}
+	}
+	lone := []byte(`{"servers":[{"reference":"https://api.githubcopilot.com/mcp/","transport":"http","name":"git\ud800hub"}],"tools":[],"models":[]}`)
+	refusedBody, err := f.api.Client.DeclareAgentToolingWithBodyWithResponse(ctx, f.agent, &apiclient.DeclareAgentToolingParams{IfMatch: new(`"0"`)},
+		"application/json", bytes.NewReader(lone), resttest.As(owen))
+	if err != nil || refusedBody.StatusCode() != http.StatusBadRequest {
+		t.Fatalf("a lone surrogate's escape: %v %d %s", err, refusedBody.StatusCode(), refusedBody.Body)
+	}
+	declared, err := f.api.Client.DeclareAgentToolingWithResponse(ctx, f.agent, &apiclient.DeclareAgentToolingParams{IfMatch: new(`"0"`)}, body, resttest.As(owen))
+	if err != nil || declared.JSON200 == nil {
+		t.Fatalf("%v %d %s", err, declared.StatusCode(), declared.Body)
+	}
+	if d := declared.JSON200; declared.HTTPResponse.Header.Get("ETag") != `"1"` || d.DeclaredBy == nil || d.DeclaredBy.Id.String() != owen.ID ||
+		d.DeclaredAt == nil || len(d.Servers) != 1 || d.Servers[0].Name == nil || *d.Servers[0].Name != "github" || d.Servers[0].DisplayForm != nil ||
+		len(d.Tools) != 1 || d.Tools[0].Server == nil || *d.Tools[0].Server != 0 || len(d.Models) != 1 {
+		t.Fatalf("the declaration %s, ETag %s", declared.Body, declared.HTTPResponse.Header.Get("ETag"))
+	}
+	read, err := f.api.Client.GetAgentDeclaredToolingWithResponse(ctx, f.agent, resttest.As(omar))
+	if err != nil || read.JSON200 == nil || read.HTTPResponse.Header.Get("ETag") != `"1"` || len(read.JSON200.Tools) != 1 {
+		t.Fatalf("the declaration read back: %v %d %s", err, read.StatusCode(), read.Body)
+	}
+	byOperator, err := f.api.Client.DeclareAgentToolingWithResponse(ctx, f.agent, &apiclient.DeclareAgentToolingParams{IfMatch: new(`"1"`)},
+		apiclient.DeclareAgentToolingJSONRequestBody{Servers: []apiclient.DeclaredServer{}, Tools: []apiclient.DeclaredTool{}, Models: []apiclient.DeclaredModel{}}, resttest.As(omar))
+	if err != nil || byOperator.JSON200 == nil || byOperator.HTTPResponse.Header.Get("ETag") != `"2"` || len(byOperator.JSON200.Servers) != 0 {
+		t.Fatalf("an operator's declaration: %v %d %s", err, byOperator.StatusCode(), byOperator.Body)
+	}
+	missing, err := f.api.Client.GetAgentDeclaredToolingWithResponse(ctx, uuid.New(), resttest.As(auditor))
+	if err != nil || missing.StatusCode() != http.StatusNotFound {
+		t.Fatalf("the declaration of an agent that does not exist: %v %d", err, missing.StatusCode())
 	}
 }

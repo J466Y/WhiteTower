@@ -453,18 +453,6 @@ func (Server) ListAgentTooling(context.Context, gen.ListAgentToolingRequestObjec
 	return nil, notBuilt()
 }
 
-// GetAgentDeclaredTooling returns the tooling declared for an agent (P1-16,
-// step 3).
-func (Server) GetAgentDeclaredTooling(context.Context, gen.GetAgentDeclaredToolingRequestObject) (gen.GetAgentDeclaredToolingResponseObject, error) {
-	return nil, notBuilt()
-}
-
-// DeclareAgentTooling replaces the tooling declared for an agent (P1-16,
-// step 3).
-func (Server) DeclareAgentTooling(context.Context, gen.DeclareAgentToolingRequestObject) (gen.DeclareAgentToolingResponseObject, error) {
-	return nil, notBuilt()
-}
-
 // toolApprovalOf reads a tool's approval.
 func toolApprovalOf(a gen.CatalogToolApproval) catalog.ToolApproval {
 	approval := catalog.ToolApproval{
