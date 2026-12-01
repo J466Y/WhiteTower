@@ -3185,6 +3185,11 @@ type ClientInterface interface {
 	// user role, sees only those, and no filter selects another. A principal
 	// or a use case that does not exist selects nothing.
 	//
+	// Coverage levels are computed as the agents are read, so a page with
+	// the filter by coverage reads at most a thousand agents: it can hold
+	// fewer agents than the limit, even none, while `nextCursor` says that
+	// more may follow. Follow `nextCursor` until it is null.
+	//
 	// A caller runs one search (`q`) at a time, and the server a few: a
 	// search beside another is refused with `rate_limited`. A list that the
 	// database does not finish within the time the server allows is refused
@@ -4652,6 +4657,11 @@ type ClientInterface interface {
 // page at a time (INV-09). Whoever may see only active agents, as the
 // user role, sees only those, and no filter selects another. A principal
 // or a use case that does not exist selects nothing.
+//
+// Coverage levels are computed as the agents are read, so a page with
+// the filter by coverage reads at most a thousand agents: it can hold
+// fewer agents than the limit, even none, while `nextCursor` says that
+// more may follow. Follow `nextCursor` until it is null.
 //
 // A caller runs one search (`q`) at a time, and the server a few: a
 // search beside another is refused with `rate_limited`. A list that the
@@ -11367,6 +11377,11 @@ type ClientWithResponsesInterface interface {
 	// user role, sees only those, and no filter selects another. A principal
 	// or a use case that does not exist selects nothing.
 	//
+	// Coverage levels are computed as the agents are read, so a page with
+	// the filter by coverage reads at most a thousand agents: it can hold
+	// fewer agents than the limit, even none, while `nextCursor` says that
+	// more may follow. Follow `nextCursor` until it is null.
+	//
 	// A caller runs one search (`q`) at a time, and the server a few: a
 	// search beside another is refused with `rate_limited`. A list that the
 	// database does not finish within the time the server allows is refused
@@ -16485,6 +16500,11 @@ func (r GetVersionResponse) ContentType() string {
 // page at a time (INV-09). Whoever may see only active agents, as the
 // user role, sees only those, and no filter selects another. A principal
 // or a use case that does not exist selects nothing.
+//
+// Coverage levels are computed as the agents are read, so a page with
+// the filter by coverage reads at most a thousand agents: it can hold
+// fewer agents than the limit, even none, while `nextCursor` says that
+// more may follow. Follow `nextCursor` until it is null.
 //
 // A caller runs one search (`q`) at a time, and the server a few: a
 // search beside another is refused with `rate_limited`. A list that the

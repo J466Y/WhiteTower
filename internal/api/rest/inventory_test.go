@@ -175,7 +175,6 @@ func TestTheInventoryThroughTheAPI(t *testing.T) {
 		len(list.Agents) != 1 || list.NextCursor != nil {
 		t.Fatalf("listAgents: %d %s", res.status, res.body)
 	}
-	problemOf(t, send(http.MethodGet, "/agents?coverage=C0", olivia, "", nil), problem.NotImplemented)
 	problemOf(t, send(http.MethodGet, "/agents?cursor=bm9wZQ", olivia, "", nil), problem.InvalidCursor)
 
 	useCase := "/use-cases/" + uc.Id.String()

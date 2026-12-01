@@ -242,6 +242,7 @@ func TestMalformedFiltersAreRefused(t *testing.T) {
 		{"a state twice", inventory.AgentFilter{States: []string{"draft", "draft"}}},
 		{"an unknown risk tier", inventory.AgentFilter{RiskTiers: []string{"extreme"}}},
 		{"five risk tiers", inventory.AgentFilter{RiskTiers: []string{"low", "medium", "high", "critical", "low"}}},
+		{"an unknown coverage level", inventory.AgentFilter{Coverage: []string{"C4"}}},
 		{"an environment that is not a slug", inventory.AgentFilter{Environment: "Prod!"}},
 		{"a label without a value", inventory.AgentFilter{Labels: []string{"team"}}},
 		{"a label with a malformed key", inventory.AgentFilter{Labels: []string{"Team=finance"}}},

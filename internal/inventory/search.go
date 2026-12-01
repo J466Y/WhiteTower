@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,6 +30,13 @@ const (
 	// searchesAtOnce bounds the searches that run at once on a replica; a
 	// caller runs one at a time.
 	searchesAtOnce = 4
+	// scanBatch is how many agents a filter by coverage reads at a time,
+	// and asks the levels of together.
+	scanBatch = 200
+	// scanBudget bounds the agents that a filter by coverage reads for one
+	// page: the scale that the MVP must sustain (NFR-07), so that one page
+	// covers its whole inventory.
+	scanBudget = 1000
 )
 
 // The bounds of the API's filters, which the generated server does not
@@ -36,6 +44,7 @@ const (
 const (
 	maxStatesFilter   = 8
 	maxRiskTierFilter = 4
+	maxCoverageFilter = 4
 	maxLabelFilter    = 16
 	maxSearch         = 200
 )
@@ -51,6 +60,8 @@ type AgentFilter struct {
 	RiskTiers []string
 	// Environment is an environment where the agent is deployed.
 	Environment string
+	// Coverage are coverage levels, one of which the agent is at now.
+	Coverage []string
 	// Labels are labels, each written key=value, which the agent carries
 	// every one of.
 	Labels []string
@@ -68,6 +79,9 @@ type agentQuery struct {
 	// params are the query's parameters, but for the position and the size
 	// of the page.
 	params inventorydb.ListAgentsParams
+	// coverage are the levels asked for, which the inventory computes once
+	// the query has read the agents.
+	coverage []string
 }
 
 // query checks the filter from what it holds alone, and returns it as the
@@ -79,6 +93,7 @@ func (f AgentFilter) query(caller auth.Principal) (agentQuery, error) {
 	checks := []error{
 		someOf("state", f.States, maxStatesFilter, lifecycleStates),
 		someOf("riskTier", f.RiskTiers, maxRiskTierFilter, riskTiers),
+		someOf("coverage", f.Coverage, maxCoverageFilter, coverageLevels),
 		plainText("q", f.Text, maxSearch),
 	}
 	if f.Environment != "" && !slugPattern.MatchString(f.Environment) {
@@ -104,7 +119,7 @@ func (f AgentFilter) query(caller auth.Principal) (agentQuery, error) {
 		UseCaseID:  f.UseCaseID,
 		OwnerID:    f.OwnerID,
 		Labels:     encoded,
-	}}
+	}, coverage: f.Coverage}
 	if f.Environment != "" {
 		q.params.Environment = &f.Environment
 	}
@@ -155,7 +170,9 @@ func likePattern(text string) *string {
 // slug, after the slug given, with their coverage levels, and the slug after
 // which the next page starts, or "" when no agent follows. Whoever may see
 // only active agents sees only those. A search runs through the gate of
-// searches, once the filter passed its checks.
+// searches, once the filter passed its checks. With a filter by coverage, a
+// page can hold fewer agents than size, even none, while more may follow
+// (see scan).
 func (inv *Inventory) List(ctx context.Context, caller auth.Principal, f AgentFilter, after string, size int) ([]Agent, string, error) {
 	if size < 1 || size > maxPage {
 		return nil, "", fmt.Errorf("a page of %d agents: want 1 to %d", size, maxPage)
@@ -170,6 +187,9 @@ func (inv *Inventory) List(ctx context.Context, caller auth.Principal, f AgentFi
 			return nil, "", err
 		}
 		defer leave()
+	}
+	if len(q.coverage) > 0 {
+		return inv.scan(ctx, q, after, size)
 	}
 	rows, err := inv.agentRows(ctx, q, after, size+1)
 	if err != nil {
@@ -190,6 +210,67 @@ func (inv *Inventory) List(ctx context.Context, caller auth.Principal, f AgentFi
 	}
 	if err := inv.cover(ctx, page...); err != nil {
 		return nil, "", err
+	}
+	return agents, next, nil
+}
+
+// scan returns a page of the agents that a query with a filter by coverage
+// selects. Levels are computed once the agents are read, so it reads those
+// that the rest of the query selects, by slug, a batch of scanBatch at a time,
+// asks their levels together, and keeps the agents at a level asked for. It
+// stops at a page and one agent more, at the end of the agents, or once it
+// has read scanBudget of them: a page then holds fewer agents than size,
+// even none, and the next one starts after the last agent read. Only agents
+// that the caller may see are read, so what a page costs tells nothing of
+// the others.
+func (inv *Inventory) scan(ctx context.Context, q agentQuery, after string, size int) ([]Agent, string, error) {
+	var kept []inventorydb.WhitetowerAgent
+	levels := map[uuid.UUID]string{}
+	next := ""
+	for read := 0; read < scanBudget && next == ""; {
+		rows, err := inv.agentRows(ctx, q, after, scanBatch)
+		if err != nil {
+			return nil, "", err
+		}
+		ids := make([]uuid.UUID, len(rows))
+		for i, r := range rows {
+			ids[i] = r.ID
+		}
+		batch, err := inv.levels(ctx, ids)
+		if err != nil {
+			return nil, "", err
+		}
+		for _, r := range rows {
+			read++
+			after = r.Slug
+			if !slices.Contains(q.coverage, batch[r.ID]) {
+				continue
+			}
+			if len(kept) == size {
+				next = kept[size-1].Slug
+				break
+			}
+			kept = append(kept, r)
+			levels[r.ID] = batch[r.ID]
+		}
+		if len(rows) < scanBatch && next == "" {
+			return inv.leveled(ctx, kept, levels, "")
+		}
+	}
+	if next == "" {
+		next = after
+	}
+	return inv.leveled(ctx, kept, levels, next)
+}
+
+// leveled completes the rows of agents, with the levels already computed.
+func (inv *Inventory) leveled(ctx context.Context, rows []inventorydb.WhitetowerAgent, levels map[uuid.UUID]string, next string) ([]Agent, string, error) {
+	agents, err := inv.assemble(ctx, inventorydb.New(inv.db), rows)
+	if err != nil {
+		return nil, "", err
+	}
+	for i := range agents {
+		agents[i].Coverage = levels[agents[i].ID]
 	}
 	return agents, next, nil
 }

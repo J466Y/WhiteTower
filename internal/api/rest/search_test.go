@@ -81,6 +81,9 @@ func TestFiltersAndTheSearchThroughTheAPI(t *testing.T) {
 		"q=triage&label=team%3Dfinance":     {"invoice-triage"},
 		"q=triage&environment=staging":      {},
 		"q=" + url.QueryEscape("  ranks  "): {"lead-scoring"},
+		"coverage=C0":                       {"invoice-triage", "lead-scoring"},
+		"coverage=C1&coverage=C3":           {},
+		"coverage=C0&limit=1":               {"invoice-triage"},
 	} {
 		if got := slugsOf(t, send(http.MethodGet, "/agents?"+query, olivia, "", nil)); !slices.Equal(got, want) {
 			t.Errorf("%q: got %v, want %v", query, got, want)
@@ -88,7 +91,7 @@ func TestFiltersAndTheSearchThroughTheAPI(t *testing.T) {
 	}
 	for _, query := range []string{
 		"state=paused", "riskTier=extreme", "environment=Production", "label=team", "label=Team%3Dsales",
-		"q=" + strings.Repeat("q", 201), "q=%00", "q=%FF", "ownerId=olivia",
+		"q=" + strings.Repeat("q", 201), "q=%00", "q=%FF", "ownerId=olivia", "coverage=C4", "coverage=C0&coverage=C0",
 	} {
 		problemOf(t, send(http.MethodGet, "/agents?"+query, olivia, "", nil), problem.BadRequest)
 	}

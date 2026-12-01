@@ -103,9 +103,6 @@ func (s Server) ListAgents(ctx context.Context, request gen.ListAgentsRequestObj
 		return nil, err
 	}
 	params := request.Params
-	if params.Coverage != nil {
-		return nil, filtersNotBuilt()
-	}
 	size, err := PageSize(params.Limit)
 	if err != nil {
 		return nil, err
@@ -116,7 +113,8 @@ func (s Server) ListAgents(ctx context.Context, request gen.ListAgentsRequestObj
 			return nil, err
 		}
 	}
-	filter := agentFilterOf(params.State, params.OwnerId, params.RiskTier, params.Environment, params.Label, params.UseCaseId, params.Q)
+	filter := agentFilterOf(params.State, params.OwnerId, params.RiskTier, params.Environment, params.Coverage,
+		params.Label, params.UseCaseId, params.Q)
 	agents, after, err := s.inventory.List(ctx, *p, filter, pos.After, size)
 	if err != nil {
 		return nil, s.listError(ctx, "listAgents", err)
@@ -138,7 +136,8 @@ func (s Server) ListAgents(ctx context.Context, request gen.ListAgentsRequestObj
 // agentFilterOf reads the filters that listAgents and exportAgents share
 // (INV-09), as the inventory takes them: the inventory checks them.
 func agentFilterOf(states *gen.AgentStateFilter, owner *gen.AgentOwnerFilter, tiers *gen.AgentRiskTierFilter,
-	environment *gen.AgentEnvironmentFilter, labels *gen.AgentLabelFilter, useCase *gen.AgentUseCaseFilter, q *gen.AgentSearch,
+	environment *gen.AgentEnvironmentFilter, coverage *gen.AgentCoverageFilter, labels *gen.AgentLabelFilter,
+	useCase *gen.AgentUseCaseFilter, q *gen.AgentSearch,
 ) inventory.AgentFilter {
 	f := inventory.AgentFilter{OwnerID: owner, UseCaseID: useCase, Environment: value(environment), Text: value(q)}
 	if states != nil {
@@ -149,6 +148,11 @@ func agentFilterOf(states *gen.AgentStateFilter, owner *gen.AgentOwnerFilter, ti
 	if tiers != nil {
 		for _, t := range *tiers {
 			f.RiskTiers = append(f.RiskTiers, string(t))
+		}
+	}
+	if coverage != nil {
+		for _, c := range *coverage {
+			f.Coverage = append(f.Coverage, string(c))
 		}
 	}
 	if labels != nil {
