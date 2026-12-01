@@ -110,3 +110,24 @@ VALUES (sqlc.arg(id), sqlc.arg(role), sqlc.arg(kind), sqlc.arg(subject_type), sq
 UPDATE whitetower.inbox_items SET resolved_at = sqlc.arg(resolved_at)
 WHERE kind = sqlc.arg(kind) AND subject_type = sqlc.arg(subject_type) AND subject_id = sqlc.arg(subject_id)
   AND resolved_at IS NULL;
+
+-- Disables -----------------------------------------------------------------------
+
+-- name: LockEnabledTooling :many
+-- Locks the agent's enabled rows of these tools, of the tools of these
+-- servers and of these models, FOR NO KEY UPDATE in the order of their IDs,
+-- so that two disables never wait for each other in a cycle.
+SELECT a.id, a.tool_id, a.model_id FROM whitetower.agent_tooling a
+LEFT JOIN whitetower.catalog_tools t ON t.id = a.tool_id
+WHERE a.agent_id = sqlc.arg(agent_id) AND a.disabled_at IS NULL
+  AND (a.tool_id = ANY(sqlc.arg(tool_ids)::uuid[]) OR t.server_id = ANY(sqlc.arg(server_ids)::uuid[])
+    OR a.model_id = ANY(sqlc.arg(model_ids)::uuid[]))
+ORDER BY a.id
+FOR NO KEY UPDATE OF a;
+
+-- name: DisableTooling :exec
+-- Disables enabled rows, with who disabled them, when and why.
+UPDATE whitetower.agent_tooling
+SET disabled_by = sqlc.arg(disabled_by)::uuid, disabled_at = sqlc.arg(disabled_at)::timestamptz,
+  disable_reason = sqlc.arg(reason)::text
+WHERE id = ANY(sqlc.arg(ids)::uuid[]) AND disabled_at IS NULL;

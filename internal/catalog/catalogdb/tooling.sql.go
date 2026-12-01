@@ -130,6 +130,31 @@ func (q *Queries) DecideToolingRequest(ctx context.Context, arg DecideToolingReq
 	return err
 }
 
+const disableTooling = `-- name: DisableTooling :exec
+UPDATE whitetower.agent_tooling
+SET disabled_by = $1::uuid, disabled_at = $2::timestamptz,
+  disable_reason = $3::text
+WHERE id = ANY($4::uuid[]) AND disabled_at IS NULL
+`
+
+type DisableToolingParams struct {
+	DisabledBy uuid.UUID
+	DisabledAt time.Time
+	Reason     string
+	Ids        []uuid.UUID
+}
+
+// Disables enabled rows, with who disabled them, when and why.
+func (q *Queries) DisableTooling(ctx context.Context, arg DisableToolingParams) error {
+	_, err := q.db.Exec(ctx, disableTooling,
+		arg.DisabledBy,
+		arg.DisabledAt,
+		arg.Reason,
+		arg.Ids,
+	)
+	return err
+}
+
 const disabledSince = `-- name: DisabledSince :one
 SELECT EXISTS (
   SELECT FROM whitetower.agent_tooling
@@ -444,6 +469,59 @@ func (q *Queries) ListToolingRequests(ctx context.Context, arg ListToolingReques
 			&i.DecidedAt,
 			&i.Comment,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockEnabledTooling = `-- name: LockEnabledTooling :many
+
+SELECT a.id, a.tool_id, a.model_id FROM whitetower.agent_tooling a
+LEFT JOIN whitetower.catalog_tools t ON t.id = a.tool_id
+WHERE a.agent_id = $1 AND a.disabled_at IS NULL
+  AND (a.tool_id = ANY($2::uuid[]) OR t.server_id = ANY($3::uuid[])
+    OR a.model_id = ANY($4::uuid[]))
+ORDER BY a.id
+FOR NO KEY UPDATE OF a
+`
+
+type LockEnabledToolingParams struct {
+	AgentID   uuid.UUID
+	ToolIds   []uuid.UUID
+	ServerIds []uuid.UUID
+	ModelIds  []uuid.UUID
+}
+
+type LockEnabledToolingRow struct {
+	ID      uuid.UUID
+	ToolID  *uuid.UUID
+	ModelID *uuid.UUID
+}
+
+// Disables -----------------------------------------------------------------------
+// Locks the agent's enabled rows of these tools, of the tools of these
+// servers and of these models, FOR NO KEY UPDATE in the order of their IDs,
+// so that two disables never wait for each other in a cycle.
+func (q *Queries) LockEnabledTooling(ctx context.Context, arg LockEnabledToolingParams) ([]LockEnabledToolingRow, error) {
+	rows, err := q.db.Query(ctx, lockEnabledTooling,
+		arg.AgentID,
+		arg.ToolIds,
+		arg.ServerIds,
+		arg.ModelIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LockEnabledToolingRow
+	for rows.Next() {
+		var i LockEnabledToolingRow
+		if err := rows.Scan(&i.ID, &i.ToolID, &i.ModelID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -1,0 +1,23 @@
+{
+  "specversion": "1.0",
+  "id": "0192f1d0-3c5a-7e21-8a4b-000000000038",
+  "source": "/core",
+  "type": "whitetower.tooling.disabled.v1",
+  "time": "2026-11-30T14:41:02.505Z",
+  "subject": "0192f1c2-7a3b-7c4d-8e5f-000000000001",
+  "datacontenttype": "application/json",
+  "data": {
+    "entries": [
+      {
+        "type": "tool",
+        "key": "githubcopilot/create_issue",
+        "reference_sha256": "6598e1ecfcf6c42b8a35d3d8ea93bff1b44cd1c1d109b8e9464c1079165d4d54"
+      }
+    ],
+    "reason": "The agent filed issues in the wrong repository.",
+    "actor": {
+      "type": "human",
+      "id": "0192f1c2-7a3b-7c4d-8e5f-0000000000a3"
+    }
+  }
+}

@@ -280,6 +280,127 @@ func (c *Catalog) DeclineToolingRequest(ctx context.Context, caller auth.Princip
 	return c.toolingRequest(ctx, agent, id)
 }
 
+// MaxDisableEntries bounds the entries that one disable names, as the public
+// API does.
+const MaxDisableEntries = 256
+
+// DisableTooling disables at once, with a reason, tools and models enabled
+// for the agent; naming an MCP server disables its tools that are enabled
+// (CAT-03). The agent's owners disable its tooling, and the advisory
+// committee and operators any agent's, people and service accounts alike,
+// since a disable only restricts. It returns the entries it disabled, and
+// leaves out one that is not enabled. It takes no version, so that it never
+// waits on one; enabling again needs a new request. Pull request 4 rebuilds
+// the agent's bundle after commit, and a disable never waits for that.
+func (c *Catalog) DisableTooling(ctx context.Context, caller auth.Principal, agent uuid.UUID, entries []EntrySelector, reason string) ([]EntryRef, error) {
+	actor, err := principalID(caller)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkReason("reason", reason, true); err != nil {
+		return nil, err
+	}
+	if len(entries) == 0 || len(entries) > MaxDisableEntries {
+		return nil, refuse(Invalid, "entries: 1 to %d", MaxDisableEntries)
+	}
+	params := catalogdb.LockEnabledToolingParams{AgentID: agent}
+	for i, e := range entries {
+		if err := oneOf(fmt.Sprintf("entries[%d].type", i), e.Type, entryTypes...); err != nil {
+			return nil, err
+		}
+		switch e.Type {
+		case "server":
+			params.ServerIds = append(params.ServerIds, e.ID)
+		case "tool":
+			params.ToolIds = append(params.ToolIds, e.ID)
+		default:
+			params.ModelIds = append(params.ModelIds, e.ID)
+		}
+	}
+	if _, err := agentState(ctx, catalogdb.New(c.db), agent); err != nil {
+		return nil, err
+	}
+	own, err := c.agents.IsOwner(ctx, agent, actor)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.permits(ctx, caller, authz.PermissionToolingDisable, own); err != nil {
+		return nil, err
+	}
+	var disabled []EntryRef
+	err = c.db.InTx(ctx, func(ctx context.Context, tx *db.Tx) error {
+		q := catalogdb.New(tx)
+		rows, err := q.LockEnabledTooling(ctx, params)
+		if err != nil {
+			return fmt.Errorf("locking the agent's enabled tooling: %w", err)
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		var ids, toolIDs, modelIDs []uuid.UUID
+		for _, row := range rows {
+			ids = append(ids, row.ID)
+			if row.ToolID != nil {
+				toolIDs = append(toolIDs, *row.ToolID)
+			} else {
+				modelIDs = append(modelIDs, *row.ModelID)
+			}
+		}
+		if err := q.DisableTooling(ctx, catalogdb.DisableToolingParams{
+			DisabledBy: actor, DisabledAt: c.clk.Now().UTC(), Reason: reason, Ids: ids,
+		}); err != nil {
+			return fmt.Errorf("disabling the agent's tooling: %w", err)
+		}
+		var named []eventEntry
+		if disabled, named, err = entryRefs(ctx, q, toolIDs, modelIDs); err != nil {
+			return err
+		}
+		return c.recordEntries(ctx, tx, "whitetower.tooling.disabled.v1", agent, map[string]any{
+			"reason": reason, "actor": toolingActor(caller),
+		}, named)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return disabled, nil
+}
+
+// entryRefs returns tools and models by their IDs, as the API and the events
+// name them.
+func entryRefs(ctx context.Context, q *catalogdb.Queries, toolIDs, modelIDs []uuid.UUID) ([]EntryRef, []eventEntry, error) {
+	var refs []EntryRef
+	var named []eventEntry
+	if len(toolIDs) > 0 {
+		tools, err := q.ToolsForReview(ctx, toolIDs)
+		if err != nil {
+			return nil, nil, fmt.Errorf("reading the tools: %w", err)
+		}
+		entries, err := toolEntries(ctx, q, tools)
+		if err != nil {
+			return nil, nil, err
+		}
+		for i, t := range tools {
+			refs = append(refs, EntryRef{Type: "tool", ID: t.ID, Key: t.Key})
+			named = append(named, eventEntry{Type: "tool", Key: entries[i].Key, ReferenceSHA256: entries[i].ReferenceSHA256})
+		}
+	}
+	if len(modelIDs) > 0 {
+		models, err := q.ModelsForReview(ctx, modelIDs)
+		if err != nil {
+			return nil, nil, fmt.Errorf("reading the models: %w", err)
+		}
+		for _, m := range models {
+			ref, err := modelReference(m)
+			if err != nil {
+				return nil, nil, err
+			}
+			refs = append(refs, EntryRef{Type: "model", ID: m.ID, Key: m.Key})
+			named = append(named, eventEntry{Type: "model", Key: m.Key, ReferenceSHA256: sha256Hex(ref)})
+		}
+	}
+	return refs, named, nil
+}
+
 // ToolingRequests returns a page of at most size of the agent's requests,
 // newest first, in any of the statuses given or in every status, before the
 // request given, and whether more follow.
@@ -493,10 +614,9 @@ func decidable(ctx context.Context, q *catalogdb.Queries, r catalogdb.Whitetower
 }
 
 // enablement is what an approval enables: the tools or the model that its
-// request names and that are not enabled for the agent yet.
+// request names and that are not enabled for the agent yet, by their IDs.
 type enablement struct {
-	tools []catalogdb.WhitetowerCatalogTool
-	model *catalogdb.WhitetowerCatalogModel
+	tools, models []uuid.UUID
 }
 
 // enabling reads what an approval of the request would enable. It refuses
@@ -532,22 +652,9 @@ func enabling(ctx context.Context, q *catalogdb.Queries, r catalogdb.WhitetowerT
 			return e.ToolID != nil && *e.ToolID == id || e.ModelID != nil && *e.ModelID == id
 		})
 	}
-	toolIDs, modelIDs = slices.DeleteFunc(toolIDs, isEnabled), slices.DeleteFunc(modelIDs, isEnabled)
-	if len(toolIDs) == 0 && len(modelIDs) == 0 {
+	e := &enablement{tools: slices.DeleteFunc(toolIDs, isEnabled), models: slices.DeleteFunc(modelIDs, isEnabled)}
+	if len(e.tools) == 0 && len(e.models) == 0 {
 		return nil, refuse(Conflict, "everything that the request names is enabled for the agent already: decline it")
-	}
-	e := &enablement{}
-	if len(toolIDs) > 0 {
-		if e.tools, err = q.ToolsForReview(ctx, toolIDs); err != nil {
-			return nil, fmt.Errorf("reading the tools to enable: %w", err)
-		}
-	}
-	if len(modelIDs) > 0 {
-		models, err := q.ModelsForReview(ctx, modelIDs)
-		if err != nil || len(models) != 1 {
-			return nil, fmt.Errorf("reading the model to enable: %d models, %w", len(models), err)
-		}
-		e.model = &models[0]
 	}
 	return e, nil
 }
@@ -556,52 +663,44 @@ func enabling(ctx context.Context, q *catalogdb.Queries, r catalogdb.WhitetowerT
 // returns the entries it enabled, as its events name them. It refuses the
 // approval if a concurrent one enabled all of them first.
 func (e *enablement) enable(ctx context.Context, q *catalogdb.Queries, agent, request uuid.UUID, now time.Time) ([]eventEntry, error) {
-	var entries []eventEntry
-	if e.model != nil {
+	var toolIDs, modelIDs []uuid.UUID
+	for _, model := range e.models {
 		id, err := uuid.NewV7()
 		if err != nil {
 			return nil, fmt.Errorf("generating an enablement's ID: %w", err)
 		}
-		n, err := q.EnableModel(ctx, catalogdb.EnableModelParams{ID: id, AgentID: agent, ModelID: &e.model.ID, RequestID: request, EnabledAt: now})
+		n, err := q.EnableModel(ctx, catalogdb.EnableModelParams{ID: id, AgentID: agent, ModelID: &model, RequestID: request, EnabledAt: now})
 		if err != nil {
 			return nil, fmt.Errorf("enabling the model: %w", err)
 		}
 		if n == 1 {
-			ref, err := modelReference(*e.model)
-			if err != nil {
-				return nil, err
-			}
-			entries = append(entries, eventEntry{Type: "model", Key: e.model.Key, ReferenceSHA256: sha256Hex(ref)})
+			modelIDs = append(modelIDs, model)
 		}
 	}
 	if len(e.tools) > 0 {
-		params := catalogdb.EnableToolsParams{AgentID: agent, RequestID: request, EnabledAt: now}
-		for _, t := range e.tools {
+		params := catalogdb.EnableToolsParams{AgentID: agent, ToolIds: e.tools, RequestID: request, EnabledAt: now}
+		for range e.tools {
 			id, err := uuid.NewV7()
 			if err != nil {
 				return nil, fmt.Errorf("generating an enablement's ID: %w", err)
 			}
-			params.Ids, params.ToolIds = append(params.Ids, id), append(params.ToolIds, t.ID)
+			params.Ids = append(params.Ids, id)
 		}
 		enabled, err := q.EnableTools(ctx, params)
 		if err != nil {
 			return nil, fmt.Errorf("enabling the tools: %w", err)
 		}
-		tools := slices.DeleteFunc(slices.Clone(e.tools), func(t catalogdb.WhitetowerCatalogTool) bool {
-			return !slices.ContainsFunc(enabled, func(id *uuid.UUID) bool { return id != nil && *id == t.ID })
-		})
-		named, err := toolEntries(ctx, q, tools)
-		if err != nil {
-			return nil, err
-		}
-		for _, n := range named {
-			entries = append(entries, eventEntry{Type: n.Type, Key: n.Key, ReferenceSHA256: n.ReferenceSHA256})
+		for _, id := range enabled {
+			if id != nil {
+				toolIDs = append(toolIDs, *id)
+			}
 		}
 	}
-	if len(entries) == 0 {
+	if len(toolIDs) == 0 && len(modelIDs) == 0 {
 		return nil, refuse(Conflict, "everything that the request names is enabled for the agent already: decline it")
 	}
-	return entries, nil
+	_, named, err := entryRefs(ctx, q, toolIDs, modelIDs)
+	return named, err
 }
 
 // requestedEntry returns the entry that a request names, as its events name

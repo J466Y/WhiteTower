@@ -236,3 +236,56 @@ func TestAgentToolingRequestsThroughTheAPI(t *testing.T) {
 		}
 	}
 }
+
+// A disable goes through the API at once, for the agent's owners, the
+// advisory committee and operators, and leaves out what is not enabled.
+func TestDisablingAgentToolingThroughTheAPI(t *testing.T) {
+	f := toolingAPI(t)
+	ctx := context.Background()
+	requested, err := f.api.Client.RequestAgentToolingWithResponse(ctx, f.agent, apiclient.RequestAgentToolingJSONRequestBody{
+		Entry: apiclient.ToolingEntrySelector{EntryType: apiclient.CatalogEntryTypeTool, EntryId: f.web}, Reason: "Searches.",
+	}, resttest.As(owen))
+	if err != nil || requested.JSON201 == nil {
+		t.Fatalf("%v %d %s", err, requested.StatusCode(), requested.Body)
+	}
+	if res, err := f.api.Client.ApproveAgentToolingRequestWithResponse(ctx, f.agent, requested.JSON201.Id,
+		apiclient.ApproveAgentToolingRequestJSONRequestBody{}, resttest.As(adam)); err != nil || res.JSON200 == nil {
+		t.Fatalf("%v %d %s", err, res.StatusCode(), res.Body)
+	}
+	body := apiclient.DisableAgentToolingJSONRequestBody{
+		Entries: []apiclient.ToolingEntrySelector{
+			{EntryType: apiclient.CatalogEntryTypeTool, EntryId: f.web},
+			{EntryType: apiclient.CatalogEntryTypeModel, EntryId: f.gpt},
+		},
+		Reason: "Searches the wrong vendors.",
+	}
+	for _, tt := range []struct {
+		who    auth.Principal
+		reason string
+		status int
+	}{
+		{bob, body.Reason, http.StatusForbidden},
+		{auditor, body.Reason, http.StatusForbidden},
+		{custodian, body.Reason, http.StatusForbidden},
+		{owen, " ", http.StatusBadRequest},
+	} {
+		b := body
+		b.Reason = tt.reason
+		res, err := f.api.Client.DisableAgentToolingWithResponse(ctx, f.agent, b, resttest.As(tt.who))
+		if err != nil || res.StatusCode() != tt.status {
+			t.Fatalf("a disable by %v: %v %d %s", tt.who.Roles, err, res.StatusCode(), res.Body)
+		}
+	}
+	disabled, err := f.api.Client.DisableAgentToolingWithResponse(ctx, f.agent, body, resttest.As(omar))
+	if err != nil || disabled.JSON200 == nil {
+		t.Fatalf("%v %d %s", err, disabled.StatusCode(), disabled.Body)
+	}
+	if e := disabled.JSON200.Entries; len(e) != 1 || e[0].EntryId != f.web || e[0].EntryType != apiclient.CatalogEntryTypeTool ||
+		e[0].Key != "provider.openai/web_search" {
+		t.Fatalf("the disabled entries %s", disabled.Body)
+	}
+	again, err := f.api.Client.DisableAgentToolingWithResponse(ctx, f.agent, body, resttest.As(owen))
+	if err != nil || again.JSON200 == nil || len(again.JSON200.Entries) != 0 {
+		t.Fatalf("a second disable: %v %d %s", err, again.StatusCode(), again.Body)
+	}
+}

@@ -444,6 +444,16 @@
       "subject": "required",
       "schema": "schemas/whitetower.tooling.enabled.v1.json",
       "example": "examples/whitetower.tooling.enabled.v1.json"
+    },
+    {
+      "type": "whitetower.tooling.disabled.v1",
+      "summary": "Tools or models were disabled for an agent, at once, with the person or service account that disabled them and the reason (RFC-0002, section 9). They are named by key and by the SHA-256 of their references.",
+      "emitters": [
+        "core"
+      ],
+      "subject": "required",
+      "schema": "schemas/whitetower.tooling.disabled.v1.json",
+      "example": "examples/whitetower.tooling.disabled.v1.json"
     }
   ]
 }

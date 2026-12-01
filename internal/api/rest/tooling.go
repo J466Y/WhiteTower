@@ -101,6 +101,27 @@ func (s Server) DeclineAgentToolingRequest(ctx context.Context, request gen.Decl
 	return gen.DeclineAgentToolingRequest200JSONResponse(toolingRequestOf(r)), nil
 }
 
+// DisableAgentTooling disables an agent's tooling at once (P1-16, step 3).
+func (s Server) DisableAgentTooling(ctx context.Context, request gen.DisableAgentToolingRequestObject) (gen.DisableAgentToolingResponseObject, error) {
+	p, err := s.reviewer(ctx)
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]catalog.EntrySelector, len(request.Body.Entries))
+	for i, e := range request.Body.Entries {
+		entries[i] = catalog.EntrySelector{Type: string(e.EntryType), ID: e.EntryId}
+	}
+	disabled, err := s.catalog.DisableTooling(ctx, *p, request.Id, entries, request.Body.Reason)
+	if err != nil {
+		return nil, catalogError(err)
+	}
+	res := gen.DisableAgentTooling200JSONResponse{Entries: make([]gen.ToolingEntryRef, len(disabled))}
+	for i, e := range disabled {
+		res.Entries[i] = toolingEntryOf(e)
+	}
+	return res, nil
+}
+
 // toolingRequestOf is how the API shows a request to enable tooling.
 func toolingRequestOf(r *catalog.ToolingRequest) gen.ToolingRequest {
 	res := gen.ToolingRequest{

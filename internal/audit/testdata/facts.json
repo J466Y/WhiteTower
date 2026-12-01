@@ -272,6 +272,13 @@
     "outcome": "success",
     "reason": "Token rotated for automation script"
   },
+  "whitetower.tooling.disabled.v1": {
+    "action": "tooling.disabled",
+    "actor_id": "0192f1c2-7a3b-7c4d-8e5f-0000000000a3",
+    "actor_type": "human",
+    "outcome": "",
+    "reason": "The agent filed issues in the wrong repository."
+  },
   "whitetower.tooling.enabled.v1": {
     "action": "tooling.enabled",
     "actor_id": "0192f1c2-7a3b-7c4d-8e5f-0000000000a2",

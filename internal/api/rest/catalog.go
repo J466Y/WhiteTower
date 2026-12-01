@@ -453,11 +453,6 @@ func (Server) ListAgentTooling(context.Context, gen.ListAgentToolingRequestObjec
 	return nil, notBuilt()
 }
 
-// DisableAgentTooling disables an agent's tooling at once (P1-16, step 3).
-func (Server) DisableAgentTooling(context.Context, gen.DisableAgentToolingRequestObject) (gen.DisableAgentToolingResponseObject, error) {
-	return nil, notBuilt()
-}
-
 // GetAgentDeclaredTooling returns the tooling declared for an agent (P1-16,
 // step 3).
 func (Server) GetAgentDeclaredTooling(context.Context, gen.GetAgentDeclaredToolingRequestObject) (gen.GetAgentDeclaredToolingResponseObject, error) {

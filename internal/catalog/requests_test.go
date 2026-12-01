@@ -436,6 +436,9 @@ func TestEnablementWaitsForNoAgentOrStateLock(t *testing.T) {
 	if _, err := impatient.DeclineToolingRequest(ctx, f.adam, f.agent, web.ID, "No."); err != nil {
 		t.Fatalf("a decline while a halt holds the agent: %v", err)
 	}
+	if got, err := impatient.DisableTooling(ctx, olivia, f.agent, []catalog.EntrySelector{gpt}, "Restricted."); err != nil || len(got) != 1 {
+		t.Fatalf("a disable while a halt holds the agent: %+v %v", got, err)
+	}
 }
 
 func TestTheRequestsOfAnAgentComeNewestFirst(t *testing.T) {
