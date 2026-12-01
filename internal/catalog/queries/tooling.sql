@@ -356,3 +356,25 @@ FROM whitetower.tooling_observations o
 LEFT JOIN whitetower.principals p ON p.id = o.declared_by
 WHERE o.agent_id = sqlc.arg(agent_id) AND coalesce(o.server_id, o.tool_id, o.model_id) = ANY(sqlc.arg(entry_ids)::uuid[])
 ORDER BY o.first_seen_at, o.id;
+
+-- The bound on what waits for review (DC-10) ------------------------------------------
+
+-- name: CountPendingFrom :one
+-- What waits for review that the agent's reports and declarations brought,
+-- the same that DeclinePendingFrom declines: its discovered entries that no
+-- reviewer declined, and the definitions and digests it reported that
+-- differ from their entry's pinned one and that no reviewer approved or
+-- declined.
+SELECT
+  (SELECT count(*) FROM whitetower.catalog_servers s
+   WHERE s.first_agent_id = sqlc.arg(agent_id) AND s.status = 'discovered' AND s.declined_at IS NULL)::bigint AS servers,
+  (SELECT count(*) FROM whitetower.catalog_tools t
+   WHERE t.first_agent_id = sqlc.arg(agent_id) AND t.status = 'discovered' AND t.declined_at IS NULL)::bigint AS tools,
+  (SELECT count(*) FROM whitetower.catalog_models m
+   WHERE m.first_agent_id = sqlc.arg(agent_id) AND m.status = 'discovered' AND m.declined_at IS NULL)::bigint AS models,
+  (SELECT count(*) FROM whitetower.catalog_reported_definitions d JOIN whitetower.catalog_tools t ON t.id = d.tool_id
+   WHERE d.first_agent_id = sqlc.arg(agent_id) AND d.approved_at IS NULL AND d.declined_at IS NULL
+     AND d.definition_sha256 IS DISTINCT FROM t.definition_sha256)::bigint AS definitions,
+  (SELECT count(*) FROM whitetower.catalog_reported_digests d JOIN whitetower.catalog_models m ON m.id = d.model_id
+   WHERE d.first_agent_id = sqlc.arg(agent_id) AND d.approved_at IS NULL AND d.declined_at IS NULL
+     AND d.digest IS DISTINCT FROM m.digest)::bigint AS digests;

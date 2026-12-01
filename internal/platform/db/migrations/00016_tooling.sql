@@ -296,12 +296,26 @@ CREATE UNIQUE INDEX inbox_items_one_open_catalog_review ON whitetower.inbox_item
 
 -- Settings and the last-use job ------------------------------------------------------
 
--- Domain model, section 5. lifecycle.review_unused_tooling_days is read at
--- use; catalog.pending_entries_per_agent bounds what one agent's reports
--- bring for review once pull request 3 reads it (DC-10).
+-- Domain model, section 5. Both are read at use: the first by reviews, and
+-- catalog.pending_entries_per_agent, which bounds what one agent's reports
+-- and declarations bring that waits for review (DC-10), by declarations, and
+-- by reports from pull request 3.
 INSERT INTO whitetower.settings (key, value) VALUES
   ('lifecycle.review_unused_tooling_days', '90'),
   ('catalog.pending_entries_per_agent', '{"servers": 256, "tools": 4096, "models": 256, "definitions": 4096, "digests": 4096}');
+
+-- What waits for review that each agent brought, which the bound counts and
+-- a decline of everything an agent brought declines.
+CREATE INDEX catalog_servers_pending_from ON whitetower.catalog_servers (first_agent_id)
+  WHERE status = 'discovered' AND declined_at IS NULL;
+CREATE INDEX catalog_tools_pending_from ON whitetower.catalog_tools (first_agent_id)
+  WHERE status = 'discovered' AND declined_at IS NULL;
+CREATE INDEX catalog_models_pending_from ON whitetower.catalog_models (first_agent_id)
+  WHERE status = 'discovered' AND declined_at IS NULL;
+CREATE INDEX catalog_reported_definitions_pending_from ON whitetower.catalog_reported_definitions (first_agent_id)
+  WHERE approved_at IS NULL AND declined_at IS NULL;
+CREATE INDEX catalog_reported_digests_pending_from ON whitetower.catalog_reported_digests (first_agent_id)
+  WHERE approved_at IS NULL AND declined_at IS NULL;
 
 -- The position up to which a job that reads a sequence has read it, so that
 -- its next run goes on from there: for the job that keeps

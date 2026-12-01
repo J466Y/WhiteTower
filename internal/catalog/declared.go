@@ -87,7 +87,9 @@ func (c *Catalog) DeclaredTooling(ctx context.Context, agent uuid.UUID) (*Declar
 // agents, and operators for any. What the catalog lacks becomes a discovered
 // entry, which waits for review; the change of what is declared is recorded in
 // tooling.observed events, which name the entries new to the catalog (the
-// reviewer's decision 11 of 2026-11-30). A declaration that changes nothing
+// reviewer's decision 11 of 2026-11-30). A declaration whose new entries
+// would leave more waiting for review than the agent's bound allows is
+// refused, and records nothing (DC-10). A declaration that changes nothing
 // keeps its version.
 func (c *Catalog) DeclareTooling(ctx context.Context, caller auth.Principal, agent uuid.UUID, version int64, d Declaration) (*Declaration, error) {
 	actor, err := personOf(caller, "only a person declares the tooling of an agent")
@@ -132,6 +134,24 @@ func (c *Catalog) DeclareTooling(ctx context.Context, caller auth.Principal, age
 	if same, err := current.encodes(doc); err != nil || same {
 		return current, err
 	}
+	// What the declaration would bring, beyond the agent's bound, is refused
+	// before any lock, and again under the declaration's lock, since a
+	// concurrent declaration may have brought entries since.
+	bound, err := pendingBound(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	adding, err := newEntries(ctx, q, report)
+	if err != nil {
+		return nil, err
+	}
+	waiting, err := waitingFrom(ctx, q, agent)
+	if err != nil {
+		return nil, err
+	}
+	if err := beyond(bound, waiting.plus(adding), adding); err != nil {
+		return nil, err
+	}
 	err = c.db.InTx(ctx, func(ctx context.Context, tx *db.Tx) error {
 		q := catalogdb.New(tx)
 		now := c.clk.Now().UTC()
@@ -144,6 +164,14 @@ func (c *Catalog) DeclareTooling(ctx context.Context, caller auth.Principal, age
 		}
 		r, err := record(ctx, q, report, now)
 		if err != nil {
+			return err
+		}
+		total, err := waitingFrom(ctx, q, agent)
+		if err != nil {
+			return err
+		}
+		added := pending{servers: int64(r.recorded.Servers), tools: int64(r.recorded.Tools), models: int64(r.recorded.Models)}
+		if err := beyond(bound, total, added); err != nil {
 			return err
 		}
 		if err := observeDeclared(ctx, q, agent, actor, r.named, now); err != nil {

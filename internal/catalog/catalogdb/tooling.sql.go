@@ -132,6 +132,50 @@ func (q *Queries) ApprovedToolsOfServer(ctx context.Context, serverID *uuid.UUID
 	return items, nil
 }
 
+const countPendingFrom = `-- name: CountPendingFrom :one
+
+SELECT
+  (SELECT count(*) FROM whitetower.catalog_servers s
+   WHERE s.first_agent_id = $1 AND s.status = 'discovered' AND s.declined_at IS NULL)::bigint AS servers,
+  (SELECT count(*) FROM whitetower.catalog_tools t
+   WHERE t.first_agent_id = $1 AND t.status = 'discovered' AND t.declined_at IS NULL)::bigint AS tools,
+  (SELECT count(*) FROM whitetower.catalog_models m
+   WHERE m.first_agent_id = $1 AND m.status = 'discovered' AND m.declined_at IS NULL)::bigint AS models,
+  (SELECT count(*) FROM whitetower.catalog_reported_definitions d JOIN whitetower.catalog_tools t ON t.id = d.tool_id
+   WHERE d.first_agent_id = $1 AND d.approved_at IS NULL AND d.declined_at IS NULL
+     AND d.definition_sha256 IS DISTINCT FROM t.definition_sha256)::bigint AS definitions,
+  (SELECT count(*) FROM whitetower.catalog_reported_digests d JOIN whitetower.catalog_models m ON m.id = d.model_id
+   WHERE d.first_agent_id = $1 AND d.approved_at IS NULL AND d.declined_at IS NULL
+     AND d.digest IS DISTINCT FROM m.digest)::bigint AS digests
+`
+
+type CountPendingFromRow struct {
+	Servers     int64
+	Tools       int64
+	Models      int64
+	Definitions int64
+	Digests     int64
+}
+
+// The bound on what waits for review (DC-10) ------------------------------------------
+// What waits for review that the agent's reports and declarations brought,
+// the same that DeclinePendingFrom declines: its discovered entries that no
+// reviewer declined, and the definitions and digests it reported that
+// differ from their entry's pinned one and that no reviewer approved or
+// declined.
+func (q *Queries) CountPendingFrom(ctx context.Context, agentID uuid.UUID) (CountPendingFromRow, error) {
+	row := q.db.QueryRow(ctx, countPendingFrom, agentID)
+	var i CountPendingFromRow
+	err := row.Scan(
+		&i.Servers,
+		&i.Tools,
+		&i.Models,
+		&i.Definitions,
+		&i.Digests,
+	)
+	return i, err
+}
+
 const decideToolingRequest = `-- name: DecideToolingRequest :exec
 UPDATE whitetower.tooling_requests
 SET status = $1, decided_by = $2::uuid, decided_at = $3::timestamptz,
