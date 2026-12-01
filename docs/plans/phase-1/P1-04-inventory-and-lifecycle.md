@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | **Phase** | 1 Core MVP |
-| **Status** | In progress (9 of 12 pull requests) |
+| **Status** | In progress (10 of 12 pull requests) |
 | **Size** | L |
 | **Depends on** | P1-03 (and the P1-02 writer); the first pull request of P1-07.1 for pull requests 4 to 8 |
 | **Unblocks** | P1-05, P1-06, P1-08, P1-10.2, P1-16 (steps 1 to 4) |
@@ -171,7 +171,7 @@ The plan lands in ten pull requests, the fourth in three parts (the maintainer's
 | 5a. Reviews | 6, through P1-16's interface, stubbed; the sign-off's separation of duties in the inventory and in the database; the advisory committee's inbox item of a review that waits for its sign-off | Done |
 | 5b. The lifecycle guard job | 7, one agent per transaction; the reminders and their inbox items, in the owner's inbox and, past the due date, the advisory committee's | Done |
 | 6a. Coverage and instances | 8, through P1-08's interface for C3, stubbed: no agent reaches C3; `listAgentInstances`; the setting `inventory.coverage_period_days` and the table `instance_agent_decisions` (migration `00014`) | Done |
-| 6b. Search and export | 9; ST-24, with cells that start after a `;` or with a tab or a carriage return | Not started |
+| 6b. Search and export | 9; ST-24, with cells that start after a `;`, with a tab or a carriage return, or after spaces; the filters of `listUseCases`; the bounds of searches and exports; the audit event of an export, `whitetower.inventory.exported.v1` (the maintainer's decision of 2026-12-01) | Done |
 | 7. Inbox and notifications | 10; the dismissal of items that ask for no action, each member their own copy (P1-17 step 4, DC-4) | Not started |
 | 8. Bulk import | 11, with its operation; at most 100 agents per transaction, one import at a time, each transaction taking the shared form of the selector halts' advisory lock first | Not started |
 
@@ -608,3 +608,48 @@ A person who keeps only the user role after they were offered a transfer of an a
 - P1-08 implements `inventory.HaltCoverage` and wires it in place of `NoHaltCoverage`.
 - P1-17 registers `inventory.coverage_period_days` with its rules (the note of 2026-10-21).
 - Part 6b: the filters, among them coverage, which `listAgents` answers with `not_implemented` until then.
+
+### 2026-12-01: search, filters and export (PR 6b)
+
+**Decisions of 2026-12-01.** The agent of part 6b proposed a design before writing code, and the review and the maintainer decided:
+
+| Question | Decided by | Decision |
+| --- | --- | --- |
+| How many pull requests | The maintainer | One: the filters, the text search, the filter by coverage, the filters of `listUseCases`, the export and ST-24, in commits by area. The plan keeps 12 pull requests |
+| How the filter by coverage pages, when levels are computed after the query and C3 comes through `HaltCoverage` | The review | A bounded forward scan: the agents that the rest of the query selects are read by slug, 200 at a time, their levels asked together, and those at a level asked for kept. A page reads at most 1,000 agents, the scale of NFR-07, and can then be short, or empty, while `nextCursor` says that more may follow. `HaltCoverage` is asked once a batch, which the review accepted for P1-08. Refusing the filter, computing C1 and C2 in SQL, and storing a level were set aside: a stored level could show an agent more governed than its facts, and P1-08 would refresh it on the halt path |
+| How the text search works | The review | `ILIKE` on the slug, the name and the description, with its wildcards and its escape escaped, without an extension or an index. Its read runs with a statement timeout of 1 s, and a search goes through a gate: one per caller and four per replica. A timeout alone would let a rogue owner's crafted searches hold the pool at 50 requests per second: what `ILIKE` costs is the length of the text times the length of the pattern, both written by people |
+| What answers a search that runs out of time | The maintainer | `unavailable`, with `Retry-After` of 5 seconds, and one clause added to its meaning in the errors reference. Only SQLSTATE 57014 while the request still runs counts: a request that ends, as when its client goes away, cancels its statement with the same code, and any other failure stays internal. It is logged at warn with the operation and, through the context, the caller's ID, never with what was searched |
+| How filters stay blind to hidden agents | The review | Every filter and the search run inside a `CASE` that rejects first the agents that the caller may not see, since PostgreSQL promises no order for the terms of an `AND`: neither the answer nor its cost depends on them. A principal or a use case that does not exist selects nothing, and malformed input is refused from the input alone |
+| How the export bounds itself | The review | Batches of 200, each read afresh without a lock; everything that can refuse it before the response starts; a failure afterwards cuts the response off; a read deadline of two minutes and a write deadline of 30 seconds a batch; one export at a time per caller and four per replica; no cap on rows. Cells that start with a formula character after spaces are neutralized too |
+| Whether an export is audited | The maintainer | Yes, with a new core event type, `whitetower.inventory.exported.v1`, which this decision lets the part add: written and committed in a transaction of its own after the checks and the gate, before the export reads any agent. The caller is its actor, and it has no subject. Its data are the format, `pseudonymize` and the filters: states, risk tiers, coverage levels, the owner and the use case in clear, and what the caller typed freely, the environment, the labels and the text, only as SHA-256 (NFR-20). It holds no count of agents, which is unknown then |
+| The filters of `listUseCases`, which answered `not_implemented` and which no row owned | The review | In this part |
+
+**What part 6b builds:**
+
+- **Filters** (INV-09) of `listAgents`: lifecycle states, an owner or delegate, risk tiers, an environment, coverage levels, labels, a use case and a text. An agent is selected when every filter given holds. The generated server checks no constraint of the query, so the inventory checks each filter from what it holds alone, with the bounds of the schema: at most 8 states, 4 risk tiers, 4 levels and 16 labels, no value twice, environments that are slugs, labels written `key=value` with the syntax of label keys and no key twice, and texts of UTF-8 without NUL, which PostgreSQL's text and JSON refuse.
+- **The text search** looks, whatever the case, in the slug, the name and the description, as the operation says; step 9 names the name and the description only. Spaces around the text do not count, and a blank text looks for nothing. `listUseCases` takes statuses and a text searched in the title and the description, by the same rules.
+- **The filter by coverage** reads as the decisions say: a page stops at its size and one agent more, at the end of the agents, or after 1,000 agents read, and the next page starts after the last agent read. Each agent shows the level that the filter read.
+- **The costly reads.** Every filtered read runs in a transaction whose statements run for at most 1 s (`bounded`). The gate of searches and the gate of exports each let in one read per caller, and four in all on a replica, beyond which a search or an export is refused with `rate_limited` and `Retry-After` of 1 second. The checks come before the gate, so a malformed request takes no place in it.
+- **The export** (`exportAgents`, `Inventory.Export`): the agents that the filters select, with the visibility of `listAgents`, a batch of 200 at a time, each read afresh without a lock, so that an agent that leaves the caller's sight during the export is no longer exported. A response type of its own streams them, since the generated JSON response would hold every agent in memory. The checks, the gate, the audit event and the first batch come before the response starts. A failure afterwards is logged and cuts the response off with `http.ErrAbortHandler`: HTTP/1.1 closes the connection before the end of the body, and HTTP/2 resets the stream, so no client takes a cut CSV for a whole one. CSV has the operation's columns, CRLF line ends and times in RFC 3339 UTC with milliseconds; JSON is an array of the agents as `getAgent` shows them. `pseudonymize` leaves out every display name: `primaryOwnerName`, and in JSON the names of the primary owner, the delegates, the creator and the people of the pending transfer.
+- **ST-24.** Every cell, and every part of one after a `;`, that starts with `=`, `+`, `-`, `@`, a tab or a carriage return, after any spaces, gets a leading quote. The operation's description says so.
+- **Descriptions.** `listAgents` says that pages with the filter by coverage can be short or empty, and how searches and lists are refused; `listUseCases` refers to it; `exportAgents` says how it is refused, cut off, bounded and audited. The errors reference widens the meanings of `rate_limited` and `unavailable`. No schema changes, and no migration.
+- **Writers.** The part adds no writer and takes no lock: the fix that checks the caller before any lock (2026-11-19) has nothing to apply to.
+
+**Tests:**
+
+- Each filter alone and together, a principal and a use case that do not exist, each malformed filter, the search in the slug, the name and the description with its wildcards and its escape as text, and the user role, which filters and searches only active agents, for agents and use cases.
+- A search never reads what its caller may not see: 400 drafts with crafted descriptions make an operator's search run out of time, while a user's answers at once. With the `CASE` broken on purpose, the user's search ran out of time too.
+- A read that waits past the statement timeout, behind a lock of the whole table, is refused as having run out of time, and one whose request ends is no timeout. The gate of searches, through a hook of the tests, and the gate of exports: one per caller, four in all, and one place freed once.
+- The filters and the export over 2,400 agents (step 9): every page and every batch in order, for an operator and a user. The filter by coverage over the same agents, with P1-08's double asked at most five times a page, for at most 200 agents each time, all visible to the caller; a page that reads 1,000 agents and finds none; a page that stops at one agent and one more.
+- An export reads each batch with the caller's visibility; a malformed export is refused and leaves the gate as it was; an export is recorded before it reads any agent, with each filter in clear or as SHA-256, and never what was typed in clear; one that cannot be recorded is refused.
+- Through the API: each parameter, each problem and its `Retry-After`, the log of a timeout without what was searched, the CSV's columns, neutralized cells and line ends, JSON, `pseudonymize`, the user role, a token without `inventory.view`, the count of exports recorded, and an export cut off midway, whose client gets an error while it reads, with the server's log of why.
+- ST-24 as a table, and fuzz tests of the neutralization and of the filter's checks, each run for 30 seconds.
+
+**Differences from the plan:** step 9 says that the text search looks in the name and the description; it looks in the slug too, as the operation agreed in pull request 1 says. Step 9 suggests a trigram or a full-text search; `ILIKE` without an index serves the scale of NFR-07, and a trigram index can come later as a migration, without a change of code. The export is audited, which no plan asked: the maintainer's decision of 2026-12-01.
+
+**Follow-ups:**
+
+- The statement timeout bounds the filtered reads of the inventory only. No other read of the core has one, and every request shares one pool, of ten connections by default: a slow query elsewhere, such as an audit search, can still hold the pool (threat model, T-72).
+- The gates are per replica, in memory: two replicas run twice as many searches and exports.
+- A trigram index (`pg_trgm`, an extension) would make searches cheaper at scale, if P1-13's measurements ask for it; it needs the maintainer's agreement.
+- The threat model's T-09 and ST-24 name the first four characters only; the export also neutralizes tabs, carriage returns, leading spaces and the parts after a `;`. The review decides whether they say so.
