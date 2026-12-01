@@ -293,3 +293,66 @@ DO UPDATE SET last_seen_at = excluded.last_seen_at, ended_at = NULL;
 -- name: ServerEntries :many
 -- Servers by their IDs, with their keys and references.
 SELECT id, key, reference FROM whitetower.catalog_servers WHERE id = ANY(sqlc.arg(ids)::uuid[]) ORDER BY key;
+
+-- An agent's tooling (UI-10) -------------------------------------------------------
+
+-- name: ListAgentTooling :many
+-- A page of what is known of the agent's tooling, by kind (servers, tools,
+-- models) and key: the tools and models enabled for it, the servers of
+-- which one of its tools is, and what the latest report or declaration of a
+-- source holds; with whether each is enabled and declared.
+WITH entries AS (
+  SELECT 1 AS rank, 'server' AS entry_type, o.server_id AS id FROM whitetower.tooling_observations o
+  WHERE o.agent_id = sqlc.arg(agent_id) AND o.server_id IS NOT NULL AND o.ended_at IS NULL
+  UNION
+  SELECT 1, 'server', t.server_id FROM whitetower.agent_tooling a JOIN whitetower.catalog_tools t ON t.id = a.tool_id
+  WHERE a.agent_id = sqlc.arg(agent_id) AND a.disabled_at IS NULL AND t.server_id IS NOT NULL
+  UNION
+  SELECT 2, 'tool', o.tool_id FROM whitetower.tooling_observations o
+  WHERE o.agent_id = sqlc.arg(agent_id) AND o.tool_id IS NOT NULL AND o.ended_at IS NULL
+  UNION
+  SELECT 2, 'tool', a.tool_id FROM whitetower.agent_tooling a
+  WHERE a.agent_id = sqlc.arg(agent_id) AND a.tool_id IS NOT NULL AND a.disabled_at IS NULL
+  UNION
+  SELECT 3, 'model', o.model_id FROM whitetower.tooling_observations o
+  WHERE o.agent_id = sqlc.arg(agent_id) AND o.model_id IS NOT NULL AND o.ended_at IS NULL
+  UNION
+  SELECT 3, 'model', a.model_id FROM whitetower.agent_tooling a
+  WHERE a.agent_id = sqlc.arg(agent_id) AND a.model_id IS NOT NULL AND a.disabled_at IS NULL
+), described AS (
+  SELECT e.rank, e.entry_type, e.id, coalesce(s.key, t.key, m.key) AS key, coalesce(s.status, t.status, m.status) AS status,
+    a.enabled_at, a.request_id, a.last_used_at,
+    (a.id IS NOT NULL OR (e.entry_type = 'server' AND EXISTS (
+      SELECT FROM whitetower.agent_tooling sa JOIN whitetower.catalog_tools st ON st.id = sa.tool_id
+      WHERE sa.agent_id = sqlc.arg(agent_id) AND sa.disabled_at IS NULL AND st.server_id = e.id))) AS enabled,
+    EXISTS (
+      SELECT FROM whitetower.tooling_observations d
+      WHERE d.agent_id = sqlc.arg(agent_id) AND d.declared_by IS NOT NULL AND d.ended_at IS NULL
+        AND coalesce(d.server_id, d.tool_id, d.model_id) = e.id) AS declared
+  FROM entries e
+  LEFT JOIN whitetower.catalog_servers s ON e.entry_type = 'server' AND s.id = e.id
+  LEFT JOIN whitetower.catalog_tools t ON e.entry_type = 'tool' AND t.id = e.id
+  LEFT JOIN whitetower.catalog_models m ON e.entry_type = 'model' AND m.id = e.id
+  LEFT JOIN whitetower.agent_tooling a ON a.agent_id = sqlc.arg(agent_id) AND a.disabled_at IS NULL
+    AND (a.tool_id = e.id OR a.model_id = e.id)
+)
+SELECT d.rank::int AS rank, d.entry_type::text AS entry_type, d.id::uuid AS id, d.key::text AS key, d.status::text AS status,
+  d.enabled_at, d.request_id, d.last_used_at, d.enabled::boolean AS enabled, d.declared::boolean AS declared
+FROM described d
+WHERE (sqlc.narg(entry_type)::text IS NULL OR d.entry_type = sqlc.narg(entry_type)::text)
+  AND (sqlc.narg(enabled)::boolean IS NULL OR d.enabled = sqlc.narg(enabled)::boolean)
+  AND (sqlc.narg(after_rank)::int IS NULL
+    OR (d.rank, d.key, d.id) > (sqlc.narg(after_rank)::int, sqlc.narg(after_key)::text, sqlc.narg(after_id)::uuid))
+ORDER BY d.rank, d.key, d.id
+LIMIT sqlc.arg(page_limit);
+
+-- name: ObservationsOf :many
+-- What each source holds of these entries for the agent, current or no
+-- longer, oldest first.
+SELECT coalesce(o.server_id, o.tool_id, o.model_id)::uuid AS entry_id, o.instance_id, o.declared_by,
+  p.display_name AS declarer_name, p.status AS declarer_status, o.origin, o.definition_sha256, o.digest,
+  o.first_seen_at, o.last_seen_at, (o.ended_at IS NULL)::boolean AS current
+FROM whitetower.tooling_observations o
+LEFT JOIN whitetower.principals p ON p.id = o.declared_by
+WHERE o.agent_id = sqlc.arg(agent_id) AND coalesce(o.server_id, o.tool_id, o.model_id) = ANY(sqlc.arg(entry_ids)::uuid[])
+ORDER BY o.first_seen_at, o.id;

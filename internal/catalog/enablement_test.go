@@ -228,4 +228,17 @@ func TestTheDatabaseKeepsTheRulesOfEnablement(t *testing.T) {
 	}
 	refusedByTheDatabase(t, f, "an approval by the agent's creator", `UPDATE whitetower.tooling_requests SET status = 'approved', decided_by = $2, decided_at = now() WHERE id = $1`,
 		toOther, uuid.MustParse(f.creator(t, f.other).ID))
+
+	// Only a person declares an agent's tooling, and an observation has one
+	// source.
+	refusedByTheDatabase(t, f, "a declaration by a service account", `INSERT INTO whitetower.tooling_declarations (agent_id, declaration, declared_by, declared_at, version)
+		VALUES ($1, '{}', $2, now(), 1)`, f.agent, uuid.MustParse(sa.ID))
+	refusedByTheDatabase(t, f, "an observation of no source", `INSERT INTO whitetower.tooling_observations (id, agent_id, tool_id, first_seen_at, last_seen_at)
+		VALUES ($1, $2, $3, now(), now())`, uuid.New(), f.agent, issue)
+	refusedByTheDatabase(t, f, "a declared observation with an origin", `INSERT INTO whitetower.tooling_observations (id, agent_id, tool_id, declared_by, origin, first_seen_at, last_seen_at)
+		VALUES ($1, $2, $3, $4, 'agent', now(), now())`, uuid.New(), f.agent, issue, adam)
+	if err := f.exec(t, `INSERT INTO whitetower.tooling_declarations (agent_id, declaration, declared_by, declared_at, version) VALUES ($1, '{}', $2, now(), 1)`,
+		f.agent, adam); err != nil {
+		t.Fatalf("a person's declaration: %v", err)
+	}
 }

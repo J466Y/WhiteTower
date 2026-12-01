@@ -448,11 +448,6 @@ func (Server) CompileUsageRules(context.Context, gen.CompileUsageRulesRequestObj
 	return nil, notBuilt()
 }
 
-// ListAgentTooling lists a page of an agent's tooling (P1-16, steps 3 and 4).
-func (Server) ListAgentTooling(context.Context, gen.ListAgentToolingRequestObject) (gen.ListAgentToolingResponseObject, error) {
-	return nil, notBuilt()
-}
-
 // toolApprovalOf reads a tool's approval.
 func toolApprovalOf(a gen.CatalogToolApproval) catalog.ToolApproval {
 	approval := catalog.ToolApproval{

@@ -14,6 +14,71 @@ import (
 // grant against the agent again, with the inventory's ownership check, as it
 // checks separation of duties.
 
+// agentToolingPosition is the position that the cursor of a page of an
+// agent's tooling carries.
+type agentToolingPosition struct {
+	AfterType string    `json:"afterType"`
+	AfterKey  string    `json:"afterKey"`
+	AfterID   uuid.UUID `json:"afterId"`
+}
+
+// ListAgentTooling lists a page of an agent's tooling, by kind and key
+// (P1-16, steps 3 and 4).
+func (s Server) ListAgentTooling(ctx context.Context, request gen.ListAgentToolingRequestObject) (gen.ListAgentToolingResponseObject, error) {
+	if err := s.checkCatalog(); err != nil {
+		return nil, err
+	}
+	params := request.Params
+	var pos agentToolingPosition
+	size, err := catalogPage(params.Limit, params.Cursor, &pos)
+	if err != nil {
+		return nil, err
+	}
+	var after *catalog.ToolingPosition
+	if params.Cursor != nil {
+		after = &catalog.ToolingPosition{Type: pos.AfterType, Key: pos.AfterKey, ID: pos.AfterID}
+	}
+	var entryType string
+	if params.EntryType != nil {
+		entryType = string(*params.EntryType)
+	}
+	entries, more, err := s.catalog.AgentTooling(ctx, request.Id, entryType, params.Enabled, after, size)
+	if err != nil {
+		return nil, catalogError(err)
+	}
+	res := gen.ListAgentTooling200JSONResponse{Entries: make([]gen.AgentToolingEntry, len(entries))}
+	for i, e := range entries {
+		res.Entries[i] = gen.AgentToolingEntry{
+			EntryType: gen.CatalogEntryType(e.Entry.Type), EntryId: e.Entry.ID, Key: e.Entry.Key, Status: gen.CatalogStatus(e.Status),
+			// Blocks come with pull request 6.
+			Blocked: false, Enabled: e.Enabled, EnabledAt: e.EnabledAt, RequestId: e.Request, LastUsedAt: e.LastUsedAt,
+			Declared: e.Declared, Observations: make([]gen.ToolingObservation, len(e.Observations)),
+		}
+		for j, o := range e.Observations {
+			obs := gen.ToolingObservation{
+				Source: gen.ToolingObservationSource(o.Source), InstanceId: o.Instance, DefinitionSha256: optionalText(o.Definition),
+				Digest: optionalText(o.Digest), FirstSeenAt: o.FirstSeen, LastSeenAt: o.LastSeen, Current: o.Current,
+			}
+			if o.DeclaredBy != nil {
+				obs.DeclaredBy = new(catalogPersonOf(*o.DeclaredBy))
+			}
+			if o.Origin != "" {
+				obs.Origin = new(gen.ToolOrigin(o.Origin))
+			}
+			res.Entries[i].Observations[j] = obs
+		}
+	}
+	if more {
+		last := entries[len(entries)-1].Entry
+		next, err := EncodeCursor(agentToolingPosition{AfterType: last.Type, AfterKey: last.Key, AfterID: last.ID})
+		if err != nil {
+			return nil, err
+		}
+		res.NextCursor = &next
+	}
+	return res, nil
+}
+
 // ListAgentToolingRequests lists a page of an agent's requests to enable
 // tooling, newest first (P1-16, step 3).
 func (s Server) ListAgentToolingRequests(ctx context.Context, request gen.ListAgentToolingRequestsRequestObject) (gen.ListAgentToolingRequestsResponseObject, error) {

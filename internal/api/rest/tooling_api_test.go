@@ -352,3 +352,75 @@ func TestDeclaringAgentToolingThroughTheAPI(t *testing.T) {
 		t.Fatalf("the declaration of an agent that does not exist: %v %d", err, missing.StatusCode())
 	}
 }
+
+// An agent's tooling goes through the API a page at a time: what is enabled
+// for it, with its request, and what is declared, with whoever declared it.
+func TestAnAgentsToolingThroughTheAPI(t *testing.T) {
+	f := toolingAPI(t)
+	ctx := context.Background()
+	requested, err := f.api.Client.RequestAgentToolingWithResponse(ctx, f.agent, apiclient.RequestAgentToolingJSONRequestBody{
+		Entry: apiclient.ToolingEntrySelector{EntryType: apiclient.CatalogEntryTypeTool, EntryId: f.web}, Reason: "Searches.",
+	}, resttest.As(owen))
+	if err != nil || requested.JSON201 == nil {
+		t.Fatalf("%v %d %s", err, requested.StatusCode(), requested.Body)
+	}
+	if res, err := f.api.Client.ApproveAgentToolingRequestWithResponse(ctx, f.agent, requested.JSON201.Id,
+		apiclient.ApproveAgentToolingRequestJSONRequestBody{}, resttest.As(adam)); err != nil || res.JSON200 == nil {
+		t.Fatalf("%v %d %s", err, res.StatusCode(), res.Body)
+	}
+	if res, err := f.api.Client.DeclareAgentToolingWithResponse(ctx, f.agent, &apiclient.DeclareAgentToolingParams{IfMatch: new(`"0"`)},
+		apiclient.DeclareAgentToolingJSONRequestBody{
+			Servers: []apiclient.DeclaredServer{}, Tools: []apiclient.DeclaredTool{},
+			Models: []apiclient.DeclaredModel{{Provider: "openai", Endpoint: "https://api.openai.com/v1", Name: "gpt-4o"}},
+		}, resttest.As(owen)); err != nil || res.JSON200 == nil {
+		t.Fatalf("%v %d %s", err, res.StatusCode(), res.Body)
+	}
+	var entries []apiclient.AgentToolingEntry
+	params := &apiclient.ListAgentToolingParams{Limit: new(1)}
+	for {
+		res, err := f.api.Client.ListAgentToolingWithResponse(ctx, f.agent, params, resttest.As(auditor))
+		if err != nil || res.JSON200 == nil {
+			t.Fatalf("%v %d %s", err, res.StatusCode(), res.Body)
+		}
+		entries = append(entries, res.JSON200.Entries...)
+		if res.JSON200.NextCursor == nil {
+			break
+		}
+		params.Cursor = res.JSON200.NextCursor
+	}
+	if len(entries) != 2 {
+		t.Fatalf("the agent's tooling %+v", entries)
+	}
+	if web := entries[0]; web.Key != "provider.openai/web_search" || !web.Enabled || web.EnabledAt == nil || web.RequestId == nil ||
+		*web.RequestId != requested.JSON201.Id || web.Declared || web.Blocked || len(web.Observations) != 0 || web.Status != apiclient.CatalogStatusApproved {
+		t.Fatalf("the enabled tool %+v", web)
+	}
+	gpt := entries[1]
+	if gpt.Key != "openai/gpt-4o" || gpt.Enabled || !gpt.Declared || len(gpt.Observations) != 1 {
+		t.Fatalf("the declared model %+v", gpt)
+	}
+	if o := gpt.Observations[0]; o.Source != apiclient.Declaration || o.DeclaredBy == nil ||
+		o.DeclaredBy.Id.String() != owen.ID || o.InstanceId != nil || o.Origin != nil || !o.Current {
+		t.Fatalf("the model's declaration %+v", o)
+	}
+	enabled, err := f.api.Client.ListAgentToolingWithResponse(ctx, f.agent, &apiclient.ListAgentToolingParams{Enabled: new(true)}, resttest.As(auditor))
+	if err != nil || enabled.JSON200 == nil || len(enabled.JSON200.Entries) != 1 || enabled.JSON200.Entries[0].EntryId != f.web {
+		t.Fatalf("the enabled entries: %v %s", err, enabled.Body)
+	}
+	for _, tt := range []struct {
+		agent  uuid.UUID
+		params *apiclient.ListAgentToolingParams
+		who    auth.Principal
+		status int
+	}{
+		{uuid.New(), nil, auditor, http.StatusNotFound},
+		{f.agent, &apiclient.ListAgentToolingParams{Cursor: new("not-a-cursor")}, auditor, http.StatusBadRequest},
+		{f.agent, nil, unscoped, http.StatusForbidden},
+		{f.agent, nil, custodian, http.StatusForbidden},
+	} {
+		res, err := f.api.Client.ListAgentToolingWithResponse(ctx, tt.agent, tt.params, resttest.As(tt.who))
+		if err != nil || res.StatusCode() != tt.status {
+			t.Fatalf("a list: %v %d %s", err, res.StatusCode(), res.Body)
+		}
+	}
+}

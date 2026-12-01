@@ -553,6 +553,121 @@ func (q *Queries) LastLeafWithin(ctx context.Context, arg LastLeafWithinParams) 
 	return column_1, err
 }
 
+const listAgentTooling = `-- name: ListAgentTooling :many
+
+WITH entries AS (
+  SELECT 1 AS rank, 'server' AS entry_type, o.server_id AS id FROM whitetower.tooling_observations o
+  WHERE o.agent_id = $7 AND o.server_id IS NOT NULL AND o.ended_at IS NULL
+  UNION
+  SELECT 1, 'server', t.server_id FROM whitetower.agent_tooling a JOIN whitetower.catalog_tools t ON t.id = a.tool_id
+  WHERE a.agent_id = $7 AND a.disabled_at IS NULL AND t.server_id IS NOT NULL
+  UNION
+  SELECT 2, 'tool', o.tool_id FROM whitetower.tooling_observations o
+  WHERE o.agent_id = $7 AND o.tool_id IS NOT NULL AND o.ended_at IS NULL
+  UNION
+  SELECT 2, 'tool', a.tool_id FROM whitetower.agent_tooling a
+  WHERE a.agent_id = $7 AND a.tool_id IS NOT NULL AND a.disabled_at IS NULL
+  UNION
+  SELECT 3, 'model', o.model_id FROM whitetower.tooling_observations o
+  WHERE o.agent_id = $7 AND o.model_id IS NOT NULL AND o.ended_at IS NULL
+  UNION
+  SELECT 3, 'model', a.model_id FROM whitetower.agent_tooling a
+  WHERE a.agent_id = $7 AND a.model_id IS NOT NULL AND a.disabled_at IS NULL
+), described AS (
+  SELECT e.rank, e.entry_type, e.id, coalesce(s.key, t.key, m.key) AS key, coalesce(s.status, t.status, m.status) AS status,
+    a.enabled_at, a.request_id, a.last_used_at,
+    (a.id IS NOT NULL OR (e.entry_type = 'server' AND EXISTS (
+      SELECT FROM whitetower.agent_tooling sa JOIN whitetower.catalog_tools st ON st.id = sa.tool_id
+      WHERE sa.agent_id = $7 AND sa.disabled_at IS NULL AND st.server_id = e.id))) AS enabled,
+    EXISTS (
+      SELECT FROM whitetower.tooling_observations d
+      WHERE d.agent_id = $7 AND d.declared_by IS NOT NULL AND d.ended_at IS NULL
+        AND coalesce(d.server_id, d.tool_id, d.model_id) = e.id) AS declared
+  FROM entries e
+  LEFT JOIN whitetower.catalog_servers s ON e.entry_type = 'server' AND s.id = e.id
+  LEFT JOIN whitetower.catalog_tools t ON e.entry_type = 'tool' AND t.id = e.id
+  LEFT JOIN whitetower.catalog_models m ON e.entry_type = 'model' AND m.id = e.id
+  LEFT JOIN whitetower.agent_tooling a ON a.agent_id = $7 AND a.disabled_at IS NULL
+    AND (a.tool_id = e.id OR a.model_id = e.id)
+)
+SELECT d.rank::int AS rank, d.entry_type::text AS entry_type, d.id::uuid AS id, d.key::text AS key, d.status::text AS status,
+  d.enabled_at, d.request_id, d.last_used_at, d.enabled::boolean AS enabled, d.declared::boolean AS declared
+FROM described d
+WHERE ($1::text IS NULL OR d.entry_type = $1::text)
+  AND ($2::boolean IS NULL OR d.enabled = $2::boolean)
+  AND ($3::int IS NULL
+    OR (d.rank, d.key, d.id) > ($3::int, $4::text, $5::uuid))
+ORDER BY d.rank, d.key, d.id
+LIMIT $6
+`
+
+type ListAgentToolingParams struct {
+	EntryType *string
+	Enabled   *bool
+	AfterRank *int32
+	AfterKey  *string
+	AfterID   *uuid.UUID
+	PageLimit int32
+	AgentID   uuid.UUID
+}
+
+type ListAgentToolingRow struct {
+	Rank       int32
+	EntryType  string
+	ID         uuid.UUID
+	Key        string
+	Status     string
+	EnabledAt  *time.Time
+	RequestID  *uuid.UUID
+	LastUsedAt *time.Time
+	Enabled    bool
+	Declared   bool
+}
+
+// An agent's tooling (UI-10) -------------------------------------------------------
+// A page of what is known of the agent's tooling, by kind (servers, tools,
+// models) and key: the tools and models enabled for it, the servers of
+// which one of its tools is, and what the latest report or declaration of a
+// source holds; with whether each is enabled and declared.
+func (q *Queries) ListAgentTooling(ctx context.Context, arg ListAgentToolingParams) ([]ListAgentToolingRow, error) {
+	rows, err := q.db.Query(ctx, listAgentTooling,
+		arg.EntryType,
+		arg.Enabled,
+		arg.AfterRank,
+		arg.AfterKey,
+		arg.AfterID,
+		arg.PageLimit,
+		arg.AgentID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAgentToolingRow
+	for rows.Next() {
+		var i ListAgentToolingRow
+		if err := rows.Scan(
+			&i.Rank,
+			&i.EntryType,
+			&i.ID,
+			&i.Key,
+			&i.Status,
+			&i.EnabledAt,
+			&i.RequestID,
+			&i.LastUsedAt,
+			&i.Enabled,
+			&i.Declared,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listToolingRequests = `-- name: ListToolingRequests :many
 SELECT r.id, r.agent_id, r.server_id, r.tool_id, r.model_id, coalesce(s.key, t.key, m.key)::text AS entry_key,
   r.reason, r.requested_by, rp.display_name AS requester_name, rp.status AS requester_status, r.requested_at, r.status,
@@ -781,6 +896,69 @@ func (q *Queries) MarkToolingUsed(ctx context.Context, arg MarkToolingUsedParams
 		arg.Keys,
 	)
 	return err
+}
+
+const observationsOf = `-- name: ObservationsOf :many
+SELECT coalesce(o.server_id, o.tool_id, o.model_id)::uuid AS entry_id, o.instance_id, o.declared_by,
+  p.display_name AS declarer_name, p.status AS declarer_status, o.origin, o.definition_sha256, o.digest,
+  o.first_seen_at, o.last_seen_at, (o.ended_at IS NULL)::boolean AS current
+FROM whitetower.tooling_observations o
+LEFT JOIN whitetower.principals p ON p.id = o.declared_by
+WHERE o.agent_id = $1 AND coalesce(o.server_id, o.tool_id, o.model_id) = ANY($2::uuid[])
+ORDER BY o.first_seen_at, o.id
+`
+
+type ObservationsOfParams struct {
+	AgentID  uuid.UUID
+	EntryIds []uuid.UUID
+}
+
+type ObservationsOfRow struct {
+	EntryID          uuid.UUID
+	InstanceID       *uuid.UUID
+	DeclaredBy       *uuid.UUID
+	DeclarerName     *string
+	DeclarerStatus   *string
+	Origin           *string
+	DefinitionSha256 []byte
+	Digest           *string
+	FirstSeenAt      time.Time
+	LastSeenAt       time.Time
+	Current          bool
+}
+
+// What each source holds of these entries for the agent, current or no
+// longer, oldest first.
+func (q *Queries) ObservationsOf(ctx context.Context, arg ObservationsOfParams) ([]ObservationsOfRow, error) {
+	rows, err := q.db.Query(ctx, observationsOf, arg.AgentID, arg.EntryIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ObservationsOfRow
+	for rows.Next() {
+		var i ObservationsOfRow
+		if err := rows.Scan(
+			&i.EntryID,
+			&i.InstanceID,
+			&i.DeclaredBy,
+			&i.DeclarerName,
+			&i.DeclarerStatus,
+			&i.Origin,
+			&i.DefinitionSha256,
+			&i.Digest,
+			&i.FirstSeenAt,
+			&i.LastSeenAt,
+			&i.Current,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const observeDeclared = `-- name: ObserveDeclared :exec
