@@ -1,0 +1,36 @@
+{
+  "specversion": "1.0",
+  "id": "0192f1d0-3c5a-7e21-8a4b-000000000035",
+  "source": "/core",
+  "type": "whitetower.inventory.exported.v1",
+  "time": "2026-12-01T10:15:02.418Z",
+  "datacontenttype": "application/json",
+  "data": {
+    "actor": {
+      "type": "human",
+      "id": "0192f1c2-7a3b-7c4d-8e5f-0000000000a1"
+    },
+    "format": "csv",
+    "pseudonymize": true,
+    "filters": {
+      "states": [
+        "active",
+        "suspended"
+      ],
+      "risk_tiers": [
+        "high",
+        "critical"
+      ],
+      "coverage": [
+        "C0",
+        "C1"
+      ],
+      "owner_id": "0192f1c2-7a3b-7c4d-8e5f-0000000000a2",
+      "environment_sha256": "ab8e18ef4ebebeddc0b3152ce9c9006e14fc05242e3fc9ce32246ea6a9543074",
+      "labels_sha256": [
+        "7a6d739d709cc10e5d7eb4f0ed4801c1549a29945f6130b09a244ab1a83b581d"
+      ],
+      "text_sha256": "52d6e3de4fa0dcc29946695f93940c3e7f26f30e1e39f4b1a49ad98839112786"
+    }
+  }
+}

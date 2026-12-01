@@ -218,7 +218,7 @@ func TestWhoeverSeesOnlyActiveAgentsSeesNoOther(t *testing.T) {
 	a := f.propose(t, "invoice-triage")
 	_, err := f.inv.Get(ctx, f.uma, a.ID)
 	refused(t, err, inventory.NotFound)
-	if list, _, err := f.inv.List(ctx, f.uma, "", 50); err != nil || len(list) != 0 {
+	if list, _, err := f.inv.List(ctx, f.uma, inventory.AgentFilter{}, "", 50); err != nil || len(list) != 0 {
 		t.Fatalf("got %v, %v; want no agent", list, err)
 	}
 
@@ -226,7 +226,7 @@ func TestWhoeverSeesOnlyActiveAgentsSeesNoOther(t *testing.T) {
 	if _, err := f.inv.Get(ctx, f.uma, a.ID); err != nil {
 		t.Fatalf("an active agent: %v", err)
 	}
-	if list, _, err := f.inv.List(ctx, f.uma, "", 50); err != nil || len(list) != 1 {
+	if list, _, err := f.inv.List(ctx, f.uma, inventory.AgentFilter{}, "", 50); err != nil || len(list) != 1 {
 		t.Fatalf("got %v, %v; want the active agent", list, err)
 	}
 	if _, err := f.inv.Get(ctx, f.alex, uuid.Must(uuid.NewV7())); err == nil {
@@ -321,13 +321,13 @@ func TestAgentsAreListedBySlugOnePageAtATime(t *testing.T) {
 	for _, slug := range []string{"c-agent", "a-agent", "b-agent"} {
 		f.propose(t, slug)
 	}
-	page, more, err := f.inv.List(ctx, f.alex, "", 2)
-	if err != nil || !more || len(page) != 2 || page[0].Slug != "a-agent" || page[1].Slug != "b-agent" {
-		t.Fatalf("first page %v, more %v, %v", page, more, err)
+	page, next, err := f.inv.List(ctx, f.alex, inventory.AgentFilter{}, "", 2)
+	if err != nil || next != "b-agent" || len(page) != 2 || page[0].Slug != "a-agent" || page[1].Slug != "b-agent" {
+		t.Fatalf("first page %v, next %q, %v", page, next, err)
 	}
-	page, more, err = f.inv.List(ctx, f.alex, page[1].Slug, 2)
-	if err != nil || more || len(page) != 1 || page[0].Slug != "c-agent" {
-		t.Fatalf("last page %v, more %v, %v", page, more, err)
+	page, next, err = f.inv.List(ctx, f.alex, inventory.AgentFilter{}, next, 2)
+	if err != nil || next != "" || len(page) != 1 || page[0].Slug != "c-agent" {
+		t.Fatalf("last page %v, next %q, %v", page, next, err)
 	}
 }
 

@@ -156,27 +156,44 @@ func (inv *Inventory) GetUseCase(ctx context.Context, caller auth.Principal, id 
 	return uc, nil
 }
 
-// ListUseCases returns a page of at most size use cases, newest first, before
-// the one given, and whether more follow. Whoever may see only active agents
-// sees only the use cases of active agents.
-func (inv *Inventory) ListUseCases(ctx context.Context, caller auth.Principal, before *uuid.UUID, size int) ([]UseCase, bool, error) {
+// ListUseCases returns a page of at most size use cases that the filter
+// selects, newest first, before the one given, and whether more follow.
+// Whoever may see only active agents sees only the use cases of active
+// agents. A search runs through the gate of searches, once the filter passed
+// its checks, and every read with a statement timeout, as for agents.
+func (inv *Inventory) ListUseCases(ctx context.Context, caller auth.Principal, f UseCaseFilter, before *uuid.UUID, size int) ([]UseCase, bool, error) {
 	if size < 1 || size > maxPage {
 		return nil, false, fmt.Errorf("a page of %d use cases: want 1 to %d", size, maxPage)
 	}
-	q := inventorydb.New(inv.db)
-	rows, err := q.ListUseCases(ctx, inventorydb.ListUseCasesParams{
-		Before:     before,
-		ActiveOnly: !seesAll(caller),
-		PageLimit:  int32(size + 1), //nolint:gosec // G115: size is at most maxPage
+	params, err := f.params(caller)
+	if err != nil {
+		return nil, false, err
+	}
+	if params.Pattern != nil {
+		leave, err := inv.searches.enter(caller.ID)
+		if err != nil {
+			return nil, false, err
+		}
+		defer leave()
+	}
+	params.Before = before
+	params.PageLimit = int32(size + 1) //nolint:gosec // G115: size is at most maxPage
+	var rows []inventorydb.WhitetowerUseCase
+	err = inv.bounded(ctx, func(ctx context.Context, q *inventorydb.Queries) error {
+		var err error
+		if rows, err = q.ListUseCases(ctx, params); err != nil {
+			return fmt.Errorf("listing use cases: %w", err)
+		}
+		return nil
 	})
 	if err != nil {
-		return nil, false, fmt.Errorf("listing use cases: %w", err)
+		return nil, false, err
 	}
 	more := len(rows) > size
 	if more {
 		rows = rows[:size]
 	}
-	useCases, err := assembleUseCases(ctx, q, rows)
+	useCases, err := assembleUseCases(ctx, inventorydb.New(inv.db), rows)
 	return useCases, more, err
 }
 

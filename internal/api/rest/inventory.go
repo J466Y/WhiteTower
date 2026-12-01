@@ -76,29 +76,27 @@ func inventoryError(err error) error {
 		return problem.New(problem.Conflict, r.Detail)
 	case inventory.Stale:
 		return Stale()
+	case inventory.Busy:
+		p := problem.New(problem.RateLimited, r.Detail)
+		p.RetryAfter = time.Second
+		return p
+	case inventory.TimedOut:
+		p := problem.New(problem.Unavailable, r.Detail)
+		p.RetryAfter = 5 * time.Second
+		return p
 	default:
 		return err
 	}
 }
 
-// filtersNotBuilt refuses the filters and the text search of the lists, which
-// step 9 of plan P1-04 builds, rather than ignore them.
-func filtersNotBuilt() error {
-	return problem.New(problem.NotImplemented, "filters and search are agreed but not built yet")
-}
-
-// ListAgents lists a page of agents, by slug (P1-04, step 2). Its filters
-// come with step 9.
+// ListAgents lists a page of the agents that match the filters, by slug
+// (P1-04, steps 2 and 9).
 func (s Server) ListAgents(ctx context.Context, request gen.ListAgentsRequestObject) (gen.ListAgentsResponseObject, error) {
 	p, err := s.inventoryCaller(ctx)
 	if err != nil {
 		return nil, err
 	}
 	params := request.Params
-	if params.State != nil || params.OwnerId != nil || params.RiskTier != nil || params.Environment != nil ||
-		params.Coverage != nil || params.Label != nil || params.UseCaseId != nil || params.Q != nil {
-		return nil, filtersNotBuilt()
-	}
 	size, err := PageSize(params.Limit)
 	if err != nil {
 		return nil, err
@@ -109,22 +107,64 @@ func (s Server) ListAgents(ctx context.Context, request gen.ListAgentsRequestObj
 			return nil, err
 		}
 	}
-	agents, more, err := s.inventory.List(ctx, *p, pos.After, size)
+	filter := agentFilterOf(params.State, params.OwnerId, params.RiskTier, params.Environment, params.Coverage,
+		params.Label, params.UseCaseId, params.Q)
+	agents, after, err := s.inventory.List(ctx, *p, filter, pos.After, size)
 	if err != nil {
-		return nil, inventoryError(err)
+		return nil, s.listError(ctx, "listAgents", err)
 	}
 	res := gen.ListAgents200JSONResponse{Agents: make([]gen.Agent, len(agents))}
 	for i := range agents {
 		res.Agents[i] = agentOf(&agents[i])
 	}
-	if more {
-		next, err := EncodeCursor(slugPosition{After: agents[len(agents)-1].Slug})
+	if after != "" {
+		next, err := EncodeCursor(slugPosition{After: after})
 		if err != nil {
 			return nil, err
 		}
 		res.NextCursor = &next
 	}
 	return res, nil
+}
+
+// agentFilterOf reads the filters that listAgents and exportAgents share
+// (INV-09), as the inventory takes them: the inventory checks them.
+func agentFilterOf(states *gen.AgentStateFilter, owner *gen.AgentOwnerFilter, tiers *gen.AgentRiskTierFilter,
+	environment *gen.AgentEnvironmentFilter, coverage *gen.AgentCoverageFilter, labels *gen.AgentLabelFilter,
+	useCase *gen.AgentUseCaseFilter, q *gen.AgentSearch,
+) inventory.AgentFilter {
+	f := inventory.AgentFilter{OwnerID: owner, UseCaseID: useCase, Environment: value(environment), Text: value(q)}
+	if states != nil {
+		for _, st := range *states {
+			f.States = append(f.States, string(st))
+		}
+	}
+	if tiers != nil {
+		for _, t := range *tiers {
+			f.RiskTiers = append(f.RiskTiers, string(t))
+		}
+	}
+	if coverage != nil {
+		for _, c := range *coverage {
+			f.Coverage = append(f.Coverage, string(c))
+		}
+	}
+	if labels != nil {
+		f.Labels = *labels
+	}
+	return f
+}
+
+// listError answers a refusal of a list of the inventory with its problem. A
+// list that took longer than the inventory lets it run is logged, with the
+// operation and, through the context, the caller's ID, but never what the
+// caller looked for.
+func (s Server) listError(ctx context.Context, operation string, err error) error {
+	var r *inventory.Refusal
+	if errors.As(err, &r) && r.Kind == inventory.TimedOut {
+		s.logger.WarnContext(ctx, "a list of the inventory ran out of time", "operation", operation)
+	}
+	return inventoryError(err)
 }
 
 // ProposeAgent registers an agent as a draft, transition T1 (P1-04, step 2).
@@ -167,12 +207,6 @@ func (s Server) ProposeAgent(ctx context.Context, request gen.ProposeAgentReques
 		return nil, inventoryError(err)
 	}
 	return gen.ProposeAgent201JSONResponse{Body: agentOf(a), Headers: gen.ProposeAgent201ResponseHeaders{ETag: ETag(a.Version)}}, nil
-}
-
-// ExportAgents streams the agents that match the filters as CSV or JSON
-// (P1-04, step 9).
-func (Server) ExportAgents(context.Context, gen.ExportAgentsRequestObject) (gen.ExportAgentsResponseObject, error) {
-	return nil, notBuilt()
 }
 
 // GetAgent returns an agent, with its ETag (P1-04, step 2).
@@ -511,17 +545,14 @@ func (s Server) DeclineOwnershipTransfer(ctx context.Context, request gen.Declin
 	return gen.DeclineOwnershipTransfer200JSONResponse(transferOf(t)), nil
 }
 
-// ListUseCases lists a page of use cases, newest first (P1-04, step 4). Its
-// filters come with step 9.
+// ListUseCases lists a page of the use cases that match the filters, newest
+// first (P1-04, steps 4 and 9).
 func (s Server) ListUseCases(ctx context.Context, request gen.ListUseCasesRequestObject) (gen.ListUseCasesResponseObject, error) {
 	p, err := s.inventoryCaller(ctx)
 	if err != nil {
 		return nil, err
 	}
 	params := request.Params
-	if params.Status != nil || params.Q != nil {
-		return nil, filtersNotBuilt()
-	}
 	size, err := PageSize(params.Limit)
 	if err != nil {
 		return nil, err
@@ -530,9 +561,15 @@ func (s Server) ListUseCases(ctx context.Context, request gen.ListUseCasesReques
 	if err != nil {
 		return nil, err
 	}
-	useCases, more, err := s.inventory.ListUseCases(ctx, *p, before, size)
+	filter := inventory.UseCaseFilter{Text: value(params.Q)}
+	if params.Status != nil {
+		for _, st := range *params.Status {
+			filter.Statuses = append(filter.Statuses, string(st))
+		}
+	}
+	useCases, more, err := s.inventory.ListUseCases(ctx, *p, filter, before, size)
 	if err != nil {
-		return nil, inventoryError(err)
+		return nil, s.listError(ctx, "listUseCases", err)
 	}
 	res := gen.ListUseCases200JSONResponse{UseCases: make([]gen.UseCase, len(useCases))}
 	for i := range useCases {

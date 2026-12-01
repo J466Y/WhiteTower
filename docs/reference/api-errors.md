@@ -34,10 +34,10 @@ The codes are defined in `internal/api/rest/problem`; a test keeps this table in
 | `precondition_failed` | 412 | The resource changed since the client read it: read it again, then retry with the new ETag. |
 | `payload_too_large` | 413 | The request body is larger than the server accepts (1 MiB on the console listener). |
 | `precondition_required` | 428 | An update must send `If-Match` with the ETag of the version it changes, so that nobody silently overwrites someone else's change (threat model, T-08). |
-| `rate_limited` | 429 | The caller sent too many requests; `Retry-After` says when to try again. |
+| `rate_limited` | 429 | The caller sent too many requests, or a search or an export beside another of theirs, or beside as many as the server runs at once; `Retry-After` says when to try again. |
 | `internal` | 500 | The server failed. The details are in its logs, under the request ID. |
 | `not_implemented` | 501 | The operation is in the API, but its server side is not built yet: a plan agrees on its operations before it builds them (pre-alpha). |
-| `unavailable` | 503 | A service that the operation depends on cannot be used yet: the token exchange answers it until the server has reached the identity provider, which it keeps trying after it starts. `Retry-After` says when to try again. |
+| `unavailable` | 503 | A service that the operation depends on cannot be used yet: the token exchange answers it until the server has reached the identity provider, which it keeps trying after it starts. A list of the inventory answers it when the database did not finish it within the time the server allows: narrow it, then retry. `Retry-After` says when to try again. |
 
 ## Conventions that go with them
 
