@@ -1263,22 +1263,37 @@ func (q *Queries) ListUseCaseDecisions(ctx context.Context, arg ListUseCaseDecis
 const listUseCases = `-- name: ListUseCases :many
 SELECT u.id, u.title, u.description, u.business_justification, u.data_categories, u.affected_persons, u.ai_act_classification, u.status, u.conditions, u.created_by, u.created_at, u.updated_at, u.version FROM whitetower.use_cases u
 WHERE ($1::uuid IS NULL OR u.id < $1::uuid)
-  AND (NOT $2::boolean OR EXISTS (
-    SELECT 1 FROM whitetower.agents a WHERE a.use_case_id = u.id AND a.lifecycle_state = 'active'))
+  AND CASE WHEN $2::boolean AND NOT EXISTS (
+      SELECT 1 FROM whitetower.agents a WHERE a.use_case_id = u.id AND a.lifecycle_state = 'active') THEN false
+    ELSE ($3::text[] IS NULL OR u.status = ANY($3::text[]))
+      AND ($4::text IS NULL OR u.title ILIKE $4::text ESCAPE '\'
+        OR u.description ILIKE $4::text ESCAPE '\')
+  END
 ORDER BY u.id DESC
-LIMIT $3
+LIMIT $5
 `
 
 type ListUseCasesParams struct {
 	Before     *uuid.UUID
 	ActiveOnly bool
+	Statuses   []string
+	Pattern    *string
 	PageLimit  int32
 }
 
-// A page of use cases, newest first. With active_only, only those that
-// justify an active agent.
+// A page of use cases, newest first, before the ID given, in one of the
+// statuses given, whose title or description matches the pattern of ILIKE
+// given. With active_only, only those that justify an active agent. The
+// filters run inside a CASE that rejects the other use cases first, as in
+// ListAgents.
 func (q *Queries) ListUseCases(ctx context.Context, arg ListUseCasesParams) ([]WhitetowerUseCase, error) {
-	rows, err := q.db.Query(ctx, listUseCases, arg.Before, arg.ActiveOnly, arg.PageLimit)
+	rows, err := q.db.Query(ctx, listUseCases,
+		arg.Before,
+		arg.ActiveOnly,
+		arg.Statuses,
+		arg.Pattern,
+		arg.PageLimit,
+	)
 	if err != nil {
 		return nil, err
 	}

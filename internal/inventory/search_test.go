@@ -395,3 +395,95 @@ func TestAFilteredReadThatRunsOutOfTimeIsRefused(t *testing.T) {
 		t.Errorf("a read whose request ended: %v, want an error that is no refusal", err)
 	}
 }
+
+// Use cases are filtered by status and searched in their title and
+// description, as agents are; whoever sees only active agents filters and
+// searches only the use cases of active agents; a malformed filter is
+// refused; and a search goes through the gate of searches.
+func TestUseCasesAreFilteredAndSearched(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	create := func(title, description, status string) uuid.UUID {
+		t.Helper()
+		uc, err := f.inv.CreateUseCase(ctx, f.olivia, inventory.NewUseCase{
+			Title: title, Description: description, BusinessJustification: "Saves time.", DataCategories: []string{"financial_data"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.set(t, `UPDATE whitetower.use_cases SET status = $2 WHERE id = $1`, uc.ID, status)
+		return uc.ID
+	}
+	invoices := create("Invoice triage", "Sorts the invoices that suppliers send.", "draft")
+	leads := create("Lead scoring", "Ranks 100% of new leads.", "submitted")
+	contracts := create("Contract review", "Reads contracts.", "validated")
+	a, err := f.inv.Propose(ctx, f.olivia, proposal("contract-reader", contracts))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.set(t, `UPDATE whitetower.agents SET lifecycle_state = 'active', harness = '{"description": "a container"}' WHERE id = $1`, a.ID)
+
+	listed := func(caller auth.Principal, filter inventory.UseCaseFilter) []uuid.UUID {
+		t.Helper()
+		var ids []uuid.UUID
+		var before *uuid.UUID
+		for {
+			page, more, err := f.inv.ListUseCases(ctx, caller, filter, before, 2)
+			if err != nil {
+				t.Fatalf("%+v: %v", filter, err)
+			}
+			for _, uc := range page {
+				ids = append(ids, uc.ID)
+			}
+			if !more {
+				return ids
+			}
+			before = &page[len(page)-1].ID
+		}
+	}
+	for _, c := range []struct {
+		name   string
+		caller auth.Principal
+		filter inventory.UseCaseFilter
+		want   []uuid.UUID
+	}{
+		{"none", f.alex, inventory.UseCaseFilter{}, []uuid.UUID{contracts, leads, invoices}},
+		{"a status", f.alex, inventory.UseCaseFilter{Statuses: []string{"submitted"}}, []uuid.UUID{leads}},
+		{"statuses", f.alex, inventory.UseCaseFilter{Statuses: []string{"draft", "validated"}}, []uuid.UUID{contracts, invoices}},
+		{"a title", f.alex, inventory.UseCaseFilter{Text: "LEAD"}, []uuid.UUID{leads}},
+		{"a description", f.alex, inventory.UseCaseFilter{Text: "suppliers"}, []uuid.UUID{invoices}},
+		{"a wildcard as text", f.alex, inventory.UseCaseFilter{Text: "%"}, []uuid.UUID{leads}},
+		{"a status and a text", f.alex, inventory.UseCaseFilter{Statuses: []string{"draft"}, Text: "lead"}, nil},
+		{"the use cases of active agents", f.uma, inventory.UseCaseFilter{}, []uuid.UUID{contracts}},
+		{"the status of another", f.uma, inventory.UseCaseFilter{Statuses: []string{"submitted"}}, nil},
+		{"the title of another", f.uma, inventory.UseCaseFilter{Text: "lead"}, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := listed(c.caller, c.filter); !slices.Equal(got, c.want) {
+				t.Errorf("got %v, want %v", got, c.want)
+			}
+		})
+	}
+	for _, filter := range []inventory.UseCaseFilter{
+		{Statuses: []string{"paused"}},
+		{Statuses: []string{"draft", "draft"}},
+		{Statuses: []string{"draft", "submitted", "changes_requested", "validated", "rejected", "draft"}},
+		{Text: strings.Repeat("t", 201)},
+		{Text: "lead\x00"},
+		{Text: "\xfflead"},
+	} {
+		_, _, err := f.inv.ListUseCases(ctx, f.alex, filter, nil, 50)
+		refused(t, err, inventory.Invalid)
+	}
+
+	leave, err := inventory.OccupySearches(f.inv, f.alex.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer leave()
+	_, _, err = f.inv.ListUseCases(ctx, f.alex, inventory.UseCaseFilter{Text: "lead"}, nil, 50)
+	refused(t, err, inventory.Busy)
+	if _, _, err := f.inv.ListUseCases(ctx, f.alex, inventory.UseCaseFilter{Statuses: []string{"draft"}}, nil, 50); err != nil {
+		t.Errorf("a list without a search: %v", err)
+	}
+}

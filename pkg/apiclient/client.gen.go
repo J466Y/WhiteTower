@@ -4562,7 +4562,9 @@ type ClientInterface interface {
 	//
 	// Lists the use cases that match every filter given, newest first.
 	// Whoever may see only active agents sees only the use cases of active
-	// agents.
+	// agents, and no filter selects another. Searches and lists that run out
+	// of time are refused as listAgents says: `rate_limited` and
+	// `unavailable`.
 	//
 	// Corresponds with GET /use-cases (the `ListUseCases` operationId).
 	ListUseCases(ctx context.Context, params *ListUseCasesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -6965,7 +6967,9 @@ func (c *Client) RevokeToken(ctx context.Context, id openapi_types.UUID, params 
 //
 // Lists the use cases that match every filter given, newest first.
 // Whoever may see only active agents sees only the use cases of active
-// agents.
+// agents, and no filter selects another. Searches and lists that run out
+// of time are refused as listAgents says: `rate_limited` and
+// `unavailable`.
 //
 // Corresponds with GET /use-cases (the `ListUseCases` operationId).
 func (c *Client) ListUseCases(ctx context.Context, params *ListUseCasesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -12828,7 +12832,9 @@ type ClientWithResponsesInterface interface {
 	//
 	// Lists the use cases that match every filter given, newest first.
 	// Whoever may see only active agents sees only the use cases of active
-	// agents.
+	// agents, and no filter selects another. Searches and lists that run out
+	// of time are refused as listAgents says: `rate_limited` and
+	// `unavailable`.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -18510,7 +18516,9 @@ func (c *ClientWithResponses) RevokeTokenWithResponse(ctx context.Context, id op
 //
 // Lists the use cases that match every filter given, newest first.
 // Whoever may see only active agents sees only the use cases of active
-// agents.
+// agents, and no filter selects another. Searches and lists that run out
+// of time are refused as listAgents says: `rate_limited` and
+// `unavailable`.
 //
 // Returns a wrapper object for the known response body format(s).
 //

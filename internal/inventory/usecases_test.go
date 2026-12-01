@@ -105,14 +105,14 @@ func TestUsersSeeOnlyTheUseCasesOfActiveAgents(t *testing.T) {
 	a := f.propose(t, "invoice-triage")
 	_, err := f.inv.GetUseCase(ctx, f.uma, a.UseCaseID)
 	refused(t, err, inventory.NotFound)
-	if list, _, err := f.inv.ListUseCases(ctx, f.uma, nil, 50); err != nil || len(list) != 0 {
+	if list, _, err := f.inv.ListUseCases(ctx, f.uma, inventory.UseCaseFilter{}, nil, 50); err != nil || len(list) != 0 {
 		t.Fatalf("got %v, %v; want no use case", list, err)
 	}
 	f.set(t, `UPDATE whitetower.agents SET lifecycle_state = 'active', harness = '{"description": "a container"}' WHERE id = $1`, a.ID)
 	if _, err := f.inv.GetUseCase(ctx, f.uma, a.UseCaseID); err != nil {
 		t.Fatalf("the use case of an active agent: %v", err)
 	}
-	if list, _, err := f.inv.ListUseCases(ctx, f.uma, nil, 50); err != nil || len(list) != 1 {
+	if list, _, err := f.inv.ListUseCases(ctx, f.uma, inventory.UseCaseFilter{}, nil, 50); err != nil || len(list) != 1 {
 		t.Fatalf("got %v, %v; want the use case of the active agent", list, err)
 	}
 }
@@ -121,11 +121,11 @@ func TestUseCasesAndTheirDecisionsAreListedNewestFirst(t *testing.T) {
 	f := setup(t)
 	ctx := context.Background()
 	first, second, third := f.useCase(t, f.olivia), f.useCase(t, f.olivia), f.useCase(t, f.otto)
-	page, more, err := f.inv.ListUseCases(ctx, f.alex, nil, 2)
+	page, more, err := f.inv.ListUseCases(ctx, f.alex, inventory.UseCaseFilter{}, nil, 2)
 	if err != nil || !more || len(page) != 2 || page[0].ID != third.ID || page[1].ID != second.ID {
 		t.Fatalf("first page %v, more %v, %v", page, more, err)
 	}
-	page, more, err = f.inv.ListUseCases(ctx, f.alex, &page[1].ID, 2)
+	page, more, err = f.inv.ListUseCases(ctx, f.alex, inventory.UseCaseFilter{}, &page[1].ID, 2)
 	if err != nil || more || len(page) != 1 || page[0].ID != first.ID {
 		t.Fatalf("last page %v, more %v, %v", page, more, err)
 	}

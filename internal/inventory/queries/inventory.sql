@@ -60,12 +60,19 @@ SELECT EXISTS (
 );
 
 -- name: ListUseCases :many
--- A page of use cases, newest first. With active_only, only those that
--- justify an active agent.
+-- A page of use cases, newest first, before the ID given, in one of the
+-- statuses given, whose title or description matches the pattern of ILIKE
+-- given. With active_only, only those that justify an active agent. The
+-- filters run inside a CASE that rejects the other use cases first, as in
+-- ListAgents.
 SELECT u.* FROM whitetower.use_cases u
 WHERE (sqlc.narg(before)::uuid IS NULL OR u.id < sqlc.narg(before)::uuid)
-  AND (NOT sqlc.arg(active_only)::boolean OR EXISTS (
-    SELECT 1 FROM whitetower.agents a WHERE a.use_case_id = u.id AND a.lifecycle_state = 'active'))
+  AND CASE WHEN sqlc.arg(active_only)::boolean AND NOT EXISTS (
+      SELECT 1 FROM whitetower.agents a WHERE a.use_case_id = u.id AND a.lifecycle_state = 'active') THEN false
+    ELSE (sqlc.narg(statuses)::text[] IS NULL OR u.status = ANY(sqlc.narg(statuses)::text[]))
+      AND (sqlc.narg(pattern)::text IS NULL OR u.title ILIKE sqlc.narg(pattern)::text ESCAPE '\'
+        OR u.description ILIKE sqlc.narg(pattern)::text ESCAPE '\')
+  END
 ORDER BY u.id DESC
 LIMIT sqlc.arg(page_limit);
 

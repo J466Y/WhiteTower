@@ -89,12 +89,6 @@ func inventoryError(err error) error {
 	}
 }
 
-// filtersNotBuilt refuses the filters and the text search of the lists, which
-// step 9 of plan P1-04 builds, rather than ignore them.
-func filtersNotBuilt() error {
-	return problem.New(problem.NotImplemented, "filters and search are agreed but not built yet")
-}
-
 // ListAgents lists a page of the agents that match the filters, by slug
 // (P1-04, steps 2 and 9).
 func (s Server) ListAgents(ctx context.Context, request gen.ListAgentsRequestObject) (gen.ListAgentsResponseObject, error) {
@@ -557,17 +551,14 @@ func (s Server) DeclineOwnershipTransfer(ctx context.Context, request gen.Declin
 	return gen.DeclineOwnershipTransfer200JSONResponse(transferOf(t)), nil
 }
 
-// ListUseCases lists a page of use cases, newest first (P1-04, step 4). Its
-// filters come with step 9.
+// ListUseCases lists a page of the use cases that match the filters, newest
+// first (P1-04, steps 4 and 9).
 func (s Server) ListUseCases(ctx context.Context, request gen.ListUseCasesRequestObject) (gen.ListUseCasesResponseObject, error) {
 	p, err := s.inventoryCaller(ctx)
 	if err != nil {
 		return nil, err
 	}
 	params := request.Params
-	if params.Status != nil || params.Q != nil {
-		return nil, filtersNotBuilt()
-	}
 	size, err := PageSize(params.Limit)
 	if err != nil {
 		return nil, err
@@ -576,9 +567,15 @@ func (s Server) ListUseCases(ctx context.Context, request gen.ListUseCasesReques
 	if err != nil {
 		return nil, err
 	}
-	useCases, more, err := s.inventory.ListUseCases(ctx, *p, before, size)
+	filter := inventory.UseCaseFilter{Text: value(params.Q)}
+	if params.Status != nil {
+		for _, st := range *params.Status {
+			filter.Statuses = append(filter.Statuses, string(st))
+		}
+	}
+	useCases, more, err := s.inventory.ListUseCases(ctx, *p, filter, before, size)
 	if err != nil {
-		return nil, inventoryError(err)
+		return nil, s.listError(ctx, "listUseCases", err)
 	}
 	res := gen.ListUseCases200JSONResponse{UseCases: make([]gen.UseCase, len(useCases))}
 	for i := range useCases {

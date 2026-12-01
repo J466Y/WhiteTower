@@ -190,7 +190,6 @@ func TestTheInventoryThroughTheAPI(t *testing.T) {
 			t.Errorf("%s: %d %s", p, res.status, res.body)
 		}
 	}
-	problemOf(t, send(http.MethodGet, "/use-cases?status=draft", olivia, "", nil), problem.NotImplemented)
 }
 
 // Label keys through the API: the keys that the decision request's schema

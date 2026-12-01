@@ -43,10 +43,10 @@ func slugsOf(t *testing.T, res result) []string {
 	return slugs
 }
 
-// The filters and the search of listAgents through the API: each parameter
-// reaches the inventory, a malformed one is a bad request, a search beside
-// another of the caller's is rate-limited, and one that runs out of time is
-// unavailable for a moment, logged without what it looked for.
+// The filters and the search of listAgents and listUseCases through the API:
+// each parameter reaches the inventory, a malformed one is a bad request, a
+// search beside another of the caller's is rate-limited, and one that runs
+// out of time is unavailable for a moment, logged without what it looked for.
 func TestFiltersAndTheSearchThroughTheAPI(t *testing.T) {
 	opts, pool := inventoryStore(t, map[string]string{olivia: "Olivia Owner", otto: "Otto Owner"})
 	var logs bytes.Buffer
@@ -94,6 +94,18 @@ func TestFiltersAndTheSearchThroughTheAPI(t *testing.T) {
 		"q=" + strings.Repeat("q", 201), "q=%00", "q=%FF", "ownerId=olivia", "coverage=C4", "coverage=C0&coverage=C0",
 	} {
 		problemOf(t, send(http.MethodGet, "/agents?"+query, olivia, "", nil), problem.BadRequest)
+	}
+	for query, want := range map[string]int{
+		"status=draft": 1, "status=validated&status=rejected": 0, "q=TRIAGE": 1, "q=sorts": 1, "q=nothing": 0,
+	} {
+		var list gen.UseCaseList
+		if res := send(http.MethodGet, "/use-cases?"+query, olivia, "", nil); res.status != http.StatusOK ||
+			json.Unmarshal(res.body, &list) != nil || len(list.UseCases) != want {
+			t.Errorf("listUseCases %q: %d %s, want %d use cases", query, res.status, res.body, want)
+		}
+	}
+	for _, query := range []string{"status=paused", "status=draft&status=draft", "q=%00"} {
+		problemOf(t, send(http.MethodGet, "/use-cases?"+query, olivia, "", nil), problem.BadRequest)
 	}
 
 	// A lock of the whole table keeps every read of it waiting, past the

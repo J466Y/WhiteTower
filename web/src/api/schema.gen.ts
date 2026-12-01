@@ -734,7 +734,9 @@ export interface paths {
          * List use cases
          * @description Lists the use cases that match every filter given, newest first.
          *     Whoever may see only active agents sees only the use cases of active
-         *     agents.
+         *     agents, and no filter selects another. Searches and lists that run out
+         *     of time are refused as listAgents says: `rate_limited` and
+         *     `unavailable`.
          */
         get: operations["listUseCases"];
         put?: never;

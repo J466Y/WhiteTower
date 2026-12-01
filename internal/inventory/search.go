@@ -127,6 +127,34 @@ func (f AgentFilter) query(caller auth.Principal) (agentQuery, error) {
 	return q, nil
 }
 
+// UseCaseFilter selects the use cases of a list. A use case is selected when
+// every filter given holds; the zero filter selects every use case.
+type UseCaseFilter struct {
+	// Statuses are statuses, one of which the use case is in.
+	Statuses []string
+	// Text is looked for, whatever its case, in the use case's title and
+	// description. Spaces around it do not count, and a blank text looks
+	// for nothing.
+	Text string
+}
+
+// params checks the filter from what it holds alone, and returns it as the
+// query of use cases takes it, with the caller's visibility: whoever may see
+// only active agents selects only the use cases of active agents.
+func (f UseCaseFilter) params(caller auth.Principal) (inventorydb.ListUseCasesParams, error) {
+	if err := someOf("status", f.Statuses, len(useCaseStatuses), useCaseStatuses); err != nil {
+		return inventorydb.ListUseCasesParams{}, err
+	}
+	if err := plainText("q", f.Text, maxSearch); err != nil {
+		return inventorydb.ListUseCasesParams{}, err
+	}
+	return inventorydb.ListUseCasesParams{
+		ActiveOnly: !seesAll(caller),
+		Statuses:   f.Statuses,
+		Pattern:    likePattern(f.Text),
+	}, nil
+}
+
 // labelFilter reads the labels of a filter, each written key=value, as the
 // object that an agent's labels contain. A key has the syntax of label keys,
 // a value at most the length of a label's, and no key comes twice: two
@@ -285,22 +313,31 @@ func (inv *Inventory) agentRows(ctx context.Context, q agentQuery, after string,
 	}
 	params.PageLimit = int32(limit) //nolint:gosec // G115: limit is at most maxPage + 1
 	var rows []inventorydb.WhitetowerAgent
+	err := inv.bounded(ctx, func(ctx context.Context, q *inventorydb.Queries) error {
+		var err error
+		if rows, err = q.ListAgents(ctx, params); err != nil {
+			return fmt.Errorf("listing agents: %w", err)
+		}
+		return nil
+	})
+	return rows, err
+}
+
+// bounded runs a filtered read in a transaction whose statements run for at
+// most statementTimeout, and refuses it as having run out of time when one
+// does.
+func (inv *Inventory) bounded(ctx context.Context, read func(ctx context.Context, q *inventorydb.Queries) error) error {
 	err := inv.db.InTx(ctx, func(ctx context.Context, tx *db.Tx) error {
-		qs := inventorydb.New(tx)
-		if err := qs.LimitStatementTime(ctx, strconv.FormatInt(statementTimeout.Milliseconds(), 10)); err != nil {
+		q := inventorydb.New(tx)
+		if err := q.LimitStatementTime(ctx, strconv.FormatInt(statementTimeout.Milliseconds(), 10)); err != nil {
 			return fmt.Errorf("bounding the read: %w", err)
 		}
-		var err error
-		rows, err = qs.ListAgents(ctx, params)
-		return err
+		return read(ctx, q)
 	})
 	if timedOut(ctx, err) {
-		return nil, refuse(TimedOut, "the list took longer than the server allows: narrow it, then retry")
+		return refuse(TimedOut, "the list took longer than the server allows: narrow it, then retry")
 	}
-	if err != nil {
-		return nil, fmt.Errorf("listing agents: %w", err)
-	}
-	return rows, nil
+	return err
 }
 
 // timedOut reports whether err is the end of a statement that ran out of the

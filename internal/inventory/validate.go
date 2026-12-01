@@ -18,6 +18,7 @@ var (
 	classifications = []string{"prohibited", "high_risk", "limited", "minimal", "not_assessed"}
 	haltModes       = []string{"block", "interrupt", "terminate"}
 	lifecycleStates = []string{"draft", "proposed", "validated", "ready", "active", "suspended", "retired", "rejected"}
+	useCaseStatuses = []string{"draft", "submitted", "changes_requested", "validated", "rejected"}
 )
 
 const (
