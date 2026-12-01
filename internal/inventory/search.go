@@ -254,17 +254,13 @@ func (inv *Inventory) List(ctx context.Context, caller auth.Principal, f AgentFi
 func (inv *Inventory) scan(ctx context.Context, q agentQuery, after string, size int) ([]Agent, string, error) {
 	var kept []inventorydb.WhitetowerAgent
 	levels := map[uuid.UUID]string{}
-	next := ""
-	for read := 0; read < scanBudget && next == ""; {
+	next, end := "", false
+	for read := 0; read < scanBudget && next == "" && !end; {
 		rows, err := inv.agentRows(ctx, q, after, scanBatch)
 		if err != nil {
 			return nil, "", err
 		}
-		ids := make([]uuid.UUID, len(rows))
-		for i, r := range rows {
-			ids[i] = r.ID
-		}
-		batch, err := inv.levels(ctx, ids)
+		batch, err := inv.rowLevels(ctx, rows)
 		if err != nil {
 			return nil, "", err
 		}
@@ -281,26 +277,35 @@ func (inv *Inventory) scan(ctx context.Context, q agentQuery, after string, size
 			kept = append(kept, r)
 			levels[r.ID] = batch[r.ID]
 		}
-		if len(rows) < scanBatch && next == "" {
-			return inv.leveled(ctx, kept, levels, "")
-		}
+		end = len(rows) < scanBatch
 	}
-	if next == "" {
+	if next == "" && !end {
 		next = after
 	}
-	return inv.leveled(ctx, kept, levels, next)
+	agents, err := inv.leveled(ctx, kept, levels)
+	return agents, next, err
+}
+
+// rowLevels returns the coverage level of each agent that the rows hold, as
+// levels does.
+func (inv *Inventory) rowLevels(ctx context.Context, rows []inventorydb.WhitetowerAgent) (map[uuid.UUID]string, error) {
+	ids := make([]uuid.UUID, len(rows))
+	for i, r := range rows {
+		ids[i] = r.ID
+	}
+	return inv.levels(ctx, ids)
 }
 
 // leveled completes the rows of agents, with the levels already computed.
-func (inv *Inventory) leveled(ctx context.Context, rows []inventorydb.WhitetowerAgent, levels map[uuid.UUID]string, next string) ([]Agent, string, error) {
+func (inv *Inventory) leveled(ctx context.Context, rows []inventorydb.WhitetowerAgent, levels map[uuid.UUID]string) ([]Agent, error) {
 	agents, err := inv.assemble(ctx, inventorydb.New(inv.db), rows)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	for i := range agents {
 		agents[i].Coverage = levels[agents[i].ID]
 	}
-	return agents, next, nil
+	return agents, nil
 }
 
 // agentRows reads at most limit agents that the query selects, by slug,

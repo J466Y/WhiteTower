@@ -209,12 +209,6 @@ func (s Server) ProposeAgent(ctx context.Context, request gen.ProposeAgentReques
 	return gen.ProposeAgent201JSONResponse{Body: agentOf(a), Headers: gen.ProposeAgent201ResponseHeaders{ETag: ETag(a.Version)}}, nil
 }
 
-// ExportAgents streams the agents that match the filters as CSV or JSON
-// (P1-04, step 9).
-func (Server) ExportAgents(context.Context, gen.ExportAgentsRequestObject) (gen.ExportAgentsResponseObject, error) {
-	return nil, notBuilt()
-}
-
 // GetAgent returns an agent, with its ETag (P1-04, step 2).
 func (s Server) GetAgent(ctx context.Context, request gen.GetAgentRequestObject) (gen.GetAgentResponseObject, error) {
 	p, err := s.inventoryCaller(ctx)

@@ -46,9 +46,10 @@ var coverageLevels = []string{C0, C1, C2, C3}
 type HaltCoverage interface {
 	// Covered returns which of the agents a halt or a drill issued at or
 	// after since covered so, as tx sees them. The reads of agents ask it
-	// once for a whole page, and a filter by coverage once for each batch of
-	// at most 200 agents that it reads, at most five times a page, without
-	// a lock, so it is a plain read that waits for no lock.
+	// once for a whole page, a filter by coverage once for each batch of at
+	// most 200 agents that it reads, at most five times a page, and an
+	// export once for each batch of at most 200 agents, without a lock, so
+	// it is a plain read that waits for no lock.
 	Covered(ctx context.Context, tx *db.Tx, agentIDs []uuid.UUID, since time.Time) ([]uuid.UUID, error)
 }
 

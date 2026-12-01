@@ -65,6 +65,8 @@ type Inventory struct {
 	roleMapping map[string]string
 	// searches bounds the searches that run at once on this replica.
 	searches *gate
+	// exports bounds the exports that run at once on this replica.
+	exports *gate
 }
 
 // New returns the inventory.
@@ -81,6 +83,7 @@ func New(opts Options) *Inventory {
 		stoppable:   opts.HaltCoverage,
 		roleMapping: opts.RoleMapping,
 		searches:    newGate(searchesAtOnce),
+		exports:     newGate(exportsAtOnce),
 	}
 }
 

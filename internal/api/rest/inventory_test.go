@@ -58,6 +58,13 @@ func inventoryOptions(t *testing.T, people map[string]string) Options {
 // database, where a test changes rows the way a later plan would.
 func inventoryStore(t *testing.T, people map[string]string) (Options, *db.DB) {
 	t.Helper()
+	return inventoryStoreWith(t, people, inventory.NoHaltCoverage{})
+}
+
+// inventoryStoreWith is inventoryStore, with the halts and drills that
+// covered agents coming from covered.
+func inventoryStoreWith(t *testing.T, people map[string]string, covered inventory.HaltCoverage) (Options, *db.DB) {
+	t.Helper()
 	ctx := context.Background()
 	pool := dbtest.New(t).Open(t)
 	catalog, err := audit.LoadCatalog(events.Files)
@@ -79,7 +86,7 @@ func inventoryStore(t *testing.T, people map[string]string) (Options, *db.DB) {
 		Policies:      inventory.NoAgentPolicies{},
 		SelectorHalts: inventory.NoSelectorHalts{},
 		Tooling:       inventory.NoTooling{},
-		HaltCoverage:  inventory.NoHaltCoverage{},
+		HaltCoverage:  covered,
 		RoleMapping:   map[string]string{"wt-owner": "owner"},
 	})
 	return opts, pool
@@ -101,7 +108,7 @@ func ifMatch(etag string) http.Header { return http.Header{"If-Match": []string{
 // unbuilt lists the operations of plans P1-04 and P1-16 whose server side is
 // not built yet. The pull request that builds one removes it from here.
 var unbuilt = []string{
-	"exportAgents", "listInboxItems",
+	"listInboxItems",
 	// P1-16: the catalog's blocks and usage rules, and agents' tooling.
 	"listCatalogBlocks", "issueCatalogBlock", "getCatalogBlock",
 	"requestCatalogUnblock", "approveCatalogUnblock", "declineCatalogUnblock", "compileUsageRules",

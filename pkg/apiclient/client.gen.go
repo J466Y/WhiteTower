@@ -3241,9 +3241,19 @@ type ClientInterface interface {
 	// `drillEligible`, `createdAt`, `activatedAt` and `retiredAt`. Lists are
 	// joined with `;`, and labels are written as `key=value` pairs. A cell,
 	// or a part of one that follows a `;`, that starts with `=`, `+`, `-`,
-	// `@`, a tab or a carriage return gets a leading `'`, so that
-	// spreadsheets never run it as a formula, whatever their list separator
-	// (threat model, T-09).
+	// `@`, a tab or a carriage return, after any spaces, gets a leading `'`,
+	// so that spreadsheets never run it as a formula, whatever their list
+	// separator (threat model, T-09). Lines end with CRLF, and times are
+	// RFC 3339 in UTC, with milliseconds.
+	//
+	// A caller runs one export at a time, and the server a few: an export
+	// beside another is refused with `rate_limited`. Everything that can
+	// refuse an export does so before the response starts. An export that
+	// fails once it has started is cut off, so that the response never
+	// ends as a whole one would: the connection closes before the end of
+	// the body (HTTP/1.1), or the stream is reset (HTTP/2). An export reads
+	// for at most two minutes, and a client that takes more than 30 seconds
+	// to read a part of it is cut off.
 	//
 	// Corresponds with GET /agents/export (the `ExportAgents` operationId).
 	ExportAgents(ctx context.Context, params *ExportAgentsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -4746,9 +4756,19 @@ func (c *Client) ProposeAgent(ctx context.Context, body ProposeAgentJSONRequestB
 // `drillEligible`, `createdAt`, `activatedAt` and `retiredAt`. Lists are
 // joined with `;`, and labels are written as `key=value` pairs. A cell,
 // or a part of one that follows a `;`, that starts with `=`, `+`, `-`,
-// `@`, a tab or a carriage return gets a leading `'`, so that
-// spreadsheets never run it as a formula, whatever their list separator
-// (threat model, T-09).
+// `@`, a tab or a carriage return, after any spaces, gets a leading `'`,
+// so that spreadsheets never run it as a formula, whatever their list
+// separator (threat model, T-09). Lines end with CRLF, and times are
+// RFC 3339 in UTC, with milliseconds.
+//
+// A caller runs one export at a time, and the server a few: an export
+// beside another is refused with `rate_limited`. Everything that can
+// refuse an export does so before the response starts. An export that
+// fails once it has started is cut off, so that the response never
+// ends as a whole one would: the connection closes before the end of
+// the body (HTTP/1.1), or the stream is reset (HTTP/2). An export reads
+// for at most two minutes, and a client that takes more than 30 seconds
+// to read a part of it is cut off.
 //
 // Corresponds with GET /agents/export (the `ExportAgents` operationId).
 func (c *Client) ExportAgents(ctx context.Context, params *ExportAgentsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -11439,9 +11459,19 @@ type ClientWithResponsesInterface interface {
 	// `drillEligible`, `createdAt`, `activatedAt` and `retiredAt`. Lists are
 	// joined with `;`, and labels are written as `key=value` pairs. A cell,
 	// or a part of one that follows a `;`, that starts with `=`, `+`, `-`,
-	// `@`, a tab or a carriage return gets a leading `'`, so that
-	// spreadsheets never run it as a formula, whatever their list separator
-	// (threat model, T-09).
+	// `@`, a tab or a carriage return, after any spaces, gets a leading `'`,
+	// so that spreadsheets never run it as a formula, whatever their list
+	// separator (threat model, T-09). Lines end with CRLF, and times are
+	// RFC 3339 in UTC, with milliseconds.
+	//
+	// A caller runs one export at a time, and the server a few: an export
+	// beside another is refused with `rate_limited`. Everything that can
+	// refuse an export does so before the response starts. An export that
+	// fails once it has started is cut off, so that the response never
+	// ends as a whole one would: the connection closes before the end of
+	// the body (HTTP/1.1), or the stream is reset (HTTP/2). An export reads
+	// for at most two minutes, and a client that takes more than 30 seconds
+	// to read a part of it is cut off.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -16583,9 +16613,19 @@ func (c *ClientWithResponses) ProposeAgentWithResponse(ctx context.Context, body
 // `drillEligible`, `createdAt`, `activatedAt` and `retiredAt`. Lists are
 // joined with `;`, and labels are written as `key=value` pairs. A cell,
 // or a part of one that follows a `;`, that starts with `=`, `+`, `-`,
-// `@`, a tab or a carriage return gets a leading `'`, so that
-// spreadsheets never run it as a formula, whatever their list separator
-// (threat model, T-09).
+// `@`, a tab or a carriage return, after any spaces, gets a leading `'`,
+// so that spreadsheets never run it as a formula, whatever their list
+// separator (threat model, T-09). Lines end with CRLF, and times are
+// RFC 3339 in UTC, with milliseconds.
+//
+// A caller runs one export at a time, and the server a few: an export
+// beside another is refused with `rate_limited`. Everything that can
+// refuse an export does so before the response starts. An export that
+// fails once it has started is cut off, so that the response never
+// ends as a whole one would: the connection closes before the end of
+// the body (HTTP/1.1), or the stream is reset (HTTP/2). An export reads
+// for at most two minutes, and a client that takes more than 30 seconds
+// to read a part of it is cut off.
 //
 // Returns a wrapper object for the known response body format(s).
 //
