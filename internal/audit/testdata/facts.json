@@ -272,6 +272,27 @@
     "outcome": "success",
     "reason": "Token rotated for automation script"
   },
+  "whitetower.tooling.enabled.v1": {
+    "action": "tooling.enabled",
+    "actor_id": "0192f1c2-7a3b-7c4d-8e5f-0000000000a2",
+    "actor_type": "human",
+    "outcome": "",
+    "reason": ""
+  },
+  "whitetower.tooling.request_declined.v1": {
+    "action": "tooling.request_declined",
+    "actor_id": "0192f1c2-7a3b-7c4d-8e5f-0000000000a2",
+    "actor_type": "human",
+    "outcome": "",
+    "reason": "The use case does not justify a model outside the organization."
+  },
+  "whitetower.tooling.requested.v1": {
+    "action": "tooling.requested",
+    "actor_id": "0192f1c2-7a3b-7c4d-8e5f-0000000000a1",
+    "actor_type": "human",
+    "outcome": "",
+    "reason": "The agent files the issues it finds in invoices."
+  },
   "whitetower.use_case.created.v1": {
     "action": "use_case.created",
     "actor_id": "0192f1c2-7a3b-7c4d-8e5f-0000000000a1",

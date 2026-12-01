@@ -9,7 +9,10 @@
 package catalog
 
 import (
+	"context"
 	"fmt"
+
+	"github.com/google/uuid"
 
 	"github.com/J466Y/WhiteTower/internal/audit"
 	"github.com/J466Y/WhiteTower/internal/platform/auth"
@@ -21,18 +24,34 @@ import (
 type Options struct {
 	// DB holds the catalog.
 	DB *db.DB
-	// Clock dates what reports bring: the times compared later come from
-	// it, never from the database.
+	// Clock dates what reports bring, and what people decide: the times
+	// compared later come from it, never from the database.
 	Clock clock.Clock
 	// Writer records the audit event of every change.
 	Writer *audit.Writer
 	// Policies tells which declared arguments active policy versions read,
 	// which an approval must keep.
 	Policies Policies
-	// Authorizer decides who may approve and decline, as the public API
-	// does: it also applies an API token's scopes and the limits of a
+	// Authorizer decides who may approve and decline entries, and who may
+	// request, decide, disable and declare an agent's tooling, as the public
+	// API does: it also applies an API token's scopes and the limits of a
 	// break-glass session.
 	Authorizer auth.Authorizer
+	// Agents tells who owns an agent and who has a part in it.
+	Agents Agents
+}
+
+// Agents is what the catalog reads of the inventory's agents (plan P1-04),
+// which implements it, so that the catalog checks ownership and separation
+// of duties with the inventory's rules rather than a copy of them.
+type Agents interface {
+	// IsOwner reports whether the principal is the agent's primary owner or
+	// one of its delegates: the own scope of the permission matrix.
+	IsOwner(ctx context.Context, agentID, principalID uuid.UUID) (bool, error)
+	// IsParty reports whether the principal is or ever was the agent's
+	// primary owner or one of its delegates, or created the agent or its use
+	// case: whom separation of duties keeps from deciding on the agent.
+	IsParty(ctx context.Context, agentID, principalID uuid.UUID) (bool, error)
 }
 
 // Catalog keeps the MCP servers, tools and models of the organization.
@@ -42,11 +61,15 @@ type Catalog struct {
 	writer     *audit.Writer
 	policies   Policies
 	authorizer auth.Authorizer
+	agents     Agents
 }
 
 // New returns the catalog.
 func New(opts Options) *Catalog {
-	return &Catalog{db: opts.DB, clk: opts.Clock, writer: opts.Writer, policies: opts.Policies, authorizer: opts.Authorizer}
+	return &Catalog{
+		db: opts.DB, clk: opts.Clock, writer: opts.Writer, policies: opts.Policies, authorizer: opts.Authorizer,
+		agents: opts.Agents,
+	}
 }
 
 // RefusalKind says why the catalog refuses a request, so that each API maps

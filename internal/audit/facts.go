@@ -80,6 +80,11 @@ var rules = map[string]rule{
 	"whitetower.catalog.definition_changed.v1": {actor: "actor"},
 	"whitetower.catalog.approved.v1":           {actor: "actor"},
 	"whitetower.catalog.declined.v1":           {actor: "actor", reason: "reason"},
+	// Agents' tooling (plan P1-16): the person who requested, decided,
+	// disabled or declared.
+	"whitetower.tooling.requested.v1":        {actor: "actor", reason: "reason"},
+	"whitetower.tooling.request_declined.v1": {actor: "actor", reason: "reason"},
+	"whitetower.tooling.enabled.v1":          {actor: "actor"},
 }
 
 // outcomes maps the outcomes that events tell to those the audit log

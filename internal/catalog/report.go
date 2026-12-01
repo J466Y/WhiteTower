@@ -171,12 +171,14 @@ type recording struct {
 	now         time.Time
 	staleBefore time.Time
 	recorded    Recorded
-	discovered  []discoveredEntry
+	discovered  []eventEntry
 	changed     []changedEntry
 }
 
-// discoveredEntry is an entry of a catalog.discovered event.
-type discoveredEntry struct {
+// eventEntry is an entry of a catalog.discovered event, and of the events of
+// an agent's tooling: by key and by the SHA-256 of its reference, never by a
+// reference in clear (NFR-20).
+type eventEntry struct {
 	Type            string `json:"type"`
 	Key             string `json:"key"`
 	ReferenceSHA256 string `json:"reference_sha256"`
@@ -239,7 +241,7 @@ func (r *recording) servers(ctx context.Context, reported []ReportedServer) (map
 			continue
 		}
 		r.recorded.Servers++
-		r.discovered = append(r.discovered, discoveredEntry{Type: "server", Key: e.key, ReferenceSHA256: sha256Hex(ref)})
+		r.discovered = append(r.discovered, eventEntry{Type: "server", Key: e.key, ReferenceSHA256: sha256Hex(ref)})
 	}
 	if err := r.q.SeeServers(ctx, catalogdb.SeeServersParams{SeenAt: r.now, Ids: seen, StaleBefore: r.staleBefore}); err != nil {
 		return nil, fmt.Errorf("recording when the servers were seen: %w", err)
@@ -346,7 +348,7 @@ func (r *recording) tools(ctx context.Context, report Report, servers map[string
 			continue
 		}
 		r.recorded.Tools++
-		r.discovered = append(r.discovered, discoveredEntry{Type: "tool", Key: e.key, ReferenceSHA256: sha256Hex(e.reference)})
+		r.discovered = append(r.discovered, eventEntry{Type: "tool", Key: e.key, ReferenceSHA256: sha256Hex(e.reference)})
 	}
 	if err := r.q.SeeTools(ctx, catalogdb.SeeToolsParams{SeenAt: r.now, Ids: seen, StaleBefore: r.staleBefore}); err != nil {
 		return fmt.Errorf("recording when the tools were seen: %w", err)
@@ -556,7 +558,7 @@ func (r *recording) models(ctx context.Context, reported []ReportedModel) error 
 			return err
 		}
 		r.recorded.Models++
-		r.discovered = append(r.discovered, discoveredEntry{Type: "model", Key: e.key, ReferenceSHA256: sha256Hex(ref)})
+		r.discovered = append(r.discovered, eventEntry{Type: "model", Key: e.key, ReferenceSHA256: sha256Hex(ref)})
 	}
 	if err := r.q.SeeModels(ctx, catalogdb.SeeModelsParams{SeenAt: r.now, Ids: seen, StaleBefore: r.staleBefore}); err != nil {
 		return fmt.Errorf("recording when the models were seen: %w", err)

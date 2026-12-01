@@ -120,8 +120,10 @@ func TestTheDatabaseKeepsTheRulesOfEnablement(t *testing.T) {
 		{"a request deleted", `DELETE FROM whitetower.tooling_requests WHERE id = $1`, []any{byDave}},
 		{"a tool of another server recorded with a request", `INSERT INTO whitetower.tooling_request_tools VALUES ($1, $2)`, []any{toServer, read}},
 		{"a tool recorded with a request that names a tool", `INSERT INTO whitetower.tooling_request_tools VALUES ($1, $2)`, []any{byDave, issue}},
-		{"an entry enabled from a pending request", `INSERT INTO whitetower.agent_tooling (id, agent_id, tool_id, request_id, enabled_at) VALUES ($1, $2, $3, $4, now())`,
-			[]any{uuid.New(), f.agent, issue, byDave}},
+		{
+			"an entry enabled from a pending request", `INSERT INTO whitetower.agent_tooling (id, agent_id, tool_id, request_id, enabled_at) VALUES ($1, $2, $3, $4, now())`,
+			[]any{uuid.New(), f.agent, issue, byDave},
+		},
 	} {
 		refusedByTheDatabase(t, f, tt.name, tt.sql, tt.args...)
 	}
@@ -141,12 +143,18 @@ func TestTheDatabaseKeepsTheRulesOfEnablement(t *testing.T) {
 		args      []any
 	}{
 		{"a decided request decided again", `UPDATE whitetower.tooling_requests SET status = 'declined', comment = 'No.' WHERE id = $1`, []any{byDave}},
-		{"an entry that the request does not name", `INSERT INTO whitetower.agent_tooling (id, agent_id, model_id, request_id, enabled_at) VALUES ($1, $2, $3, $4, now())`,
-			[]any{uuid.New(), f.agent, gpt, byDave}},
-		{"an entry enabled for another agent", `INSERT INTO whitetower.agent_tooling (id, agent_id, tool_id, request_id, enabled_at) VALUES ($1, $2, $3, $4, now())`,
-			[]any{uuid.New(), f.other, issue, byDave}},
-		{"an entry enabled twice", `INSERT INTO whitetower.agent_tooling (id, agent_id, tool_id, request_id, enabled_at) VALUES ($1, $2, $3, $4, now())`,
-			[]any{uuid.New(), f.agent, issue, byDave}},
+		{
+			"an entry that the request does not name", `INSERT INTO whitetower.agent_tooling (id, agent_id, model_id, request_id, enabled_at) VALUES ($1, $2, $3, $4, now())`,
+			[]any{uuid.New(), f.agent, gpt, byDave},
+		},
+		{
+			"an entry enabled for another agent", `INSERT INTO whitetower.agent_tooling (id, agent_id, tool_id, request_id, enabled_at) VALUES ($1, $2, $3, $4, now())`,
+			[]any{uuid.New(), f.other, issue, byDave},
+		},
+		{
+			"an entry enabled twice", `INSERT INTO whitetower.agent_tooling (id, agent_id, tool_id, request_id, enabled_at) VALUES ($1, $2, $3, $4, now())`,
+			[]any{uuid.New(), f.agent, issue, byDave},
+		},
 		{"an entry enabled disabled", `INSERT INTO whitetower.agent_tooling (id, agent_id, tool_id, request_id, enabled_at, disabled_by, disabled_at, disable_reason)
 			VALUES ($1, $2, $3, $4, now(), $5, now(), 'No.')`, []any{uuid.New(), f.other, issue, byDave, adam}},
 		{"an enablement that changes its entry", `UPDATE whitetower.agent_tooling SET tool_id = $2 WHERE id = $1`, []any{enabled, web}},
@@ -175,8 +183,10 @@ func TestTheDatabaseKeepsTheRulesOfEnablement(t *testing.T) {
 	}{
 		{"a disabled enablement enabled again", `UPDATE whitetower.agent_tooling SET disabled_by = NULL, disabled_at = NULL, disable_reason = NULL WHERE id = $1`, []any{enabled}},
 		{"a disable whose reason changes", `UPDATE whitetower.agent_tooling SET disable_reason = 'Other.' WHERE id = $1`, []any{enabled}},
-		{"an entry enabled by a request made before it was disabled", `INSERT INTO whitetower.agent_tooling (id, agent_id, tool_id, request_id, enabled_at) VALUES ($1, $2, $3, $4, now())`,
-			[]any{uuid.New(), f.agent, issue, toServer}},
+		{
+			"an entry enabled by a request made before it was disabled", `INSERT INTO whitetower.agent_tooling (id, agent_id, tool_id, request_id, enabled_at) VALUES ($1, $2, $3, $4, now())`,
+			[]any{uuid.New(), f.agent, issue, toServer},
+		},
 	} {
 		refusedByTheDatabase(t, f, tt.name, tt.sql, tt.args...)
 	}

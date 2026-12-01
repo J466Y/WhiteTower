@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Tooling request declined",
+  "description": "A person of the advisory committee declined, with a reason, a request to enable tooling for the agent that is the event's subject (RFC-0002, section 10; plan P1-16, step 3). Nothing was enabled, and the request never changes afterwards. A decline only denies, so it may be the requester's own. The entry is named by its key and the SHA-256 of its reference, never by a reference in clear (NFR-20, CORE-11).",
+  "type": "object",
+  "required": [
+    "request_id",
+    "entry",
+    "reason",
+    "actor"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "request_id": {
+      "$ref": "common.schema.json#/$defs/uuid"
+    },
+    "entry": {
+      "description": "The entry that the request names.",
+      "$ref": "#/$defs/entry"
+    },
+    "reason": {
+      "description": "Why the request was declined.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000
+    },
+    "actor": {
+      "description": "Who declined, a person of the advisory committee.",
+      "$ref": "common.schema.json#/$defs/actor",
+      "properties": {
+        "type": {
+          "const": "human"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "required": [
+        "type",
+        "key",
+        "reference_sha256"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": [
+            "server",
+            "tool",
+            "model"
+          ]
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "reference_sha256": {
+          "description": "The SHA-256 of the UTF-8 bytes of the string form of the entry's reference (contracts, section 4.10).",
+          "$ref": "common.schema.json#/$defs/sha256"
+        }
+      }
+    }
+  }
+}

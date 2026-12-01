@@ -346,9 +346,11 @@ func serve(ctx context.Context, cfg config.Config, stdout io.Writer) error {
 		// The tooling reports that fill the catalog arrive through the
 		// module API once plan P1-07 wires them (P1-16, pull request 3). No
 		// policy reads declared arguments until plan P1-06 implements
-		// catalog.Policies.
+		// catalog.Policies. The inventory tells the catalog who owns an
+		// agent and who has a part in it.
 		Catalog: catalog.New(catalog.Options{
 			DB: database, Clock: clock.System, Writer: writer, Policies: catalog.NoPolicies{}, Authorizer: authorizer,
+			Agents: inv,
 		}),
 	})
 	drain := server.NewDrain()

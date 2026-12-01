@@ -817,18 +817,32 @@ func (c *Catalog) newDecline(ctx context.Context, caller auth.Principal, reason 
 	if err != nil {
 		return nil, err
 	}
-	switch {
-	case strings.TrimSpace(reason) == "":
-		return nil, refuse(Invalid, "reason: required")
-	case utf8.RuneCountInString(reason) > maxReason:
-		return nil, refuse(Invalid, "reason: at most %d characters", maxReason)
-	case !utf8.ValidString(reason) || strings.ContainsRune(reason, 0):
-		return nil, refuse(Invalid, "reason: not UTF-8, or holds a NUL")
+	if err := checkReason("reason", reason, true); err != nil {
+		return nil, err
 	}
 	return &decline{
 		c: c, actor: actor, caller: caller, reason: reason, now: c.clk.Now().UTC(),
 		declinedTools: map[uuid.UUID]bool{}, declinedModels: map[uuid.UUID]bool{},
 	}, nil
+}
+
+// checkReason refuses a reason or a comment that people write, which is
+// empty when it is required, blank, longer than maxReason characters, not
+// UTF-8, or holds a NUL, which the database cannot store.
+func checkReason(field, s string, required bool) error {
+	switch {
+	case s == "" && !required:
+		return nil
+	case strings.TrimSpace(s) == "" && required:
+		return refuse(Invalid, "%s: required", field)
+	case strings.TrimSpace(s) == "":
+		return refuse(Invalid, "%s: blank", field)
+	case utf8.RuneCountInString(s) > maxReason:
+		return refuse(Invalid, "%s: at most %d characters", field, maxReason)
+	case !utf8.ValidString(s) || strings.ContainsRune(s, 0):
+		return refuse(Invalid, "%s: not UTF-8, or holds a NUL", field)
+	}
+	return nil
 }
 
 // servers declines the servers that wait for review: one by its ID, or those

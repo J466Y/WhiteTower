@@ -105,8 +105,7 @@ var unbuilt = []string{
 	// P1-16: the catalog's blocks and usage rules, and agents' tooling.
 	"listCatalogBlocks", "issueCatalogBlock", "getCatalogBlock",
 	"requestCatalogUnblock", "approveCatalogUnblock", "declineCatalogUnblock", "compileUsageRules",
-	"listAgentTooling", "disableAgentTooling", "listAgentToolingRequests", "requestAgentTooling",
-	"approveAgentToolingRequest", "declineAgentToolingRequest", "getAgentDeclaredTooling", "declareAgentTooling",
+	"listAgentTooling", "disableAgentTooling", "getAgentDeclaredTooling", "declareAgentTooling",
 }
 
 // An operation that is agreed but not built answers not_implemented to a

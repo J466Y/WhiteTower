@@ -482,6 +482,25 @@ func (inv *Inventory) IsOwner(ctx context.Context, agentID, principalID uuid.UUI
 	return own, nil
 }
 
+// IsParty reports whether the principal is or ever was the agent's primary
+// owner or one of its delegates, or created the agent or its use case: whom
+// separation of duties keeps from deciding on the agent, as it keeps them
+// from T4 to T6, T13 and a review's sign-off (not_owner_or_creator). The
+// domains that decide on agents check it (plan P1-16). It checks no caller,
+// as IsOwner does, and refuses an agent that does not exist with not_found.
+func (inv *Inventory) IsParty(ctx context.Context, agentID, principalID uuid.UUID) (bool, error) {
+	q := inventorydb.New(inv.db)
+	a, err := q.GetAgent(ctx, agentID)
+	if err != nil {
+		return false, notFound(err, "agent")
+	}
+	uc, err := q.GetUseCase(ctx, a.UseCaseID)
+	if err != nil {
+		return false, fmt.Errorf("reading the agent's use case: %w", err)
+	}
+	return conflicted(ctx, q, principalID, &Agent{ID: a.ID, CreatedBy: Person{ID: a.CreatedBy}}, uc)
+}
+
 // maxPage bounds a page of a list, as the public API does.
 const maxPage = 200
 

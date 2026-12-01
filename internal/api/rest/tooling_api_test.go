@@ -1,0 +1,238 @@
+package rest_test
+
+import (
+	"context"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/J466Y/WhiteTower/api/events"
+	"github.com/J466Y/WhiteTower/internal/api/rest"
+	"github.com/J466Y/WhiteTower/internal/api/rest/resttest"
+	"github.com/J466Y/WhiteTower/internal/audit"
+	"github.com/J466Y/WhiteTower/internal/authz"
+	"github.com/J466Y/WhiteTower/internal/catalog"
+	"github.com/J466Y/WhiteTower/internal/inventory"
+	"github.com/J466Y/WhiteTower/internal/platform/auth"
+	"github.com/J466Y/WhiteTower/internal/platform/clock/clocktest"
+	"github.com/J466Y/WhiteTower/internal/platform/db/dbtest"
+	"github.com/J466Y/WhiteTower/pkg/apiclient"
+)
+
+// The people of the tests of agents' tooling: Owen owns the agent, Alice is
+// of the advisory committee, Bob owns no agent, and Omar is an operator.
+var (
+	owen  = auth.Principal{ID: "0192f2c4-8d1e-7c3a-9b2f-5e1d2c3b4a80", Kind: auth.Human, Roles: []string{string(authz.RoleOwner)}}
+	alice = auth.Principal{ID: "0192f2c4-8d1e-7c3a-9b2f-5e1d2c3b4a81", Kind: auth.Human, Roles: []string{string(authz.RoleAdvisory)}}
+	bob   = auth.Principal{ID: "0192f2c4-8d1e-7c3a-9b2f-5e1d2c3b4a82", Kind: auth.Human, Roles: []string{string(authz.RoleOwner)}}
+	omar  = auth.Principal{ID: "0192f2c4-8d1e-7c3a-9b2f-5e1d2c3b4a83", Kind: auth.Human, Roles: []string{string(authz.RoleOperator)}}
+)
+
+// toolingFixture is the public API, with the real authorizer, over a catalog
+// whose built-in tool and model gpt-4o are approved, and an agent that Owen
+// owns.
+type toolingFixture struct {
+	api   *resttest.Server
+	agent uuid.UUID
+	web   uuid.UUID
+	gpt   uuid.UUID
+}
+
+func toolingAPI(t *testing.T) *toolingFixture {
+	t.Helper()
+	ctx := context.Background()
+	pool := dbtest.New(t).Open(t)
+	eventCatalog, err := audit.LoadCatalog(events.Files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clk := clocktest.New(time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC))
+	creator, useCase, agent := uuid.New(), uuid.New(), uuid.New()
+	people := map[string]string{adam.ID: "Adam Advisory", owen.ID: "Owen Owner", alice.ID: "Alice Advisory", bob.ID: "Bob Owner", omar.ID: "Omar Operator", creator.String(): "Cora Creator"}
+	for id, name := range people {
+		if _, err := pool.Exec(ctx, `INSERT INTO whitetower.principals (id, kind, issuer, subject, display_name) VALUES ($1, 'human', 'https://idp.example.com', $2, $3)`, id, id, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, stmt := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO whitetower.use_cases (id, title, description, business_justification, created_by) VALUES ($1, 'Use', 'Use.', 'Use.', $2)`, []any{useCase, creator}},
+		{`INSERT INTO whitetower.agents (id, slug, name, description, kind, risk_tier, use_case_id, created_by)
+		  VALUES ($1, 'invoice-triage', 'Invoice triage', 'An agent.', 'in_house', 'low', $2, $3)`, []any{agent, useCase, creator}},
+		{`INSERT INTO whitetower.agent_owners (id, agent_id, principal_id, role, assigned_by) VALUES ($1, $2, $3, 'primary', $4)`, []any{uuid.New(), agent, owen.ID, creator}},
+	} {
+		if _, err := pool.Exec(ctx, stmt.sql, stmt.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cat := catalog.New(catalog.Options{
+		DB: pool, Clock: clk, Writer: audit.NewWriter(eventCatalog, clk), Policies: catalog.NoPolicies{}, Authorizer: authz.NewAuthorizer(),
+		Agents: inventory.New(inventory.Options{DB: pool, Clock: clk, HaltCoverage: inventory.NoHaltCoverage{}}),
+	})
+	if _, err := cat.RecordReport(ctx, catalog.ReportCaller{Instance: uuid.New(), Agents: []uuid.UUID{agent}}, catalog.Report{
+		Agent: agent,
+		Tools: []catalog.ReportedTool{{Kind: "builtin", Origin: "provider", Provider: "openai", Type: "web_search", Name: "web_search"}},
+		Models: []catalog.ReportedModel{
+			{Provider: "openai", Endpoint: "https://api.openai.com/v1", Name: "gpt-4o"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f := &toolingFixture{api: resttest.New(t, rest.Options{Authorizer: authz.NewAuthorizer(), Catalog: cat}), agent: agent}
+	tools, _, err := cat.ListTools(ctx, catalog.ToolFilter{}, nil, 10)
+	if err != nil || len(tools) != 1 {
+		t.Fatalf("tools %+v %v", tools, err)
+	}
+	models, _, err := cat.ListModels(ctx, catalog.ModelFilter{}, "", 10)
+	if err != nil || len(models) != 1 {
+		t.Fatalf("models %+v %v", models, err)
+	}
+	if _, err := cat.ApproveTool(ctx, adam, tools[0].ID, tools[0].Version, catalog.ToolApproval{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cat.ApproveModel(ctx, adam, models[0].ID, models[0].Version, ""); err != nil {
+		t.Fatal(err)
+	}
+	f.web, f.gpt = tools[0].ID, models[0].ID
+	return f
+}
+
+// The requests to enable tooling go through the API with the real
+// authorizer: an owner asks for their agent only, someone with no part in
+// the agent approves, and a decline only denies.
+//
+// Security test ST-81: Nobody approves their own request to enable tooling, through the API
+func TestAgentToolingRequestsThroughTheAPI(t *testing.T) {
+	f := toolingAPI(t)
+	ctx := context.Background()
+	web := apiclient.RequestAgentToolingJSONRequestBody{
+		Entry:  apiclient.ToolingEntrySelector{EntryType: apiclient.CatalogEntryTypeTool, EntryId: f.web},
+		Reason: "Searches the web for vendors.",
+	}
+	for _, tt := range []struct {
+		who    auth.Principal
+		status int
+	}{
+		{bob, http.StatusForbidden},
+		{omar, http.StatusForbidden},
+		{custodian, http.StatusForbidden},
+	} {
+		res, err := f.api.Client.RequestAgentToolingWithResponse(ctx, f.agent, web, resttest.As(tt.who))
+		if err != nil || res.StatusCode() != tt.status {
+			t.Fatalf("a request by %v: %v %d %s", tt.who.Roles, err, res.StatusCode(), res.Body)
+		}
+	}
+	missing, err := f.api.Client.RequestAgentToolingWithResponse(ctx, uuid.New(), web, resttest.As(owen))
+	if err != nil || missing.StatusCode() != http.StatusNotFound {
+		t.Fatalf("a request for an agent that does not exist: %v %d", err, missing.StatusCode())
+	}
+	requested, err := f.api.Client.RequestAgentToolingWithResponse(ctx, f.agent, web, resttest.As(owen))
+	if err != nil || requested.JSON201 == nil {
+		t.Fatalf("%v %d %s", err, requested.StatusCode(), requested.Body)
+	}
+	if r := requested.JSON201; r.Status != apiclient.CatalogRequestStatusPending || r.AgentId != f.agent || r.Entry.EntryId != f.web ||
+		r.Entry.Key != "provider.openai/web_search" || r.RequestedBy.Id.String() != owen.ID || r.RequestedBy.DisplayName == nil ||
+		*r.RequestedBy.DisplayName != "Owen Owner" || r.DecidedBy != nil || r.Enabled != nil {
+		t.Fatalf("the pending request %s", requested.Body)
+	}
+	again, err := f.api.Client.RequestAgentToolingWithResponse(ctx, f.agent, web, resttest.As(alice))
+	if err != nil || again.StatusCode() != http.StatusConflict {
+		t.Fatalf("a second pending request: %v %d %s", err, again.StatusCode(), again.Body)
+	}
+
+	// Only someone with no part in the agent approves: not an owner, who
+	// lacks the permission, and not the requester.
+	id := requested.JSON201.Id
+	gpt, err := f.api.Client.RequestAgentToolingWithResponse(ctx, f.agent, apiclient.RequestAgentToolingJSONRequestBody{
+		Entry:  apiclient.ToolingEntrySelector{EntryType: apiclient.CatalogEntryTypeModel, EntryId: f.gpt},
+		Reason: "Summarizes invoices.",
+	}, resttest.As(alice))
+	if err != nil || gpt.JSON201 == nil {
+		t.Fatalf("%v %d %s", err, gpt.StatusCode(), gpt.Body)
+	}
+	for _, tt := range []struct {
+		who     auth.Principal
+		request uuid.UUID
+		status  int
+	}{
+		{owen, id, http.StatusForbidden},
+		{alice, gpt.JSON201.Id, http.StatusForbidden},
+		{auditor, id, http.StatusForbidden},
+		{custodian, id, http.StatusForbidden},
+		{adam, uuid.New(), http.StatusNotFound},
+	} {
+		res, err := f.api.Client.ApproveAgentToolingRequestWithResponse(ctx, f.agent, tt.request, apiclient.ApproveAgentToolingRequestJSONRequestBody{}, resttest.As(tt.who))
+		if err != nil || res.StatusCode() != tt.status {
+			t.Fatalf("an approval by %v: %v %d %s", tt.who.Roles, err, res.StatusCode(), res.Body)
+		}
+	}
+	approved, err := f.api.Client.ApproveAgentToolingRequestWithResponse(ctx, f.agent, id,
+		apiclient.ApproveAgentToolingRequestJSONRequestBody{Comment: new("Vendors are public.")}, resttest.As(adam))
+	if err != nil || approved.JSON200 == nil {
+		t.Fatalf("%v %d %s", err, approved.StatusCode(), approved.Body)
+	}
+	if r := approved.JSON200; r.Status != apiclient.CatalogRequestStatusApproved || r.DecidedBy == nil || r.DecidedBy.Id.String() != adam.ID ||
+		r.DecidedAt == nil || r.Comment == nil || *r.Comment != "Vendors are public." || r.Enabled == nil || len(*r.Enabled) != 1 ||
+		(*r.Enabled)[0].EntryId != f.web || (*r.Enabled)[0].EntryType != apiclient.CatalogEntryTypeTool {
+		t.Fatalf("the approved request %s", approved.Body)
+	}
+	decided, err := f.api.Client.DeclineAgentToolingRequestWithResponse(ctx, f.agent, id, apiclient.DeclineAgentToolingRequestJSONRequestBody{Reason: "No."}, resttest.As(adam))
+	if err != nil || decided.StatusCode() != http.StatusConflict {
+		t.Fatalf("a decided request declined: %v %d %s", err, decided.StatusCode(), decided.Body)
+	}
+
+	// A decline only denies: the requester declines their own request.
+	declined, err := f.api.Client.DeclineAgentToolingRequestWithResponse(ctx, f.agent, gpt.JSON201.Id,
+		apiclient.DeclineAgentToolingRequestJSONRequestBody{Reason: "Not needed."}, resttest.As(alice))
+	if err != nil || declined.JSON200 == nil {
+		t.Fatalf("%v %d %s", err, declined.StatusCode(), declined.Body)
+	}
+	if r := declined.JSON200; r.Status != apiclient.CatalogRequestStatusDeclined || r.Comment == nil || *r.Comment != "Not needed." || r.Enabled != nil {
+		t.Fatalf("the declined request %s", declined.Body)
+	}
+
+	// The requests a page at a time, newest first, and by status.
+	var ids []uuid.UUID
+	params := &apiclient.ListAgentToolingRequestsParams{Limit: new(1)}
+	for {
+		res, err := f.api.Client.ListAgentToolingRequestsWithResponse(ctx, f.agent, params, resttest.As(auditor))
+		if err != nil || res.JSON200 == nil {
+			t.Fatalf("%v %d %s", err, res.StatusCode(), res.Body)
+		}
+		for _, r := range res.JSON200.Requests {
+			ids = append(ids, r.Id)
+		}
+		if res.JSON200.NextCursor == nil {
+			break
+		}
+		params.Cursor = res.JSON200.NextCursor
+	}
+	if len(ids) != 2 || ids[0] != gpt.JSON201.Id || ids[1] != id {
+		t.Fatalf("request pages %v", ids)
+	}
+	approvedOnly, err := f.api.Client.ListAgentToolingRequestsWithResponse(ctx, f.agent,
+		&apiclient.ListAgentToolingRequestsParams{Status: &[]apiclient.CatalogRequestStatus{apiclient.CatalogRequestStatusApproved}}, resttest.As(auditor))
+	if err != nil || approvedOnly.JSON200 == nil || len(approvedOnly.JSON200.Requests) != 1 || approvedOnly.JSON200.Requests[0].Id != id {
+		t.Fatalf("the approved requests: %v %s", err, approvedOnly.Body)
+	}
+	for _, tt := range []struct {
+		agent  uuid.UUID
+		params *apiclient.ListAgentToolingRequestsParams
+		who    auth.Principal
+		status int
+	}{
+		{uuid.New(), nil, auditor, http.StatusNotFound},
+		{f.agent, &apiclient.ListAgentToolingRequestsParams{Cursor: new("not-a-cursor")}, auditor, http.StatusBadRequest},
+		{f.agent, nil, unscoped, http.StatusForbidden},
+		{f.agent, nil, custodian, http.StatusForbidden},
+	} {
+		res, err := f.api.Client.ListAgentToolingRequestsWithResponse(ctx, tt.agent, tt.params, resttest.As(tt.who))
+		if err != nil || res.StatusCode() != tt.status {
+			t.Fatalf("a list: %v %d %s", err, res.StatusCode(), res.Body)
+		}
+	}
+}
