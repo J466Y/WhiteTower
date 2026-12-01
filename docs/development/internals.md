@@ -33,6 +33,8 @@ flowchart LR
 
 Below it, `internal/platform` imports nothing above it (rule `platform`).
 
+Between domains, imports go one way. The catalog imports the inventory, for the `inventory.Tooling` that it implements and the `inventory.UnusedTool` that it returns; the inventory never imports the catalog, and reaches it only through the interfaces that `cmd/whitetower/main.go` wires. The catalog reads ownership and separation of duties through an interface of its own, `catalog.Agents`, which `*inventory.Inventory` satisfies.
+
 ### State changes run inside InTx, with their audit event
 
 **Enforced in part** (`forbidigo`). A change of state runs in `db.InTx`, through the `Tx` it hands over:
@@ -91,7 +93,7 @@ func TestProposeAnAgent(t *testing.T) {
 	inv := inventory.New(inventory.Options{
 		DB: pool, Clock: clk, Writer: writer, Authorizer: authz.NewAuthorizer(),
 		Versions: govstate.NewVersions(notify.NewMemory(), logger), Policies: inventory.NoAgentPolicies{},
-		SelectorHalts: inventory.NoSelectorHalts{}, Tooling: inventory.NoTooling{},
+		SelectorHalts: inventory.NoSelectorHalts{}, Tooling: catalog.NewUsage(catalog.UsageOptions{DB: pool, Clock: clk, Logger: logger}),
 		HaltCoverage: inventory.NoHaltCoverage{},
 	})
 	api := resttest.New(t, rest.Options{Inventory: inv})

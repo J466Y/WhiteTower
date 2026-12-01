@@ -424,6 +424,56 @@
       "subject": "none",
       "schema": "schemas/whitetower.catalog.declined.v1.json",
       "example": "examples/whitetower.catalog.declined.v1.json"
+    },
+    {
+      "type": "whitetower.tooling.requested.v1",
+      "summary": "A person asked, with a reason, that a tool, a model or an MCP server's approved tools be enabled for an agent, which a person with no part in the agent decides (RFC-0002, section 10). The entry is named by key and by the SHA-256 of its reference.",
+      "emitters": [
+        "core"
+      ],
+      "subject": "required",
+      "schema": "schemas/whitetower.tooling.requested.v1.json",
+      "example": "examples/whitetower.tooling.requested.v1.json"
+    },
+    {
+      "type": "whitetower.tooling.request_declined.v1",
+      "summary": "A person of the advisory committee declined, with a reason, a request to enable tooling for an agent: nothing was enabled (RFC-0002, section 10).",
+      "emitters": [
+        "core"
+      ],
+      "subject": "required",
+      "schema": "schemas/whitetower.tooling.request_declined.v1.json",
+      "example": "examples/whitetower.tooling.request_declined.v1.json"
+    },
+    {
+      "type": "whitetower.tooling.enabled.v1",
+      "summary": "Tools or models were enabled for an agent, from a request that a person with no part in the agent approved, with the requester and the approver (RFC-0002, section 9). They are named by key and by the SHA-256 of their references.",
+      "emitters": [
+        "core"
+      ],
+      "subject": "required",
+      "schema": "schemas/whitetower.tooling.enabled.v1.json",
+      "example": "examples/whitetower.tooling.enabled.v1.json"
+    },
+    {
+      "type": "whitetower.tooling.disabled.v1",
+      "summary": "Tools or models were disabled for an agent, at once, with the person or service account that disabled them and the reason (RFC-0002, section 9). They are named by key and by the SHA-256 of their references.",
+      "emitters": [
+        "core"
+      ],
+      "subject": "required",
+      "schema": "schemas/whitetower.tooling.disabled.v1.json",
+      "example": "examples/whitetower.tooling.disabled.v1.json"
+    },
+    {
+      "type": "whitetower.tooling.observed.v1",
+      "summary": "The tooling known of an agent changed: entries added and removed, with the reporting instance or the person who declared it (RFC-0002, section 9). They are named by key and by the SHA-256 of their references.",
+      "emitters": [
+        "core"
+      ],
+      "subject": "required",
+      "schema": "schemas/whitetower.tooling.observed.v1.json",
+      "example": "examples/whitetower.tooling.observed.v1.json"
     }
   ]
 }

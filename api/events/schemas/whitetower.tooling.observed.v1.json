@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Tooling observed",
+  "description": "What is known of the tooling of the agent that is the event's subject changed (RFC-0002, section 9; plan P1-16, steps 3 and 4): an enforcement point's report changed the entries observed for the agent, with the reporting instance and the system as actor; or a person declared the tooling of an agent without an enforcement point (CAT-08), with the new version of the declaration and the person as actor. An observation never approves, enables or unblocks anything (CORE-10). Entries are named by their keys and the SHA-256 of their references, never by a reference in clear (NFR-20, CORE-11); an entry that the source brought to the catalog, which then has it as a discovered entry, says so. An event lists at most 100 entries, added and removed together: a change of more records several. A declaration that changes no entry records one event with both lists empty.",
+  "type": "object",
+  "required": [
+    "added",
+    "removed",
+    "actor"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "instance_id": {
+      "description": "The reporting instance, when a report caused the change.",
+      "$ref": "common.schema.json#/$defs/uuid"
+    },
+    "declaration_version": {
+      "description": "The new version of the agent's declaration, when a person declared its tooling.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "added": {
+      "description": "The entries that the source now holds for the agent and did not before.",
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "$ref": "#/$defs/entry"
+      }
+    },
+    "removed": {
+      "description": "The entries that the source held for the agent and no longer does.",
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "$ref": "#/$defs/entry"
+      }
+    },
+    "actor": {
+      "description": "The system for a report, or the person who declared the tooling.",
+      "$ref": "common.schema.json#/$defs/actor",
+      "properties": {
+        "type": {
+          "enum": [
+            "system",
+            "human"
+          ]
+        }
+      }
+    }
+  },
+  "if": {
+    "properties": {
+      "actor": {
+        "properties": {
+          "type": {
+            "const": "system"
+          }
+        }
+      }
+    }
+  },
+  "then": {
+    "required": [
+      "instance_id"
+    ],
+    "not": {
+      "required": [
+        "declaration_version"
+      ]
+    }
+  },
+  "else": {
+    "required": [
+      "declaration_version"
+    ],
+    "not": {
+      "required": [
+        "instance_id"
+      ]
+    }
+  },
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "required": [
+        "type",
+        "key",
+        "reference_sha256"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": [
+            "server",
+            "tool",
+            "model"
+          ]
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "reference_sha256": {
+          "description": "The SHA-256 of the UTF-8 bytes of the string form of the entry's reference (contracts, section 4.10).",
+          "$ref": "common.schema.json#/$defs/sha256"
+        },
+        "discovered": {
+          "description": "The source brought the entry to the catalog, which did not have it: it is a discovered entry, which waits for review.",
+          "const": true
+        }
+      }
+    }
+  }
+}

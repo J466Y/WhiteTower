@@ -151,7 +151,7 @@ func TestAFailedAuditWriteRollsTheChangeBack(t *testing.T) {
 
 	var changes, stored, queued int
 	if err := superuser.QueryRow(ctx, `SELECT
-		(SELECT count(*) FROM whitetower.job_state), (SELECT count(*) FROM whitetower.audit_events),
+		(SELECT count(*) FROM whitetower.job_state WHERE name IN ('invalid-event', 'refused-event')), (SELECT count(*) FROM whitetower.audit_events),
 		(SELECT count(*) FROM whitetower.audit_unsealed)`).Scan(&changes, &stored, &queued); err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Tooling requested",
+  "description": "A person asked, with a reason, that a tool, a model or an MCP server's approved tools be enabled for the agent that is the event's subject (RFC-0002, sections 1 and 10; plan P1-16, step 3). A person of the advisory committee with no part in the agent decides the request, and nothing is enabled before then. The entry is named by its key and the SHA-256 of its reference, never by a reference in clear (NFR-20, CORE-11).",
+  "type": "object",
+  "required": [
+    "request_id",
+    "entry",
+    "reason",
+    "actor"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "request_id": {
+      "$ref": "common.schema.json#/$defs/uuid"
+    },
+    "entry": {
+      "description": "The entry that the request names: for an MCP server, its approved tools when the request was made.",
+      "$ref": "#/$defs/entry"
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000
+    },
+    "actor": {
+      "description": "The requester: one of the agent's owners, or a person of the advisory committee.",
+      "$ref": "common.schema.json#/$defs/actor",
+      "properties": {
+        "type": {
+          "const": "human"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "required": [
+        "type",
+        "key",
+        "reference_sha256"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": [
+            "server",
+            "tool",
+            "model"
+          ]
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "reference_sha256": {
+          "description": "The SHA-256 of the UTF-8 bytes of the string form of the entry's reference (contracts, section 4.10).",
+          "$ref": "common.schema.json#/$defs/sha256"
+        }
+      }
+    }
+  }
+}

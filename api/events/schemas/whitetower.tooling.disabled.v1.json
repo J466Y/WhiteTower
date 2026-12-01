@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Tooling disabled",
+  "description": "Tools or models were disabled, at once and with a reason, for the agent that is the event's subject (RFC-0002, sections 1 and 9; plan P1-16, step 3): by one of its owners, by the advisory committee or by an operator. A disable is never undone: enabling again needs a new request. Entries are named by their keys and the SHA-256 of their references, never by a reference in clear (NFR-20, CORE-11). An event lists at most 100 entries: a disable of more records several.",
+  "type": "object",
+  "required": [
+    "entries",
+    "reason",
+    "actor"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "entries": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "items": {
+        "$ref": "#/$defs/entry"
+      }
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000
+    },
+    "actor": {
+      "description": "Who disabled: a person, or a service account, since a disable only restricts.",
+      "$ref": "common.schema.json#/$defs/actor",
+      "properties": {
+        "type": {
+          "enum": [
+            "human",
+            "service_account"
+          ]
+        }
+      }
+    }
+  },
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "required": [
+        "type",
+        "key",
+        "reference_sha256"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "description": "An agent is enabled to use tools and models.",
+          "enum": [
+            "tool",
+            "model"
+          ]
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "reference_sha256": {
+          "description": "The SHA-256 of the UTF-8 bytes of the string form of the entry's reference (contracts, section 4.10).",
+          "$ref": "common.schema.json#/$defs/sha256"
+        }
+      }
+    }
+  }
+}

@@ -20,6 +20,7 @@ import (
 	"github.com/J466Y/WhiteTower/internal/audit"
 	"github.com/J466Y/WhiteTower/internal/authz"
 	"github.com/J466Y/WhiteTower/internal/catalog"
+	"github.com/J466Y/WhiteTower/internal/inventory"
 	"github.com/J466Y/WhiteTower/internal/platform/auth"
 	"github.com/J466Y/WhiteTower/internal/platform/clock/clocktest"
 	"github.com/J466Y/WhiteTower/internal/platform/db"
@@ -53,6 +54,7 @@ func setup(t *testing.T) *fixture {
 	clk := clocktest.New(epoch)
 	opts := catalog.Options{
 		DB: pool, Clock: clk, Writer: audit.NewWriter(eventCatalog, clk), Policies: catalog.NoPolicies{}, Authorizer: authz.NewAuthorizer(),
+		Agents: inventory.New(inventory.Options{DB: pool, Clock: clk, HaltCoverage: inventory.NoHaltCoverage{}}),
 	}
 	f := &fixture{database: database, pool: pool, clk: clk, opts: opts, cat: catalog.New(opts)}
 	f.agent, f.other = addAgent(t, pool, "invoice-triage"), addAgent(t, pool, "support-bot")
@@ -136,7 +138,22 @@ type event struct {
 		Entries    []eventEntry        `json:"entries"`
 		Changes    []map[string]string `json:"changes"`
 		Actor      map[string]string   `json:"actor"`
+		// The members of the events of an agent's tooling.
+		RequestID          string          `json:"request_id"`
+		RequestedBy        string          `json:"requested_by"`
+		Entry              eventEntry      `json:"entry"`
+		DeclarationVersion int64           `json:"declaration_version"`
+		Added              []observedEntry `json:"added"`
+		Removed            []observedEntry `json:"removed"`
 	} `json:"data"`
+}
+
+// observedEntry is an entry of a tooling.observed event.
+type observedEntry struct {
+	Type            string `json:"type"`
+	Key             string `json:"key"`
+	ReferenceSHA256 string `json:"reference_sha256"`
+	Discovered      bool   `json:"discovered"`
 }
 
 // eventEntry is an entry of an event of the catalog.

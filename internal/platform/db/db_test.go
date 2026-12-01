@@ -172,6 +172,55 @@ func TestMigration00009MarksTheCLIsTokensOfBefore(t *testing.T) {
 	}
 }
 
+// Migration 00016 starts the job that keeps when enabled tooling was last
+// used at the newest leaf of the audit log: nothing was enabled before it,
+// so the job's first run reads no leaf from before it (plan P1-16, pull
+// request 2). A database whose log is empty starts at -1.
+func TestMigration00016StartsTheLastUseJobAtTheNewestLeaf(t *testing.T) {
+	ctx := context.Background()
+	d := dbtest.Empty(t)
+	cc, err := pgx.ParseConfig(d.Config.Migration.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	password, err := os.ReadFile(d.Config.Migration.PasswordFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cc.Password = strings.TrimRight(string(password), "\r\n")
+	provider, err := goose.NewProvider(goose.DialectPostgres, stdlib.OpenDB(*cc), os.DirFS("migrations"), goose.WithDisableGlobalRegistry(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer provider.Close()
+	if _, err := provider.UpTo(ctx, 15); err != nil {
+		t.Fatal(err)
+	}
+	conn := d.Superuser(t)
+	if _, err := conn.Exec(ctx, `INSERT INTO whitetower.audit_leaves (leaf_index, audit_id, ingested_at, leaf_hash)
+		SELECT g, gen_random_uuid(), now(), sha256(convert_to(g::text, 'UTF8')) FROM generate_series(0, 41) AS g`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var position int64
+	if err := conn.QueryRow(ctx, `SELECT read_up_to FROM whitetower.job_state WHERE name = 'tooling-last-used'`).Scan(&position); err != nil {
+		t.Fatal(err)
+	}
+	if position != 41 {
+		t.Fatalf("the job starts after leaf %d, want 41", position)
+	}
+
+	empty := dbtest.New(t).Superuser(t)
+	if err := empty.QueryRow(ctx, `SELECT read_up_to FROM whitetower.job_state WHERE name = 'tooling-last-used'`).Scan(&position); err != nil {
+		t.Fatal(err)
+	}
+	if position != -1 {
+		t.Fatalf("on an empty log, the job starts after leaf %d, want -1", position)
+	}
+}
+
 // The runtime role cannot change the schema, so a compromised server cannot
 // drop the append-only triggers or rewrite the schema's history (threat
 // model, T-54 and DC-3).

@@ -17,6 +17,7 @@ import (
 	"github.com/J466Y/WhiteTower/internal/api/rest/problem"
 	"github.com/J466Y/WhiteTower/internal/audit"
 	"github.com/J466Y/WhiteTower/internal/authz"
+	"github.com/J466Y/WhiteTower/internal/catalog"
 	"github.com/J466Y/WhiteTower/internal/govstate"
 	"github.com/J466Y/WhiteTower/internal/inventory"
 	"github.com/J466Y/WhiteTower/internal/platform/auth"
@@ -67,7 +68,7 @@ func inventoryStoreWith(t *testing.T, people map[string]string, covered inventor
 	t.Helper()
 	ctx := context.Background()
 	pool := dbtest.New(t).Open(t)
-	catalog, err := audit.LoadCatalog(events.Files)
+	eventCatalog, err := audit.LoadCatalog(events.Files)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,11 +82,11 @@ func inventoryStoreWith(t *testing.T, people map[string]string, covered inventor
 	opts := options(io.Discard)
 	opts.Authorizer = authz.NewAuthorizer()
 	opts.Inventory = inventory.New(inventory.Options{
-		DB: pool, Clock: clk, Writer: audit.NewWriter(catalog, clk), Authorizer: opts.Authorizer,
+		DB: pool, Clock: clk, Writer: audit.NewWriter(eventCatalog, clk), Authorizer: opts.Authorizer,
 		Versions:      govstate.NewVersions(notify.NewMemory(), opts.Logger),
 		Policies:      inventory.NoAgentPolicies{},
 		SelectorHalts: inventory.NoSelectorHalts{},
-		Tooling:       inventory.NoTooling{},
+		Tooling:       catalog.NewUsage(catalog.UsageOptions{DB: pool, Clock: clk, Logger: opts.Logger}),
 		HaltCoverage:  covered,
 		RoleMapping:   map[string]string{"wt-owner": "owner"},
 	})
@@ -109,11 +110,9 @@ func ifMatch(etag string) http.Header { return http.Header{"If-Match": []string{
 // not built yet. The pull request that builds one removes it from here.
 var unbuilt = []string{
 	"listInboxItems",
-	// P1-16: the catalog's blocks and usage rules, and agents' tooling.
+	// P1-16: the catalog's blocks and usage rules.
 	"listCatalogBlocks", "issueCatalogBlock", "getCatalogBlock",
 	"requestCatalogUnblock", "approveCatalogUnblock", "declineCatalogUnblock", "compileUsageRules",
-	"listAgentTooling", "disableAgentTooling", "listAgentToolingRequests", "requestAgentTooling",
-	"approveAgentToolingRequest", "declineAgentToolingRequest", "getAgentDeclaredTooling", "declareAgentTooling",
 }
 
 // An operation that is agreed but not built answers not_implemented to a

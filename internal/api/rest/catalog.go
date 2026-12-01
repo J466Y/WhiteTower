@@ -37,7 +37,8 @@ func (s Server) checkCatalog() error {
 	return nil
 }
 
-// reviewer returns the caller of a decision of the catalog's review.
+// reviewer returns the caller of a decision of the catalog's review, or of a
+// change of an agent's tooling.
 func (s Server) reviewer(ctx context.Context) (*auth.Principal, error) {
 	if err := s.checkCatalog(); err != nil {
 		return nil, err
@@ -444,52 +445,6 @@ func (Server) DeclineCatalogUnblock(context.Context, gen.DeclineCatalogUnblockRe
 // CompileUsageRules writes the Cedar statements of a policy's usage rules
 // (P1-16, step 6).
 func (Server) CompileUsageRules(context.Context, gen.CompileUsageRulesRequestObject) (gen.CompileUsageRulesResponseObject, error) {
-	return nil, notBuilt()
-}
-
-// ListAgentTooling lists a page of an agent's tooling (P1-16, steps 3 and 4).
-func (Server) ListAgentTooling(context.Context, gen.ListAgentToolingRequestObject) (gen.ListAgentToolingResponseObject, error) {
-	return nil, notBuilt()
-}
-
-// DisableAgentTooling disables an agent's tooling at once (P1-16, step 3).
-func (Server) DisableAgentTooling(context.Context, gen.DisableAgentToolingRequestObject) (gen.DisableAgentToolingResponseObject, error) {
-	return nil, notBuilt()
-}
-
-// ListAgentToolingRequests lists an agent's requests to enable tooling
-// (P1-16, step 3).
-func (Server) ListAgentToolingRequests(context.Context, gen.ListAgentToolingRequestsRequestObject) (gen.ListAgentToolingRequestsResponseObject, error) {
-	return nil, notBuilt()
-}
-
-// RequestAgentTooling asks that tooling be enabled for an agent (P1-16,
-// step 3).
-func (Server) RequestAgentTooling(context.Context, gen.RequestAgentToolingRequestObject) (gen.RequestAgentToolingResponseObject, error) {
-	return nil, notBuilt()
-}
-
-// ApproveAgentToolingRequest approves a request to enable tooling (P1-16,
-// step 3).
-func (Server) ApproveAgentToolingRequest(context.Context, gen.ApproveAgentToolingRequestRequestObject) (gen.ApproveAgentToolingRequestResponseObject, error) {
-	return nil, notBuilt()
-}
-
-// DeclineAgentToolingRequest declines a request to enable tooling (P1-16,
-// step 3).
-func (Server) DeclineAgentToolingRequest(context.Context, gen.DeclineAgentToolingRequestRequestObject) (gen.DeclineAgentToolingRequestResponseObject, error) {
-	return nil, notBuilt()
-}
-
-// GetAgentDeclaredTooling returns the tooling declared for an agent (P1-16,
-// step 3).
-func (Server) GetAgentDeclaredTooling(context.Context, gen.GetAgentDeclaredToolingRequestObject) (gen.GetAgentDeclaredToolingResponseObject, error) {
-	return nil, notBuilt()
-}
-
-// DeclareAgentTooling replaces the tooling declared for an agent (P1-16,
-// step 3).
-func (Server) DeclareAgentTooling(context.Context, gen.DeclareAgentToolingRequestObject) (gen.DeclareAgentToolingResponseObject, error) {
 	return nil, notBuilt()
 }
 

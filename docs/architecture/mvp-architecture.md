@@ -147,7 +147,7 @@ Jobs run on every replica but acquire a PostgreSQL advisory lock, so only one re
 | Audit exporter | Streams sealed events and checkpoints to OTLP, JSON Lines and syslog, with a persisted cursor | AUD-06, AUD-07 |
 | Lifecycle guard | Suspends agents whose owner is inactive or whose review is overdue; sends reminders | INV-05, INV-06 |
 | Bundle rebuilder | Rebuilds, in chunks, the bundles that an activated global policy version, a changed catalog entry or a change to an agent's tooling affects, coalesced per agent; blocks never rebuild bundles | POL-05, CAT-03 |
-| Tooling last use | Keeps when each enabled entry was last used, from the allowed decisions that enforcement points report, never with a write per decision | CAT-09 |
+| Tooling last use | Keeps when each enabled entry was last used, from the allowed decisions and the provider-run calls that the sealed audit log records, read in the order of its leaves, never with a write per decision | CAT-09 |
 | Halt tracker | Runs on every replica every second, with no leader ([the design of the halt path](../plans/phase-1/P1-08-kill-switch.md#progress-notes), section 7). Marks as lost the connected instances not seen for longer than the shortest lease TTL in their scope, and moves halts between statuses (propagating, confirmed, partially confirmed, unconfirmed) with conditional updates, so replicas never contradict each other; the replica whose update succeeds raises the alert for a halt not confirmed in time | KIL-03, KIL-04 |
 | Retention | Drops expired audit partitions while keeping tree hashes | AUD-08 |
 | Key rotation | Rotates token, bundle and checkpoint signing keys on schedule | AID-05 |

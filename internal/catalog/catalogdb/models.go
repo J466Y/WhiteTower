@@ -83,3 +83,18 @@ type WhitetowerCatalogToolArgument struct {
 	Transform *string
 	Type      string
 }
+
+type WhitetowerToolingRequest struct {
+	ID          uuid.UUID
+	AgentID     uuid.UUID
+	ServerID    *uuid.UUID
+	ToolID      *uuid.UUID
+	ModelID     *uuid.UUID
+	Reason      string
+	RequestedBy uuid.UUID
+	RequestedAt time.Time
+	Status      string
+	DecidedBy   *uuid.UUID
+	DecidedAt   *time.Time
+	Comment     *string
+}

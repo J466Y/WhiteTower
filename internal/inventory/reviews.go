@@ -77,7 +77,7 @@ type UnusedTool struct {
 }
 
 // Tooling lists the candidates to disable that a review shows (CAT-09).
-// Plan P1-16 implements it from agent_tooling.last_used_at.
+// Plan P1-16 implements it from agent_tooling.last_used_at (catalog.Usage).
 type Tooling interface {
 	// Unused returns the tools and models enabled for the agent that it has
 	// not used within the setting lifecycle.review_unused_tooling_days, which
@@ -85,13 +85,6 @@ type Tooling interface {
 	// the agent's row lock, so it is a plain read that waits for no lock.
 	Unused(ctx context.Context, tx *db.Tx, agentID uuid.UUID) ([]UnusedTool, error)
 }
-
-// NoTooling answers that no agent has enabled tooling, until plan P1-16
-// brings it: a review then lists no candidate to disable.
-type NoTooling struct{}
-
-// Unused implements Tooling.
-func (NoTooling) Unused(context.Context, *db.Tx, uuid.UUID) ([]UnusedTool, error) { return nil, nil }
 
 // The bounds of an attestation, as the API's schema gives them.
 const (

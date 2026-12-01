@@ -1,0 +1,29 @@
+{
+  "specversion": "1.0",
+  "id": "0192f1d0-3c5a-7e21-8a4b-000000000037",
+  "source": "/core",
+  "type": "whitetower.tooling.enabled.v1",
+  "time": "2026-11-30T10:05:51.770Z",
+  "subject": "0192f1c2-7a3b-7c4d-8e5f-000000000001",
+  "datacontenttype": "application/json",
+  "data": {
+    "request_id": "0192f1c2-7a3b-7c4d-8e5f-0000000000f1",
+    "requested_by": "0192f1c2-7a3b-7c4d-8e5f-0000000000a1",
+    "entries": [
+      {
+        "type": "tool",
+        "key": "githubcopilot/create_issue",
+        "reference_sha256": "6598e1ecfcf6c42b8a35d3d8ea93bff1b44cd1c1d109b8e9464c1079165d4d54"
+      },
+      {
+        "type": "tool",
+        "key": "githubcopilot/list_issues",
+        "reference_sha256": "18b8028200e4015eb5a7d7a45bb04607f3f15c06b608f729b1eee199acd821c7"
+      }
+    ],
+    "actor": {
+      "type": "human",
+      "id": "0192f1c2-7a3b-7c4d-8e5f-0000000000a2"
+    }
+  }
+}
