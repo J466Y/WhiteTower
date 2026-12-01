@@ -221,8 +221,8 @@ func (r *recording) name(typ string, id uuid.UUID, key, reference string, added 
 }
 
 // eventEntry is an entry of a catalog.discovered event, and of the events of
-// an agent's tooling: by key and by the SHA-256 of its reference, never by a
-// reference in clear (NFR-20).
+// an agent's requests, enablements and disables: by key and by the SHA-256 of
+// its reference, never by a reference in clear (NFR-20).
 type eventEntry struct {
 	Type            string `json:"type"`
 	Key             string `json:"key"`
