@@ -111,6 +111,9 @@ func (c *Catalog) ApproveServer(ctx context.Context, caller auth.Principal, id u
 		if err != nil {
 			return err
 		}
+		if err := r.settle(ctx, now); err != nil {
+			return err
+		}
 		return c.recordReview(ctx, tx, "whitetower.catalog.approved.v1", map[string]any{"actor": actorOf(caller)}, append(entries, approved...))
 	})
 	if err != nil {
@@ -149,6 +152,9 @@ func (c *Catalog) ApproveTool(ctx context.Context, caller auth.Principal, id uui
 		now := c.clk.Now().UTC()
 		approved, err := r.write(ctx, actor, now)
 		if err != nil {
+			return err
+		}
+		if err := r.settle(ctx, now); err != nil {
 			return err
 		}
 		return c.recordReview(ctx, tx, "whitetower.catalog.approved.v1", map[string]any{"actor": actorOf(caller)}, approved)
@@ -200,6 +206,9 @@ func (c *Catalog) ApproveModel(ctx context.Context, caller auth.Principal, id uu
 			if err := q.MarkDigestApproved(ctx, catalogdb.MarkDigestApprovedParams{ApprovedBy: actor, ApprovedAt: now, ModelID: id, Digest: digest}); err != nil {
 				return fmt.Errorf("recording the digest's approval: %w", err)
 			}
+		}
+		if err := (reviewItems{id: subjectModel}).settle(ctx, q, now); err != nil {
+			return err
 		}
 		ref, err := modelReference(m)
 		if err != nil {
@@ -782,6 +791,19 @@ func (r *approval) write(ctx context.Context, actor uuid.UUID, now time.Time) ([
 	return entries, nil
 }
 
+// settle takes out of the inbox the review items of the server and the tools
+// approved, once nothing of them waits for review.
+func (r *approval) settle(ctx context.Context, now time.Time) error {
+	items := reviewItems{}
+	if r.server != nil {
+		items.add(subjectServer, r.server.ID)
+	}
+	for _, t := range r.tools {
+		items.add(subjectTool, t.row.ID)
+	}
+	return items.settle(ctx, r.q, now)
+}
+
 // definition reads a stored definition in a transaction.
 func (c *Catalog) definition(ctx context.Context, q *catalogdb.Queries, sha256 string) ([]byte, error) {
 	hash, err := hex.DecodeString(sha256)
@@ -808,6 +830,9 @@ type decline struct {
 	// declinedTools and declinedModels are the entries declined themselves,
 	// which took a new version already.
 	declinedTools, declinedModels map[uuid.UUID]bool
+	// items are the entries of which the decline declined something, whose
+	// review items leave the inbox once nothing of them waits.
+	items reviewItems
 }
 
 // newDecline checks the caller and the reason of a decline, before anything
@@ -822,7 +847,7 @@ func (c *Catalog) newDecline(ctx context.Context, caller auth.Principal, reason 
 	}
 	return &decline{
 		c: c, actor: actor, caller: caller, reason: reason, now: c.clk.Now().UTC(),
-		declinedTools: map[uuid.UUID]bool{}, declinedModels: map[uuid.UUID]bool{},
+		declinedTools: map[uuid.UUID]bool{}, declinedModels: map[uuid.UUID]bool{}, items: reviewItems{},
 	}, nil
 }
 
@@ -855,6 +880,7 @@ func (d *decline) servers(ctx context.Context, q *catalogdb.Queries, id, agent *
 		return fmt.Errorf("declining servers: %w", err)
 	}
 	for _, s := range rows {
+		d.items.add(subjectServer, s.ID)
 		d.entries = append(d.entries, reviewEntry{Type: "server", Key: s.Key, ReferenceSHA256: sha256Hex(s.Reference)})
 	}
 	d.count.Servers += len(rows)
@@ -876,6 +902,7 @@ func (d *decline) tools(ctx context.Context, q *catalogdb.Queries, id, agent *uu
 	}
 	for i, t := range rows {
 		d.declinedTools[t.ID] = true
+		d.items.add(subjectTool, t.ID)
 		d.entries = append(d.entries, entries[i])
 	}
 	d.count.Tools += len(rows)
@@ -899,6 +926,7 @@ func (d *decline) definitions(ctx context.Context, q *catalogdb.Queries, tool *u
 	for _, row := range rows {
 		if !slices.Contains(ids, row.ToolID) {
 			ids = append(ids, row.ToolID)
+			d.items.add(subjectTool, row.ToolID)
 			if !d.declinedTools[row.ToolID] {
 				touched = append(touched, row.ToolID)
 			}
@@ -943,6 +971,7 @@ func (d *decline) models(ctx context.Context, q *catalogdb.Queries, id, agent *u
 			return err
 		}
 		d.declinedModels[m.ID] = true
+		d.items.add(subjectModel, m.ID)
 		d.entries = append(d.entries, reviewEntry{Type: "model", Key: m.Key, ReferenceSHA256: sha256Hex(ref)})
 	}
 	d.count.Models += len(rows)
@@ -964,6 +993,7 @@ func (d *decline) digests(ctx context.Context, q *catalogdb.Queries, model *uuid
 	for _, row := range rows {
 		if !slices.Contains(ids, row.ModelID) {
 			ids = append(ids, row.ModelID)
+			d.items.add(subjectModel, row.ModelID)
 			if !d.declinedModels[row.ModelID] {
 				touched = append(touched, row.ModelID)
 			}
@@ -988,10 +1018,14 @@ func (d *decline) digests(ctx context.Context, q *catalogdb.Queries, model *uuid
 	return nil
 }
 
-// record records what the decline declined, if anything: by the reviewer,
-// with the reason, and the agent whose reports brought it when it declined
-// everything an agent brought.
+// record takes out of the inbox the review items of the entries of which
+// nothing waits any more, and records what the decline declined, if
+// anything: by the reviewer, with the reason, and the agent whose reports
+// brought it when it declined everything an agent brought.
 func (d *decline) record(ctx context.Context, tx *db.Tx, agent *uuid.UUID) error {
+	if err := d.items.settle(ctx, catalogdb.New(tx), d.now); err != nil {
+		return err
+	}
 	data := map[string]any{"actor": actorOf(d.caller), "reason": d.reason}
 	if agent != nil {
 		data["agent_id"] = agent.String()

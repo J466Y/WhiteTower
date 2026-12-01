@@ -800,33 +800,6 @@ func toolingRequests(ctx context.Context, q *catalogdb.Queries, rows []catalogdb
 	return requests, nil
 }
 
-// addInboxItem puts an item of the catalog in the advisory committee's inbox
-// (P1-04, step 10).
-func addInboxItem(ctx context.Context, q *catalogdb.Queries, kind, subjectType string, subject uuid.UUID, now time.Time) error {
-	id, err := uuid.NewV7()
-	if err != nil {
-		return fmt.Errorf("generating an inbox item's ID: %w", err)
-	}
-	role := advisory
-	if err := q.AddInboxItem(ctx, catalogdb.AddInboxItemParams{
-		ID: id, Role: &role, Kind: kind, SubjectType: subjectType, SubjectID: subject, CreatedAt: now,
-	}); err != nil {
-		return fmt.Errorf("adding an inbox item: %w", err)
-	}
-	return nil
-}
-
-// resolveInboxItems takes the items of a kind about a subject out of every
-// inbox.
-func resolveInboxItems(ctx context.Context, q *catalogdb.Queries, kind, subjectType string, subject uuid.UUID, now time.Time) error {
-	if err := q.ResolveInboxItems(ctx, catalogdb.ResolveInboxItemsParams{
-		ResolvedAt: &now, Kind: kind, SubjectType: subjectType, SubjectID: subject,
-	}); err != nil {
-		return fmt.Errorf("resolving inbox items: %w", err)
-	}
-	return nil
-}
-
 // isUniqueViolation reports whether err is a violation of the named unique
 // constraint or index.
 func isUniqueViolation(err error, constraint string) bool {

@@ -41,6 +41,34 @@ func (q *Queries) AddInboxItem(ctx context.Context, arg AddInboxItemParams) erro
 	return err
 }
 
+const addReviewItems = `-- name: AddReviewItems :exec
+
+INSERT INTO whitetower.inbox_items (id, role, kind, subject_type, subject_id, created_at)
+SELECT unnest($1::uuid[]), 'advisory', 'catalog_review', unnest($2::text[]),
+  unnest($3::uuid[]), $4::timestamptz
+ON CONFLICT (subject_type, subject_id) WHERE kind = 'catalog_review' AND resolved_at IS NULL DO NOTHING
+`
+
+type AddReviewItemsParams struct {
+	Ids          []uuid.UUID
+	SubjectTypes []string
+	SubjectIds   []uuid.UUID
+	CreatedAt    time.Time
+}
+
+// The catalog's review in the inbox ------------------------------------------------
+// Puts an item of kind catalog_review in the advisory committee's inbox for
+// each of these entries that has none open.
+func (q *Queries) AddReviewItems(ctx context.Context, arg AddReviewItemsParams) error {
+	_, err := q.db.Exec(ctx, addReviewItems,
+		arg.Ids,
+		arg.SubjectTypes,
+		arg.SubjectIds,
+		arg.CreatedAt,
+	)
+	return err
+}
+
 const agentLifecycle = `-- name: AgentLifecycle :one
 
 SELECT lifecycle_state FROM whitetower.agents WHERE id = $1
@@ -604,6 +632,41 @@ func (q *Queries) ResolveInboxItems(ctx context.Context, arg ResolveInboxItemsPa
 		arg.SubjectType,
 		arg.SubjectID,
 	)
+	return err
+}
+
+const settleReviewItems = `-- name: SettleReviewItems :exec
+UPDATE whitetower.inbox_items i SET resolved_at = $1
+WHERE i.kind = 'catalog_review' AND i.resolved_at IS NULL AND i.subject_id = ANY($2::uuid[])
+  AND NOT EXISTS (
+    SELECT FROM whitetower.catalog_servers s
+    WHERE i.subject_type = 'catalog_server' AND s.id = i.subject_id AND s.status = 'discovered' AND s.declined_at IS NULL)
+  AND NOT EXISTS (
+    SELECT FROM whitetower.catalog_tools t
+    WHERE i.subject_type = 'catalog_tool' AND t.id = i.subject_id
+      AND ((t.status = 'discovered' AND t.declined_at IS NULL) OR EXISTS (
+        SELECT FROM whitetower.catalog_reported_definitions d
+        WHERE d.tool_id = t.id AND d.approved_at IS NULL AND d.declined_at IS NULL
+          AND d.definition_sha256 IS DISTINCT FROM t.definition_sha256)))
+  AND NOT EXISTS (
+    SELECT FROM whitetower.catalog_models m
+    WHERE i.subject_type = 'catalog_model' AND m.id = i.subject_id
+      AND ((m.status = 'discovered' AND m.declined_at IS NULL) OR EXISTS (
+        SELECT FROM whitetower.catalog_reported_digests d
+        WHERE d.model_id = m.id AND d.approved_at IS NULL AND d.declined_at IS NULL AND d.digest IS DISTINCT FROM m.digest)))
+`
+
+type SettleReviewItemsParams struct {
+	ResolvedAt *time.Time
+	Ids        []uuid.UUID
+}
+
+// Takes out of every inbox the open catalog_review items about these
+// entries of which nothing waits for review any more: neither the entry,
+// discovered and not declined, nor a reported definition or digest that
+// differs from the pinned one and that no reviewer approved or declined.
+func (q *Queries) SettleReviewItems(ctx context.Context, arg SettleReviewItemsParams) error {
+	_, err := q.db.Exec(ctx, settleReviewItems, arg.ResolvedAt, arg.Ids)
 	return err
 }
 

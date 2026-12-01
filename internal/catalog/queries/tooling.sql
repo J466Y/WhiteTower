@@ -131,3 +131,37 @@ UPDATE whitetower.agent_tooling
 SET disabled_by = sqlc.arg(disabled_by)::uuid, disabled_at = sqlc.arg(disabled_at)::timestamptz,
   disable_reason = sqlc.arg(reason)::text
 WHERE id = ANY(sqlc.arg(ids)::uuid[]) AND disabled_at IS NULL;
+
+-- The catalog's review in the inbox ------------------------------------------------
+
+-- name: AddReviewItems :exec
+-- Puts an item of kind catalog_review in the advisory committee's inbox for
+-- each of these entries that has none open.
+INSERT INTO whitetower.inbox_items (id, role, kind, subject_type, subject_id, created_at)
+SELECT unnest(sqlc.arg(ids)::uuid[]), 'advisory', 'catalog_review', unnest(sqlc.arg(subject_types)::text[]),
+  unnest(sqlc.arg(subject_ids)::uuid[]), sqlc.arg(created_at)::timestamptz
+ON CONFLICT (subject_type, subject_id) WHERE kind = 'catalog_review' AND resolved_at IS NULL DO NOTHING;
+
+-- name: SettleReviewItems :exec
+-- Takes out of every inbox the open catalog_review items about these
+-- entries of which nothing waits for review any more: neither the entry,
+-- discovered and not declined, nor a reported definition or digest that
+-- differs from the pinned one and that no reviewer approved or declined.
+UPDATE whitetower.inbox_items i SET resolved_at = sqlc.arg(resolved_at)
+WHERE i.kind = 'catalog_review' AND i.resolved_at IS NULL AND i.subject_id = ANY(sqlc.arg(ids)::uuid[])
+  AND NOT EXISTS (
+    SELECT FROM whitetower.catalog_servers s
+    WHERE i.subject_type = 'catalog_server' AND s.id = i.subject_id AND s.status = 'discovered' AND s.declined_at IS NULL)
+  AND NOT EXISTS (
+    SELECT FROM whitetower.catalog_tools t
+    WHERE i.subject_type = 'catalog_tool' AND t.id = i.subject_id
+      AND ((t.status = 'discovered' AND t.declined_at IS NULL) OR EXISTS (
+        SELECT FROM whitetower.catalog_reported_definitions d
+        WHERE d.tool_id = t.id AND d.approved_at IS NULL AND d.declined_at IS NULL
+          AND d.definition_sha256 IS DISTINCT FROM t.definition_sha256)))
+  AND NOT EXISTS (
+    SELECT FROM whitetower.catalog_models m
+    WHERE i.subject_type = 'catalog_model' AND m.id = i.subject_id
+      AND ((m.status = 'discovered' AND m.declined_at IS NULL) OR EXISTS (
+        SELECT FROM whitetower.catalog_reported_digests d
+        WHERE d.model_id = m.id AND d.approved_at IS NULL AND d.declined_at IS NULL AND d.digest IS DISTINCT FROM m.digest)));

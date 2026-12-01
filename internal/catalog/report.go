@@ -144,7 +144,7 @@ func (c *Catalog) RecordReport(ctx context.Context, caller ReportCaller, report 
 	var recorded Recorded
 	err := c.db.InTx(ctx, func(ctx context.Context, tx *db.Tx) error {
 		now := c.clk.Now().UTC()
-		r := &recording{q: catalogdb.New(tx), agent: report.Agent, now: now, staleBefore: now.Add(-seenEvery)}
+		r := &recording{q: catalogdb.New(tx), agent: report.Agent, now: now, staleBefore: now.Add(-seenEvery), waiting: reviewItems{}}
 		servers, err := r.servers(ctx, report.Servers)
 		if err != nil {
 			return err
@@ -153,6 +153,9 @@ func (c *Catalog) RecordReport(ctx context.Context, caller ReportCaller, report 
 			return err
 		}
 		if err := r.models(ctx, report.Models); err != nil {
+			return err
+		}
+		if err := r.waiting.put(ctx, r.q, now); err != nil {
 			return err
 		}
 		recorded = r.recorded
@@ -173,6 +176,9 @@ type recording struct {
 	recorded    Recorded
 	discovered  []eventEntry
 	changed     []changedEntry
+	// waiting are the entries that the report made wait for review: new
+	// entries, and entries with a new definition or digest that waits.
+	waiting reviewItems
 }
 
 // eventEntry is an entry of a catalog.discovered event, and of the events of
@@ -241,6 +247,7 @@ func (r *recording) servers(ctx context.Context, reported []ReportedServer) (map
 			continue
 		}
 		r.recorded.Servers++
+		r.waiting.add(subjectServer, e.id)
 		r.discovered = append(r.discovered, eventEntry{Type: "server", Key: e.key, ReferenceSHA256: sha256Hex(ref)})
 	}
 	if err := r.q.SeeServers(ctx, catalogdb.SeeServersParams{SeenAt: r.now, Ids: seen, StaleBefore: r.staleBefore}); err != nil {
@@ -348,6 +355,7 @@ func (r *recording) tools(ctx context.Context, report Report, servers map[string
 			continue
 		}
 		r.recorded.Tools++
+		r.waiting.add(subjectTool, e.id)
 		r.discovered = append(r.discovered, eventEntry{Type: "tool", Key: e.key, ReferenceSHA256: sha256Hex(e.reference)})
 	}
 	if err := r.q.SeeTools(ctx, catalogdb.SeeToolsParams{SeenAt: r.now, Ids: seen, StaleBefore: r.staleBefore}); err != nil {
@@ -487,6 +495,7 @@ func (r *recording) definitions(ctx context.Context, tools []*toolEntry) error {
 			continue
 		}
 		r.recorded.Definitions++
+		r.waiting.add(subjectTool, row.ToolID)
 		if e.pinned != nil {
 			r.changed = append(r.changed, changedEntry{
 				Type: "tool", Key: e.key, ReferenceSHA256: sha256Hex(e.reference),
@@ -558,6 +567,7 @@ func (r *recording) models(ctx context.Context, reported []ReportedModel) error 
 			return err
 		}
 		r.recorded.Models++
+		r.waiting.add(subjectModel, e.id)
 		r.discovered = append(r.discovered, eventEntry{Type: "model", Key: e.key, ReferenceSHA256: sha256Hex(ref)})
 	}
 	if err := r.q.SeeModels(ctx, catalogdb.SeeModelsParams{SeenAt: r.now, Ids: seen, StaleBefore: r.staleBefore}); err != nil {
@@ -654,6 +664,7 @@ func (r *recording) digests(ctx context.Context, models []*modelEntry) error {
 			continue
 		}
 		r.recorded.Digests++
+		r.waiting.add(subjectModel, row.ModelID)
 		if e.pinned == nil {
 			continue
 		}
