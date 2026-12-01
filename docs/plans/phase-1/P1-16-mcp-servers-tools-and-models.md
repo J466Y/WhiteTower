@@ -371,6 +371,7 @@ The reviews of P0-03 step 12's parts left these to P1-16. Each keeps what the co
   - A declaration's new entries are recorded in `tooling.observed`, not in `catalog.discovered`, whose merged schema requires a reporting instance (decision 11).
   - P1-17 has not started, so this part registers neither setting with it: P1-17 registers both on this plan's behalf, as its step 6 says. The catalog reads both at use, with their rules.
   - The bound of DC-10 applies to declarations in this pull request rather than to reports in pull request 3 (the reviewer's decision of 2026-12-01), and refuses a declaration beyond it rather than leaving out what is new, so that the person is told.
+  - Migration `00016` starts the last-use job at the newest leaf of the audit log, -1 for an empty one: nothing was enabled before it, so no earlier leaf can record a use of an enabled entry, and a deployment's first run does not read its whole log (the reviewer's decision of 2026-12-01).
   - Step 1 names only the requester; the maintainer's decision 3 refuses anyone with a part in the agent.
 - **Follow-ups:**
   - T14 leaves an agent's pending tooling requests in the advisory committee's inbox; a hook in T14 could decline them, as T14 cancels ownership transfers.

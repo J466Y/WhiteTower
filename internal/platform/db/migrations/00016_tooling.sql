@@ -322,6 +322,12 @@ CREATE INDEX catalog_reported_digests_pending_from ON whitetower.catalog_reporte
 -- agent_tooling.last_used_at, a leaf index of the audit log.
 ALTER TABLE whitetower.job_state ADD COLUMN read_up_to bigint;
 
+-- The job starts at the newest leaf, -1 for an empty log. Nothing was enabled
+-- before this migration, so no leaf before it can record a use of an enabled
+-- entry, and a deployment's first run does not read its whole audit log.
+INSERT INTO whitetower.job_state (name, read_up_to)
+SELECT 'tooling-last-used', coalesce(max(leaf_index), -1) FROM whitetower.audit_leaves;
+
 -- Privileges of the runtime role, table by table. Nothing deletes a request,
 -- an enablement or an observation. The last-use job reads audit_leaves and
 -- audit_events, which the runtime role reads already.
