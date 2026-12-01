@@ -765,6 +765,17 @@ func (q *Queries) IsOwner(ctx context.Context, arg IsOwnerParams) (bool, error) 
 	return exists, err
 }
 
+const limitStatementTime = `-- name: LimitStatementTime :exec
+SELECT set_config('statement_timeout', $1::text, true)
+`
+
+// Bounds how long each statement of the transaction may run, in
+// milliseconds, until the transaction ends.
+func (q *Queries) LimitStatementTime(ctx context.Context, milliseconds string) error {
+	_, err := q.db.Exec(ctx, limitStatementTime, milliseconds)
+	return err
+}
+
 const listAgentInstances = `-- name: ListAgentInstances :many
 SELECT i.id, i.module_id, m.slug AS module_slug, i.instance_key, i.module_version, i.contract_version, i.host,
   i.status, i.connected_at, i.last_seen_at, i.disconnected_at, s.active_bundle_version, s.observed_state_version
@@ -900,22 +911,57 @@ func (q *Queries) ListAgentReviews(ctx context.Context, arg ListAgentReviewsPara
 }
 
 const listAgents = `-- name: ListAgents :many
-SELECT id, slug, name, description, kind, source, vendor, framework, deployment_location, environments, risk_tier, ai_act_classification, data_categories, use_case_id, lifecycle_state, suspended_from, suspension_reason, suspended_at, harness, halt_mode, drill_eligible, labels, activated_at, retired_at, created_by, created_at, updated_at, version FROM whitetower.agents
-WHERE ($1::text IS NULL OR slug > $1::text)
-  AND (NOT $2::boolean OR lifecycle_state = 'active')
-ORDER BY slug
-LIMIT $3
+SELECT a.id, a.slug, a.name, a.description, a.kind, a.source, a.vendor, a.framework, a.deployment_location, a.environments, a.risk_tier, a.ai_act_classification, a.data_categories, a.use_case_id, a.lifecycle_state, a.suspended_from, a.suspension_reason, a.suspended_at, a.harness, a.halt_mode, a.drill_eligible, a.labels, a.activated_at, a.retired_at, a.created_by, a.created_at, a.updated_at, a.version FROM whitetower.agents a
+WHERE ($1::text IS NULL OR a.slug > $1::text)
+  AND CASE WHEN $2::boolean AND a.lifecycle_state <> 'active' THEN false
+    ELSE ($3::text[] IS NULL OR a.lifecycle_state = ANY($3::text[]))
+      AND ($4::text[] IS NULL OR a.risk_tier = ANY($4::text[]))
+      AND ($5::text IS NULL OR $5::text = ANY(a.environments))
+      AND ($6::uuid IS NULL OR a.use_case_id = $6::uuid)
+      AND a.labels @> $7::jsonb
+      AND ($8::uuid IS NULL OR EXISTS (
+        SELECT 1 FROM whitetower.agent_owners o
+        WHERE o.agent_id = a.id AND o.principal_id = $8::uuid AND o.ended_at IS NULL))
+      AND ($9::text IS NULL OR a.slug ILIKE $9::text ESCAPE '\'
+        OR a.name ILIKE $9::text ESCAPE '\' OR a.description ILIKE $9::text ESCAPE '\')
+  END
+ORDER BY a.slug
+LIMIT $10
 `
 
 type ListAgentsParams struct {
-	After      *string
-	ActiveOnly bool
-	PageLimit  int32
+	After       *string
+	ActiveOnly  bool
+	States      []string
+	RiskTiers   []string
+	Environment *string
+	UseCaseID   *uuid.UUID
+	Labels      []byte
+	OwnerID     *uuid.UUID
+	Pattern     *string
+	PageLimit   int32
 }
 
-// A page of agents, by slug. With active_only, only the active ones.
+// A page of agents, by slug, after the slug given, that match every filter
+// given (INV-09): states, risk tiers, an environment, a use case, labels, an
+// owner or delegate, and a pattern of ILIKE that the slug, the name or the
+// description matches. With active_only, only the active ones. The filters
+// run inside a CASE that rejects the other agents first, since PostgreSQL
+// promises no order for the terms of an AND: neither the answer nor what it
+// costs depends on what the caller may not see.
 func (q *Queries) ListAgents(ctx context.Context, arg ListAgentsParams) ([]WhitetowerAgent, error) {
-	rows, err := q.db.Query(ctx, listAgents, arg.After, arg.ActiveOnly, arg.PageLimit)
+	rows, err := q.db.Query(ctx, listAgents,
+		arg.After,
+		arg.ActiveOnly,
+		arg.States,
+		arg.RiskTiers,
+		arg.Environment,
+		arg.UseCaseID,
+		arg.Labels,
+		arg.OwnerID,
+		arg.Pattern,
+		arg.PageLimit,
+	)
 	if err != nil {
 		return nil, err
 	}

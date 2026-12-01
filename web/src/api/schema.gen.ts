@@ -297,7 +297,13 @@ export interface paths {
          * List agents
          * @description Lists the agents that match every filter given, ordered by slug, one
          *     page at a time (INV-09). Whoever may see only active agents, as the
-         *     user role, sees only those.
+         *     user role, sees only those, and no filter selects another. A principal
+         *     or a use case that does not exist selects nothing.
+         *
+         *     A caller runs one search (`q`) at a time, and the server a few: a
+         *     search beside another is refused with `rate_limited`. A list that the
+         *     database does not finish within the time the server allows is refused
+         *     with `unavailable`: narrow it, then retry.
          */
         get: operations["listAgents"];
         put?: never;

@@ -63,6 +63,8 @@ type Inventory struct {
 	tooling     Tooling
 	stoppable   HaltCoverage
 	roleMapping map[string]string
+	// searches bounds the searches that run at once on this replica.
+	searches *gate
 }
 
 // New returns the inventory.
@@ -78,6 +80,7 @@ func New(opts Options) *Inventory {
 		tooling:     opts.Tooling,
 		stoppable:   opts.HaltCoverage,
 		roleMapping: opts.RoleMapping,
+		searches:    newGate(searchesAtOnce),
 	}
 }
 
@@ -98,6 +101,13 @@ const (
 	// Stale is a change to a version of the resource that is no longer
 	// current.
 	Stale
+	// Busy is a costly read that would run beside another of the caller's,
+	// or beside as many as the replica runs at once: the caller retries in
+	// a moment.
+	Busy
+	// TimedOut is a read that took longer than the inventory lets it run:
+	// the caller narrows it, then retries.
+	TimedOut
 )
 
 // Refusal is a request that the inventory refuses. Its detail tells the

@@ -1,0 +1,265 @@
+package inventory
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/J466Y/WhiteTower/internal/inventory/inventorydb"
+	"github.com/J466Y/WhiteTower/internal/platform/auth"
+	"github.com/J466Y/WhiteTower/internal/platform/db"
+)
+
+// The bounds of the costly reads of the inventory, so that no caller can
+// hold for long the connections of the pool that every other request needs
+// (threat model, T-72).
+const (
+	// statementTimeout bounds each statement of a filtered read. A search
+	// costs, on each agent that it reads, about the length of the text
+	// times the length of the pattern, and both come from people.
+	statementTimeout = time.Second
+	// searchesAtOnce bounds the searches that run at once on a replica; a
+	// caller runs one at a time.
+	searchesAtOnce = 4
+)
+
+// The bounds of the API's filters, which the generated server does not
+// check.
+const (
+	maxStatesFilter   = 8
+	maxRiskTierFilter = 4
+	maxLabelFilter    = 16
+	maxSearch         = 200
+)
+
+// AgentFilter selects the agents of a list (INV-09). An agent is selected
+// when every filter given holds; the zero filter selects every agent.
+type AgentFilter struct {
+	// States are lifecycle states, one of which the agent is in.
+	States []string
+	// OwnerID is the agent's primary owner or one of its delegates.
+	OwnerID *uuid.UUID
+	// RiskTiers are risk tiers, one of which the agent has.
+	RiskTiers []string
+	// Environment is an environment where the agent is deployed.
+	Environment string
+	// Labels are labels, each written key=value, which the agent carries
+	// every one of.
+	Labels []string
+	// UseCaseID is the use case that justifies the agent.
+	UseCaseID *uuid.UUID
+	// Text is looked for, whatever its case, in the agent's slug, name and
+	// description. Spaces around it do not count, and a blank text looks
+	// for nothing.
+	Text string
+}
+
+// agentQuery is a filter that passed its checks, as the query of agents
+// takes it.
+type agentQuery struct {
+	// params are the query's parameters, but for the position and the size
+	// of the page.
+	params inventorydb.ListAgentsParams
+}
+
+// query checks the filter from what it holds alone, and returns it as the
+// query of agents takes it, with the caller's visibility: whoever may see
+// only active agents selects no other. A principal or a use case that does
+// not exist is no refusal: it selects nothing, so that no filter tells who or
+// what exists.
+func (f AgentFilter) query(caller auth.Principal) (agentQuery, error) {
+	checks := []error{
+		someOf("state", f.States, maxStatesFilter, lifecycleStates),
+		someOf("riskTier", f.RiskTiers, maxRiskTierFilter, riskTiers),
+		plainText("q", f.Text, maxSearch),
+	}
+	if f.Environment != "" && !slugPattern.MatchString(f.Environment) {
+		checks = append(checks, refuse(Invalid, "environment must have 1 to 63 lowercase letters, digits and inner hyphens"))
+	}
+	for _, err := range checks {
+		if err != nil {
+			return agentQuery{}, err
+		}
+	}
+	labels, err := labelFilter(f.Labels)
+	if err != nil {
+		return agentQuery{}, err
+	}
+	encoded, err := json.Marshal(labels)
+	if err != nil {
+		return agentQuery{}, fmt.Errorf("encoding the labels of a filter: %w", err)
+	}
+	q := agentQuery{params: inventorydb.ListAgentsParams{
+		ActiveOnly: !seesAll(caller),
+		States:     f.States,
+		RiskTiers:  f.RiskTiers,
+		UseCaseID:  f.UseCaseID,
+		OwnerID:    f.OwnerID,
+		Labels:     encoded,
+	}}
+	if f.Environment != "" {
+		q.params.Environment = &f.Environment
+	}
+	q.params.Pattern = likePattern(f.Text)
+	return q, nil
+}
+
+// labelFilter reads the labels of a filter, each written key=value, as the
+// object that an agent's labels contain. A key has the syntax of label keys,
+// a value at most the length of a label's, and no key comes twice: two
+// values of one key would select nothing.
+func labelFilter(list []string) (map[string]string, error) {
+	if len(list) > maxLabelFilter {
+		return nil, refuse(Invalid, "label takes at most %d values", maxLabelFilter)
+	}
+	labels := make(map[string]string, len(list))
+	for _, l := range list {
+		key, value, ok := strings.Cut(l, "=")
+		if !ok || !labelKeyPattern.MatchString(key) {
+			return nil, refuse(Invalid, "a label filter must be key=value, with a key of 1 to 63 lowercase letters, digits and inner '.', '_', '-' or '/'")
+		}
+		if err := plainText("the value of label "+key, value, maxLabelValue); err != nil {
+			return nil, err
+		}
+		if _, twice := labels[key]; twice {
+			return nil, refuse(Invalid, "label %s is filtered twice", key)
+		}
+		labels[key] = value
+	}
+	return labels, nil
+}
+
+// likeEscapes escapes what ILIKE reads as a wildcard or as its escape.
+var likeEscapes = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+// likePattern returns the pattern of ILIKE that finds the text anywhere, as
+// it is written, or nil for a blank text.
+func likePattern(text string) *string {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return nil
+	}
+	pattern := "%" + likeEscapes.Replace(text) + "%"
+	return &pattern
+}
+
+// List returns a page of at most size agents that the filter selects, by
+// slug, after the slug given, with their coverage levels, and the slug after
+// which the next page starts, or "" when no agent follows. Whoever may see
+// only active agents sees only those. A search runs through the gate of
+// searches, once the filter passed its checks.
+func (inv *Inventory) List(ctx context.Context, caller auth.Principal, f AgentFilter, after string, size int) ([]Agent, string, error) {
+	if size < 1 || size > maxPage {
+		return nil, "", fmt.Errorf("a page of %d agents: want 1 to %d", size, maxPage)
+	}
+	q, err := f.query(caller)
+	if err != nil {
+		return nil, "", err
+	}
+	if q.params.Pattern != nil {
+		leave, err := inv.searches.enter(caller.ID)
+		if err != nil {
+			return nil, "", err
+		}
+		defer leave()
+	}
+	rows, err := inv.agentRows(ctx, q, after, size+1)
+	if err != nil {
+		return nil, "", err
+	}
+	next := ""
+	if len(rows) > size {
+		rows = rows[:size]
+		next = rows[size-1].Slug
+	}
+	agents, err := inv.assemble(ctx, inventorydb.New(inv.db), rows)
+	if err != nil {
+		return nil, "", err
+	}
+	page := make([]*Agent, len(agents))
+	for i := range agents {
+		page[i] = &agents[i]
+	}
+	if err := inv.cover(ctx, page...); err != nil {
+		return nil, "", err
+	}
+	return agents, next, nil
+}
+
+// agentRows reads at most limit agents that the query selects, by slug,
+// after the slug given, in a transaction whose statements run for at most
+// statementTimeout.
+func (inv *Inventory) agentRows(ctx context.Context, q agentQuery, after string, limit int) ([]inventorydb.WhitetowerAgent, error) {
+	params := q.params
+	if after != "" {
+		params.After = &after
+	}
+	params.PageLimit = int32(limit) //nolint:gosec // G115: limit is at most maxPage + 1
+	var rows []inventorydb.WhitetowerAgent
+	err := inv.db.InTx(ctx, func(ctx context.Context, tx *db.Tx) error {
+		qs := inventorydb.New(tx)
+		if err := qs.LimitStatementTime(ctx, strconv.FormatInt(statementTimeout.Milliseconds(), 10)); err != nil {
+			return fmt.Errorf("bounding the read: %w", err)
+		}
+		var err error
+		rows, err = qs.ListAgents(ctx, params)
+		return err
+	})
+	if timedOut(ctx, err) {
+		return nil, refuse(TimedOut, "the list took longer than the server allows: narrow it, then retry")
+	}
+	if err != nil {
+		return nil, fmt.Errorf("listing agents: %w", err)
+	}
+	return rows, nil
+}
+
+// timedOut reports whether err is the end of a statement that ran out of the
+// time that statementTimeout gives it: SQLSTATE 57014, query_canceled, while
+// the request still runs. A request that ends, as when its client goes away,
+// cancels its statement with the same code, and is no timeout.
+func timedOut(ctx context.Context, err error) bool {
+	var pgErr *pgconn.PgError
+	return ctx.Err() == nil && errors.As(err, &pgErr) && pgErr.Code == "57014"
+}
+
+// gate bounds the costly reads of one kind that run at once on a replica:
+// one per caller, and at most limit in all, so that neither one caller nor a
+// few hold the connections of the pool.
+type gate struct {
+	limit   int
+	mu      sync.Mutex
+	running map[string]bool
+}
+
+func newGate(limit int) *gate {
+	return &gate{limit: limit, running: map[string]bool{}}
+}
+
+// enter lets the caller in, unless a read of theirs already runs, or the
+// replica runs as many as the gate allows. It returns the function that lets
+// them out, which may run more than once.
+func (g *gate) enter(caller string) (func(), error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.running[caller] || len(g.running) >= g.limit {
+		return nil, refuse(Busy, "another of your searches or exports runs, or too many do: retry in a moment")
+	}
+	g.running[caller] = true
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			delete(g.running, caller)
+		})
+	}, nil
+}
