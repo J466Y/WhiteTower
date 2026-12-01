@@ -114,8 +114,8 @@ func (f AgentFilter) query(caller auth.Principal) (agentQuery, error) {
 	}
 	q := agentQuery{params: inventorydb.ListAgentsParams{
 		ActiveOnly: !seesAll(caller),
-		States:     f.States,
-		RiskTiers:  f.RiskTiers,
+		States:     given(f.States),
+		RiskTiers:  given(f.RiskTiers),
 		UseCaseID:  f.UseCaseID,
 		OwnerID:    f.OwnerID,
 		Labels:     encoded,
@@ -150,9 +150,18 @@ func (f UseCaseFilter) params(caller auth.Principal) (inventorydb.ListUseCasesPa
 	}
 	return inventorydb.ListUseCasesParams{
 		ActiveOnly: !seesAll(caller),
-		Statuses:   f.Statuses,
+		Statuses:   given(f.Statuses),
 		Pattern:    likePattern(f.Text),
 	}, nil
+}
+
+// given returns a filter's list of values as the queries take it: nil, for no
+// filter, when it holds none, since an empty array would select nothing.
+func given(list []string) []string {
+	if len(list) == 0 {
+		return nil
+	}
+	return list
 }
 
 // labelFilter reads the labels of a filter, each written key=value, as the

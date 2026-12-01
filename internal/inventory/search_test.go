@@ -171,6 +171,7 @@ func TestEachFilterSelectsTheAgentsThatMatchIt(t *testing.T) {
 		want   []string
 	}{
 		{"none", inventory.AgentFilter{}, []string{"alpha", "bravo", "charlie"}},
+		{"empty lists", inventory.AgentFilter{States: []string{}, RiskTiers: []string{}, Coverage: []string{}, Labels: []string{}}, []string{"alpha", "bravo", "charlie"}},
 		{"a state", inventory.AgentFilter{States: []string{"active"}}, []string{"charlie"}},
 		{"states", inventory.AgentFilter{States: []string{"draft", "retired"}}, []string{"alpha", "bravo"}},
 		{"a primary owner or a delegate", inventory.AgentFilter{OwnerID: &otto}, []string{"bravo", "charlie"}},
@@ -350,8 +351,8 @@ func TestSearchesGoThroughTheGateOfSearches(t *testing.T) {
 }
 
 // A filtered read that runs longer than the inventory lets a statement run
-// is refused as having run out of time, and holds its connection no longer.
-// One whose request ends, as when its client goes away, is no timeout.
+// is refused as having run out of time. One whose request ends, as when its
+// client goes away, is no timeout.
 func TestAFilteredReadThatRunsOutOfTimeIsRefused(t *testing.T) {
 	f := setup(t)
 	f.threeAgents(t)
@@ -448,6 +449,7 @@ func TestUseCasesAreFilteredAndSearched(t *testing.T) {
 		want   []uuid.UUID
 	}{
 		{"none", f.alex, inventory.UseCaseFilter{}, []uuid.UUID{contracts, leads, invoices}},
+		{"no status", f.alex, inventory.UseCaseFilter{Statuses: []string{}}, []uuid.UUID{contracts, leads, invoices}},
 		{"a status", f.alex, inventory.UseCaseFilter{Statuses: []string{"submitted"}}, []uuid.UUID{leads}},
 		{"statuses", f.alex, inventory.UseCaseFilter{Statuses: []string{"draft", "validated"}}, []uuid.UUID{contracts, invoices}},
 		{"a title", f.alex, inventory.UseCaseFilter{Text: "LEAD"}, []uuid.UUID{leads}},

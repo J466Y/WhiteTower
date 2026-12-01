@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -122,6 +123,9 @@ func TestFiltersAndTheSearchThroughTheAPI(t *testing.T) {
 			return nil
 		})
 	}()
+	var once sync.Once
+	free := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(free)
 	<-held
 	waiting := make(chan result, 1)
 	go func() {
@@ -137,7 +141,7 @@ func TestFiltersAndTheSearchThroughTheAPI(t *testing.T) {
 		t.Errorf("a search beside another: Retry-After %q", res.header.Get("Retry-After"))
 	}
 	res = <-waiting
-	close(release)
+	free()
 	if err := <-holder; err != nil {
 		t.Fatal(err)
 	}
