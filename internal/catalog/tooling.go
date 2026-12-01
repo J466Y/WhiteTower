@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -56,6 +55,10 @@ type Observation struct {
 	Current bool
 }
 
+// entryRanks order the kinds of entries in a list of an agent's tooling, as
+// ListAgentTooling ranks them.
+var entryRanks = map[string]int32{"server": 1, "tool": 2, "model": 3}
+
 // ToolingPosition is where a page of an agent's tooling starts: after the
 // entry of this kind, key and ID.
 type ToolingPosition struct {
@@ -81,11 +84,11 @@ func (c *Catalog) AgentTooling(ctx context.Context, agent uuid.UUID, entryType s
 		params.EntryType = &entryType
 	}
 	if after != nil {
-		rank := slices.Index(entryTypes, after.Type)
-		if rank < 0 {
+		rank, ok := entryRanks[after.Type]
+		if !ok {
 			return nil, false, refuse(Invalid, "a page's position names no kind of entry")
 		}
-		params.AfterRank, params.AfterKey, params.AfterID = new(int32(rank+1)), &after.Key, &after.ID
+		params.AfterRank, params.AfterKey, params.AfterID = &rank, &after.Key, &after.ID
 	}
 	q := catalogdb.New(c.db)
 	if _, err := agentState(ctx, q, agent); err != nil {
