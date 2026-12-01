@@ -3182,7 +3182,18 @@ type ClientInterface interface {
 	//
 	// Lists the agents that match every filter given, ordered by slug, one
 	// page at a time (INV-09). Whoever may see only active agents, as the
-	// user role, sees only those.
+	// user role, sees only those, and no filter selects another. A principal
+	// or a use case that does not exist selects nothing.
+	//
+	// Coverage levels are computed as the agents are read, so a page with
+	// the filter by coverage reads at most a thousand agents: it can hold
+	// fewer agents than the limit, even none, while `nextCursor` says that
+	// more may follow. Follow `nextCursor` until it is null.
+	//
+	// A caller runs one search (`q`) at a time, and the server a few: a
+	// search beside another is refused with `rate_limited`. A list that the
+	// database does not finish within the time the server allows is refused
+	// with `unavailable`: narrow it, then retry.
 	//
 	// Corresponds with GET /agents (the `ListAgents` operationId).
 	ListAgents(ctx context.Context, params *ListAgentsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -3230,9 +3241,21 @@ type ClientInterface interface {
 	// `drillEligible`, `createdAt`, `activatedAt` and `retiredAt`. Lists are
 	// joined with `;`, and labels are written as `key=value` pairs. A cell,
 	// or a part of one that follows a `;`, that starts with `=`, `+`, `-`,
-	// `@`, a tab or a carriage return gets a leading `'`, so that
-	// spreadsheets never run it as a formula, whatever their list separator
-	// (threat model, T-09).
+	// `@`, a tab or a carriage return, after any spaces, gets a leading `'`,
+	// so that spreadsheets never run it as a formula, whatever their list
+	// separator (threat model, T-09). Lines end with CRLF, and times are
+	// RFC 3339 in UTC, with milliseconds.
+	//
+	// A caller runs one export at a time, and the server a few: an export
+	// beside another is refused with `rate_limited`. Everything that can
+	// refuse an export does so before the response starts. Each export is
+	// audited before it reads any agent (`whitetower.inventory.exported.v1`),
+	// and one that cannot be recorded is refused. An export that
+	// fails once it has started is cut off, so that the response never
+	// ends as a whole one would: the connection closes before the end of
+	// the body (HTTP/1.1), or the stream is reset (HTTP/2). An export reads
+	// for at most two minutes, and a client that takes more than 30 seconds
+	// to read a part of it is cut off.
 	//
 	// Corresponds with GET /agents/export (the `ExportAgents` operationId).
 	ExportAgents(ctx context.Context, params *ExportAgentsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -4551,7 +4574,9 @@ type ClientInterface interface {
 	//
 	// Lists the use cases that match every filter given, newest first.
 	// Whoever may see only active agents sees only the use cases of active
-	// agents.
+	// agents, and no filter selects another. Searches and lists that run out
+	// of time are refused as listAgents says: `rate_limited` and
+	// `unavailable`.
 	//
 	// Corresponds with GET /use-cases (the `ListUseCases` operationId).
 	ListUseCases(ctx context.Context, params *ListUseCasesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -4644,7 +4669,18 @@ type ClientInterface interface {
 //
 // Lists the agents that match every filter given, ordered by slug, one
 // page at a time (INV-09). Whoever may see only active agents, as the
-// user role, sees only those.
+// user role, sees only those, and no filter selects another. A principal
+// or a use case that does not exist selects nothing.
+//
+// Coverage levels are computed as the agents are read, so a page with
+// the filter by coverage reads at most a thousand agents: it can hold
+// fewer agents than the limit, even none, while `nextCursor` says that
+// more may follow. Follow `nextCursor` until it is null.
+//
+// A caller runs one search (`q`) at a time, and the server a few: a
+// search beside another is refused with `rate_limited`. A list that the
+// database does not finish within the time the server allows is refused
+// with `unavailable`: narrow it, then retry.
 //
 // Corresponds with GET /agents (the `ListAgents` operationId).
 func (c *Client) ListAgents(ctx context.Context, params *ListAgentsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -4722,9 +4758,21 @@ func (c *Client) ProposeAgent(ctx context.Context, body ProposeAgentJSONRequestB
 // `drillEligible`, `createdAt`, `activatedAt` and `retiredAt`. Lists are
 // joined with `;`, and labels are written as `key=value` pairs. A cell,
 // or a part of one that follows a `;`, that starts with `=`, `+`, `-`,
-// `@`, a tab or a carriage return gets a leading `'`, so that
-// spreadsheets never run it as a formula, whatever their list separator
-// (threat model, T-09).
+// `@`, a tab or a carriage return, after any spaces, gets a leading `'`,
+// so that spreadsheets never run it as a formula, whatever their list
+// separator (threat model, T-09). Lines end with CRLF, and times are
+// RFC 3339 in UTC, with milliseconds.
+//
+// A caller runs one export at a time, and the server a few: an export
+// beside another is refused with `rate_limited`. Everything that can
+// refuse an export does so before the response starts. Each export is
+// audited before it reads any agent (`whitetower.inventory.exported.v1`),
+// and one that cannot be recorded is refused. An export that
+// fails once it has started is cut off, so that the response never
+// ends as a whole one would: the connection closes before the end of
+// the body (HTTP/1.1), or the stream is reset (HTTP/2). An export reads
+// for at most two minutes, and a client that takes more than 30 seconds
+// to read a part of it is cut off.
 //
 // Corresponds with GET /agents/export (the `ExportAgents` operationId).
 func (c *Client) ExportAgents(ctx context.Context, params *ExportAgentsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -6943,7 +6991,9 @@ func (c *Client) RevokeToken(ctx context.Context, id openapi_types.UUID, params 
 //
 // Lists the use cases that match every filter given, newest first.
 // Whoever may see only active agents sees only the use cases of active
-// agents.
+// agents, and no filter selects another. Searches and lists that run out
+// of time are refused as listAgents says: `rate_limited` and
+// `unavailable`.
 //
 // Corresponds with GET /use-cases (the `ListUseCases` operationId).
 func (c *Client) ListUseCases(ctx context.Context, params *ListUseCasesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -11352,7 +11402,18 @@ type ClientWithResponsesInterface interface {
 	//
 	// Lists the agents that match every filter given, ordered by slug, one
 	// page at a time (INV-09). Whoever may see only active agents, as the
-	// user role, sees only those.
+	// user role, sees only those, and no filter selects another. A principal
+	// or a use case that does not exist selects nothing.
+	//
+	// Coverage levels are computed as the agents are read, so a page with
+	// the filter by coverage reads at most a thousand agents: it can hold
+	// fewer agents than the limit, even none, while `nextCursor` says that
+	// more may follow. Follow `nextCursor` until it is null.
+	//
+	// A caller runs one search (`q`) at a time, and the server a few: a
+	// search beside another is refused with `rate_limited`. A list that the
+	// database does not finish within the time the server allows is refused
+	// with `unavailable`: narrow it, then retry.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -11402,9 +11463,21 @@ type ClientWithResponsesInterface interface {
 	// `drillEligible`, `createdAt`, `activatedAt` and `retiredAt`. Lists are
 	// joined with `;`, and labels are written as `key=value` pairs. A cell,
 	// or a part of one that follows a `;`, that starts with `=`, `+`, `-`,
-	// `@`, a tab or a carriage return gets a leading `'`, so that
-	// spreadsheets never run it as a formula, whatever their list separator
-	// (threat model, T-09).
+	// `@`, a tab or a carriage return, after any spaces, gets a leading `'`,
+	// so that spreadsheets never run it as a formula, whatever their list
+	// separator (threat model, T-09). Lines end with CRLF, and times are
+	// RFC 3339 in UTC, with milliseconds.
+	//
+	// A caller runs one export at a time, and the server a few: an export
+	// beside another is refused with `rate_limited`. Everything that can
+	// refuse an export does so before the response starts. Each export is
+	// audited before it reads any agent (`whitetower.inventory.exported.v1`),
+	// and one that cannot be recorded is refused. An export that
+	// fails once it has started is cut off, so that the response never
+	// ends as a whole one would: the connection closes before the end of
+	// the body (HTTP/1.1), or the stream is reset (HTTP/2). An export reads
+	// for at most two minutes, and a client that takes more than 30 seconds
+	// to read a part of it is cut off.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -12795,7 +12868,9 @@ type ClientWithResponsesInterface interface {
 	//
 	// Lists the use cases that match every filter given, newest first.
 	// Whoever may see only active agents sees only the use cases of active
-	// agents.
+	// agents, and no filter selects another. Searches and lists that run out
+	// of time are refused as listAgents says: `rate_limited` and
+	// `unavailable`.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -16465,7 +16540,18 @@ func (r GetVersionResponse) ContentType() string {
 //
 // Lists the agents that match every filter given, ordered by slug, one
 // page at a time (INV-09). Whoever may see only active agents, as the
-// user role, sees only those.
+// user role, sees only those, and no filter selects another. A principal
+// or a use case that does not exist selects nothing.
+//
+// Coverage levels are computed as the agents are read, so a page with
+// the filter by coverage reads at most a thousand agents: it can hold
+// fewer agents than the limit, even none, while `nextCursor` says that
+// more may follow. Follow `nextCursor` until it is null.
+//
+// A caller runs one search (`q`) at a time, and the server a few: a
+// search beside another is refused with `rate_limited`. A list that the
+// database does not finish within the time the server allows is refused
+// with `unavailable`: narrow it, then retry.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -16533,9 +16619,21 @@ func (c *ClientWithResponses) ProposeAgentWithResponse(ctx context.Context, body
 // `drillEligible`, `createdAt`, `activatedAt` and `retiredAt`. Lists are
 // joined with `;`, and labels are written as `key=value` pairs. A cell,
 // or a part of one that follows a `;`, that starts with `=`, `+`, `-`,
-// `@`, a tab or a carriage return gets a leading `'`, so that
-// spreadsheets never run it as a formula, whatever their list separator
-// (threat model, T-09).
+// `@`, a tab or a carriage return, after any spaces, gets a leading `'`,
+// so that spreadsheets never run it as a formula, whatever their list
+// separator (threat model, T-09). Lines end with CRLF, and times are
+// RFC 3339 in UTC, with milliseconds.
+//
+// A caller runs one export at a time, and the server a few: an export
+// beside another is refused with `rate_limited`. Everything that can
+// refuse an export does so before the response starts. Each export is
+// audited before it reads any agent (`whitetower.inventory.exported.v1`),
+// and one that cannot be recorded is refused. An export that
+// fails once it has started is cut off, so that the response never
+// ends as a whole one would: the connection closes before the end of
+// the body (HTTP/1.1), or the stream is reset (HTTP/2). An export reads
+// for at most two minutes, and a client that takes more than 30 seconds
+// to read a part of it is cut off.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -18466,7 +18564,9 @@ func (c *ClientWithResponses) RevokeTokenWithResponse(ctx context.Context, id op
 //
 // Lists the use cases that match every filter given, newest first.
 // Whoever may see only active agents sees only the use cases of active
-// agents.
+// agents, and no filter selects another. Searches and lists that run out
+// of time are refused as listAgents says: `rate_limited` and
+// `unavailable`.
 //
 // Returns a wrapper object for the known response body format(s).
 //

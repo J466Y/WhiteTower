@@ -297,44 +297,6 @@ func (inv *Inventory) read(ctx context.Context, id uuid.UUID) (*Agent, error) {
 	return a, nil
 }
 
-// List returns a page of at most size agents, by slug, after the slug given,
-// with their coverage levels, and whether more follow. Whoever may see only
-// active agents sees only those.
-func (inv *Inventory) List(ctx context.Context, caller auth.Principal, after string, size int) ([]Agent, bool, error) {
-	if size < 1 || size > maxPage {
-		return nil, false, fmt.Errorf("a page of %d agents: want 1 to %d", size, maxPage)
-	}
-	var from *string
-	if after != "" {
-		from = &after
-	}
-	q := inventorydb.New(inv.db)
-	rows, err := q.ListAgents(ctx, inventorydb.ListAgentsParams{
-		After:      from,
-		ActiveOnly: !seesAll(caller),
-		PageLimit:  int32(size + 1), //nolint:gosec // G115: size is at most maxPage
-	})
-	if err != nil {
-		return nil, false, fmt.Errorf("listing agents: %w", err)
-	}
-	more := len(rows) > size
-	if more {
-		rows = rows[:size]
-	}
-	agents, err := inv.assemble(ctx, q, rows)
-	if err != nil {
-		return nil, false, err
-	}
-	page := make([]*Agent, len(agents))
-	for i := range agents {
-		page[i] = &agents[i]
-	}
-	if err := inv.cover(ctx, page...); err != nil {
-		return nil, false, err
-	}
-	return agents, more, nil
-}
-
 // Edit changes an agent's metadata (INV-01), if it is still at the version
 // the caller read (API-03). The agent's owners edit it, and operators any
 // agent. A change to what policies see of the agent, or to its halt mode,

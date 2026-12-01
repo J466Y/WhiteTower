@@ -60,12 +60,19 @@ SELECT EXISTS (
 );
 
 -- name: ListUseCases :many
--- A page of use cases, newest first. With active_only, only those that
--- justify an active agent.
+-- A page of use cases, newest first, before the ID given, in one of the
+-- statuses given, whose title or description matches the pattern of ILIKE
+-- given. With active_only, only those that justify an active agent. The
+-- filters run inside a CASE that rejects the other use cases first, as in
+-- ListAgents.
 SELECT u.* FROM whitetower.use_cases u
 WHERE (sqlc.narg(before)::uuid IS NULL OR u.id < sqlc.narg(before)::uuid)
-  AND (NOT sqlc.arg(active_only)::boolean OR EXISTS (
-    SELECT 1 FROM whitetower.agents a WHERE a.use_case_id = u.id AND a.lifecycle_state = 'active'))
+  AND CASE WHEN sqlc.arg(active_only)::boolean AND NOT EXISTS (
+      SELECT 1 FROM whitetower.agents a WHERE a.use_case_id = u.id AND a.lifecycle_state = 'active') THEN false
+    ELSE (sqlc.narg(statuses)::text[] IS NULL OR u.status = ANY(sqlc.narg(statuses)::text[]))
+      AND (sqlc.narg(pattern)::text IS NULL OR u.title ILIKE sqlc.narg(pattern)::text ESCAPE '\'
+        OR u.description ILIKE sqlc.narg(pattern)::text ESCAPE '\')
+  END
 ORDER BY u.id DESC
 LIMIT sqlc.arg(page_limit);
 
@@ -115,12 +122,34 @@ UPDATE whitetower.agents SET
 WHERE id = sqlc.arg(id) AND version = sqlc.arg(version);
 
 -- name: ListAgents :many
--- A page of agents, by slug. With active_only, only the active ones.
-SELECT * FROM whitetower.agents
-WHERE (sqlc.narg(after)::text IS NULL OR slug > sqlc.narg(after)::text)
-  AND (NOT sqlc.arg(active_only)::boolean OR lifecycle_state = 'active')
-ORDER BY slug
+-- A page of agents, by slug, after the slug given, that match every filter
+-- given (INV-09): states, risk tiers, an environment, a use case, labels, an
+-- owner or delegate, and a pattern of ILIKE that the slug, the name or the
+-- description matches. With active_only, only the active ones. The filters
+-- run inside a CASE that rejects the other agents first, since PostgreSQL
+-- promises no order for the terms of an AND: neither the answer nor what it
+-- costs depends on what the caller may not see.
+SELECT a.* FROM whitetower.agents a
+WHERE (sqlc.narg(after)::text IS NULL OR a.slug > sqlc.narg(after)::text)
+  AND CASE WHEN sqlc.arg(active_only)::boolean AND a.lifecycle_state <> 'active' THEN false
+    ELSE (sqlc.narg(states)::text[] IS NULL OR a.lifecycle_state = ANY(sqlc.narg(states)::text[]))
+      AND (sqlc.narg(risk_tiers)::text[] IS NULL OR a.risk_tier = ANY(sqlc.narg(risk_tiers)::text[]))
+      AND (sqlc.narg(environment)::text IS NULL OR sqlc.narg(environment)::text = ANY(a.environments))
+      AND (sqlc.narg(use_case_id)::uuid IS NULL OR a.use_case_id = sqlc.narg(use_case_id)::uuid)
+      AND a.labels @> sqlc.arg(labels)::jsonb
+      AND (sqlc.narg(owner_id)::uuid IS NULL OR EXISTS (
+        SELECT 1 FROM whitetower.agent_owners o
+        WHERE o.agent_id = a.id AND o.principal_id = sqlc.narg(owner_id)::uuid AND o.ended_at IS NULL))
+      AND (sqlc.narg(pattern)::text IS NULL OR a.slug ILIKE sqlc.narg(pattern)::text ESCAPE '\'
+        OR a.name ILIKE sqlc.narg(pattern)::text ESCAPE '\' OR a.description ILIKE sqlc.narg(pattern)::text ESCAPE '\')
+  END
+ORDER BY a.slug
 LIMIT sqlc.arg(page_limit);
+
+-- name: LimitStatementTime :exec
+-- Bounds how long each statement of the transaction may run, in
+-- milliseconds, until the transaction ends.
+SELECT set_config('statement_timeout', sqlc.arg(milliseconds)::text, true);
 
 -- name: AddOwner :exec
 INSERT INTO whitetower.agent_owners (id, agent_id, principal_id, role, assigned_by, assigned_at)

@@ -59,6 +59,13 @@ func inventoryOptions(t *testing.T, people map[string]string) Options {
 // database, where a test changes rows the way a later plan would.
 func inventoryStore(t *testing.T, people map[string]string) (Options, *db.DB) {
 	t.Helper()
+	return inventoryStoreWith(t, people, inventory.NoHaltCoverage{})
+}
+
+// inventoryStoreWith is inventoryStore, with the halts and drills that
+// covered agents coming from covered.
+func inventoryStoreWith(t *testing.T, people map[string]string, covered inventory.HaltCoverage) (Options, *db.DB) {
+	t.Helper()
 	ctx := context.Background()
 	pool := dbtest.New(t).Open(t)
 	eventCatalog, err := audit.LoadCatalog(events.Files)
@@ -80,7 +87,7 @@ func inventoryStore(t *testing.T, people map[string]string) (Options, *db.DB) {
 		Policies:      inventory.NoAgentPolicies{},
 		SelectorHalts: inventory.NoSelectorHalts{},
 		Tooling:       catalog.NewUsage(catalog.UsageOptions{DB: pool, Clock: clk, Logger: opts.Logger}),
-		HaltCoverage:  inventory.NoHaltCoverage{},
+		HaltCoverage:  covered,
 		RoleMapping:   map[string]string{"wt-owner": "owner"},
 	})
 	return opts, pool
@@ -102,7 +109,7 @@ func ifMatch(etag string) http.Header { return http.Header{"If-Match": []string{
 // unbuilt lists the operations of plans P1-04 and P1-16 whose server side is
 // not built yet. The pull request that builds one removes it from here.
 var unbuilt = []string{
-	"exportAgents", "listInboxItems",
+	"listInboxItems",
 	// P1-16: the catalog's blocks and usage rules.
 	"listCatalogBlocks", "issueCatalogBlock", "getCatalogBlock",
 	"requestCatalogUnblock", "approveCatalogUnblock", "declineCatalogUnblock", "compileUsageRules",
@@ -174,7 +181,6 @@ func TestTheInventoryThroughTheAPI(t *testing.T) {
 		len(list.Agents) != 1 || list.NextCursor != nil {
 		t.Fatalf("listAgents: %d %s", res.status, res.body)
 	}
-	problemOf(t, send(http.MethodGet, "/agents?state=draft", olivia, "", nil), problem.NotImplemented)
 	problemOf(t, send(http.MethodGet, "/agents?cursor=bm9wZQ", olivia, "", nil), problem.InvalidCursor)
 
 	useCase := "/use-cases/" + uc.Id.String()
@@ -190,7 +196,6 @@ func TestTheInventoryThroughTheAPI(t *testing.T) {
 			t.Errorf("%s: %d %s", p, res.status, res.body)
 		}
 	}
-	problemOf(t, send(http.MethodGet, "/use-cases?status=draft", olivia, "", nil), problem.NotImplemented)
 }
 
 // Label keys through the API: the keys that the decision request's schema

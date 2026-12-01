@@ -81,10 +81,11 @@ type Server struct {
 	auditLog   *audit.Log
 	inventory  *inventory.Inventory
 	catalog    *catalog.Catalog
+	logger     *slog.Logger
 }
 
 // NewServer creates a new Server instance.
-func NewServer(tokens *authn.TokenStore, principals *authn.PrincipalStore, exchanger TokenExchanger, revocation *authn.EmergencyRevocation, auditLog *audit.Log, inv *inventory.Inventory, cat *catalog.Catalog) Server {
+func NewServer(tokens *authn.TokenStore, principals *authn.PrincipalStore, exchanger TokenExchanger, revocation *authn.EmergencyRevocation, auditLog *audit.Log, inv *inventory.Inventory, cat *catalog.Catalog, logger *slog.Logger) Server {
 	return Server{
 		tokens:     tokens,
 		principals: principals,
@@ -93,6 +94,7 @@ func NewServer(tokens *authn.TokenStore, principals *authn.PrincipalStore, excha
 		auditLog:   auditLog,
 		inventory:  inv,
 		catalog:    cat,
+		logger:     logger,
 	}
 }
 
@@ -481,7 +483,7 @@ func (s Server) ExchangeToken(ctx context.Context, request gen.ExchangeTokenRequ
 func Handler(opts Options) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET "+BasePath+"/openapi.json", documentHandler())
-	strict := gen.NewStrictHandlerWithOptions(NewServer(opts.Tokens, opts.Principals, opts.Exchanger, opts.Revocation, opts.AuditLog, opts.Inventory, opts.Catalog), []gen.StrictMiddlewareFunc{authorize(opts.Authorizer)},
+	strict := gen.NewStrictHandlerWithOptions(NewServer(opts.Tokens, opts.Principals, opts.Exchanger, opts.Revocation, opts.AuditLog, opts.Inventory, opts.Catalog, opts.Logger), []gen.StrictMiddlewareFunc{authorize(opts.Authorizer)},
 		gen.StrictHTTPServerOptions{
 			RequestErrorHandlerFunc:  requestError,
 			ResponseErrorHandlerFunc: responseError(opts.Logger),

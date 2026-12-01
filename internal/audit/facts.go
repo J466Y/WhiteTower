@@ -53,6 +53,7 @@ var rules = map[string]rule{
 	"whitetower.use_case.updated.v1":        {actor: "actor"},
 	"whitetower.review.changed.v1":          {actor: "actor", action: "change"},
 	"whitetower.review.reminded.v1":         {actor: "actor"},
+	"whitetower.inventory.exported.v1":      {actor: "actor", fixed: "success"},
 	"whitetower.policy.version_approved.v1": {actor: "approver"},
 	"whitetower.halt.issued.v1":             {actor: "issuer", reason: "reason"},
 	"whitetower.halt.released.v1":           {actor: "approved_by", reason: "reason"},

@@ -17,6 +17,8 @@ var (
 	riskTiers       = []string{"low", "medium", "high", "critical"}
 	classifications = []string{"prohibited", "high_risk", "limited", "minimal", "not_assessed"}
 	haltModes       = []string{"block", "interrupt", "terminate"}
+	lifecycleStates = []string{"draft", "proposed", "validated", "ready", "active", "suspended", "retired", "rejected"}
+	useCaseStatuses = []string{"draft", "submitted", "changes_requested", "validated", "rejected"}
 )
 
 const (
@@ -51,6 +53,33 @@ func oneOf(field, value string, allowed []string) error {
 		return refuse(Invalid, "%s must be one of %s", field, strings.Join(allowed, ", "))
 	}
 	return nil
+}
+
+// someOf refuses a list of more than maxLen values, a value that is not
+// among the allowed ones, and a value listed twice.
+func someOf(field string, list []string, maxLen int, allowed []string) error {
+	if len(list) > maxLen {
+		return refuse(Invalid, "%s takes at most %d values", field, maxLen)
+	}
+	for i, v := range list {
+		if err := oneOf(field, v, allowed); err != nil {
+			return err
+		}
+		if slices.Contains(list[:i], v) {
+			return refuse(Invalid, "%s %q is listed twice", field, v)
+		}
+	}
+	return nil
+}
+
+// plainText refuses a text that is not valid UTF-8, that holds a NUL, which
+// PostgreSQL's text and JSON refuse, or that is longer than maxLen
+// characters.
+func plainText(field, value string, maxLen int) error {
+	if !utf8.ValidString(value) || strings.ContainsRune(value, 0) {
+		return refuse(Invalid, "%s must be UTF-8 text without NUL characters", field)
+	}
+	return optional(field, value, maxLen)
 }
 
 // environments refuses a missing, long or malformed list of environments.

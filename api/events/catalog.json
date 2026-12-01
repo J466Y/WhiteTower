@@ -176,6 +176,16 @@
       "example": "examples/whitetower.review.reminded.v1.json"
     },
     {
+      "type": "whitetower.inventory.exported.v1",
+      "summary": "Someone exported the agents of the inventory that some filters select, as CSV or JSON, recorded before the export read any agent (INV-09). What the caller typed freely is named only by its SHA-256.",
+      "emitters": [
+        "core"
+      ],
+      "subject": "none",
+      "schema": "schemas/whitetower.inventory.exported.v1.json",
+      "example": "examples/whitetower.inventory.exported.v1.json"
+    },
+    {
       "type": "whitetower.policy.version_approved.v1",
       "summary": "A committee approved a policy version. The subject is the agent for agent-specific policies.",
       "emitters": [

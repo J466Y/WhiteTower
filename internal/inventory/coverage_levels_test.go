@@ -116,7 +116,7 @@ func (f *fixture) level(t *testing.T, agentID uuid.UUID, want string) {
 	if got := f.get(t, agentID).Coverage; got != want {
 		t.Errorf("read on its own, the agent is at %s, want %s", got, want)
 	}
-	page, _, err := f.inv.List(ctx, f.omar, "", 200)
+	page, _, err := f.inv.List(ctx, f.omar, inventory.AgentFilter{}, "", 200)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +262,7 @@ func TestTheLevelsOfAPageAreReadTogether(t *testing.T) {
 		ids = append(ids, f.propose(t, slug).ID)
 	}
 	f.covered.questions()
-	if _, _, err := f.inv.List(context.Background(), f.omar, "", 50); err != nil {
+	if _, _, err := f.inv.List(context.Background(), f.omar, inventory.AgentFilter{}, "", 50); err != nil {
 		t.Fatal(err)
 	}
 	if asked := f.covered.questions(); len(asked) != 1 || !slices.Equal(asked[0], ids) {
@@ -290,7 +290,7 @@ func TestACoveragePeriodOutsideItsRulesFailsTheReads(t *testing.T) {
 		t.Run(value, func(t *testing.T) {
 			f.set(t, `UPDATE whitetower.settings SET value = $1 WHERE key = 'inventory.coverage_period_days'`, value)
 			_, getErr := f.inv.Get(ctx, f.omar, a.ID)
-			_, _, listErr := f.inv.List(ctx, f.omar, "", 50)
+			_, _, listErr := f.inv.List(ctx, f.omar, inventory.AgentFilter{}, "", 50)
 			_, coverageErr := f.inv.Coverage(ctx, a.ID)
 			for _, err := range []error{getErr, listErr, coverageErr} {
 				if err == nil || !strings.Contains(err.Error(), "inventory.coverage_period_days") {
