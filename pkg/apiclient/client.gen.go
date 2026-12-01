@@ -3248,7 +3248,9 @@ type ClientInterface interface {
 	//
 	// A caller runs one export at a time, and the server a few: an export
 	// beside another is refused with `rate_limited`. Everything that can
-	// refuse an export does so before the response starts. An export that
+	// refuse an export does so before the response starts. Each export is
+	// audited before it reads any agent (`whitetower.inventory.exported.v1`),
+	// and one that cannot be recorded is refused. An export that
 	// fails once it has started is cut off, so that the response never
 	// ends as a whole one would: the connection closes before the end of
 	// the body (HTTP/1.1), or the stream is reset (HTTP/2). An export reads
@@ -4763,7 +4765,9 @@ func (c *Client) ProposeAgent(ctx context.Context, body ProposeAgentJSONRequestB
 //
 // A caller runs one export at a time, and the server a few: an export
 // beside another is refused with `rate_limited`. Everything that can
-// refuse an export does so before the response starts. An export that
+// refuse an export does so before the response starts. Each export is
+// audited before it reads any agent (`whitetower.inventory.exported.v1`),
+// and one that cannot be recorded is refused. An export that
 // fails once it has started is cut off, so that the response never
 // ends as a whole one would: the connection closes before the end of
 // the body (HTTP/1.1), or the stream is reset (HTTP/2). An export reads
@@ -11466,7 +11470,9 @@ type ClientWithResponsesInterface interface {
 	//
 	// A caller runs one export at a time, and the server a few: an export
 	// beside another is refused with `rate_limited`. Everything that can
-	// refuse an export does so before the response starts. An export that
+	// refuse an export does so before the response starts. Each export is
+	// audited before it reads any agent (`whitetower.inventory.exported.v1`),
+	// and one that cannot be recorded is refused. An export that
 	// fails once it has started is cut off, so that the response never
 	// ends as a whole one would: the connection closes before the end of
 	// the body (HTTP/1.1), or the stream is reset (HTTP/2). An export reads
@@ -16620,7 +16626,9 @@ func (c *ClientWithResponses) ProposeAgentWithResponse(ctx context.Context, body
 //
 // A caller runs one export at a time, and the server a few: an export
 // beside another is refused with `rate_limited`. Everything that can
-// refuse an export does so before the response starts. An export that
+// refuse an export does so before the response starts. Each export is
+// audited before it reads any agent (`whitetower.inventory.exported.v1`),
+// and one that cannot be recorded is refused. An export that
 // fails once it has started is cut off, so that the response never
 // ends as a whole one would: the connection closes before the end of
 // the body (HTTP/1.1), or the stream is reset (HTTP/2). An export reads

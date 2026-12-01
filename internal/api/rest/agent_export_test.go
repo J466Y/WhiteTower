@@ -152,7 +152,7 @@ func insertAgents(t *testing.T, pool *db.DB, useCase uuid.UUID, n int) {
 // visibility of listAgents; refused, before it starts, when malformed, beside
 // another export of the caller's, or to a token without inventory.view.
 func TestTheExportThroughTheAPI(t *testing.T) {
-	opts, _ := inventoryStore(t, map[string]string{olivia: "Olivia Owner", otto: "Otto Owner"})
+	opts, pool := inventoryStore(t, map[string]string{olivia: "Olivia Owner", otto: "Otto Owner"})
 	send := sender(Handler(opts))
 	as := func(p auth.Principal) func(method, path, as, body string, header http.Header) result {
 		o := opts
@@ -256,6 +256,13 @@ func TestTheExportThroughTheAPI(t *testing.T) {
 	if res := send(http.MethodGet, "/agents/export", olivia, "", nil); res.status != http.StatusOK {
 		t.Errorf("once the other export ended: %d %s", res.status, res.body)
 	}
+
+	// Every export that started was recorded, and no refused one: two in
+	// each format, four filtered, the user's, the one opened beside, and the
+	// last.
+	if n := exportsRecorded(t, pool); n != 11 {
+		t.Errorf("%d exports recorded, want 11", n)
+	}
 }
 
 // An export that fails once it has started is cut off: the client gets an
@@ -307,4 +314,21 @@ func TestAnExportThatFailsMidwayIsCutOff(t *testing.T) {
 	covered.asked = 1
 	covered.mu.Unlock()
 	problemOf(t, sender(Handler(opts))(http.MethodGet, "/agents/export", olivia, "", nil), problem.Internal)
+
+	// Each export was recorded before it read any agent, those cut off
+	// included.
+	if n := exportsRecorded(t, pool); n != 3 {
+		t.Errorf("%d exports recorded, want 3", n)
+	}
+}
+
+// exportsRecorded counts the exports that the audit log records.
+func exportsRecorded(t *testing.T, pool *db.DB) int {
+	t.Helper()
+	var n int
+	if err := pool.QueryRow(context.Background(),
+		`SELECT count(*) FROM whitetower.audit_events WHERE type = 'whitetower.inventory.exported.v1'`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }

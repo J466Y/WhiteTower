@@ -2,9 +2,17 @@ package inventory_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/J466Y/WhiteTower/internal/inventory"
 	"github.com/J466Y/WhiteTower/internal/platform/auth"
@@ -155,4 +163,92 @@ func TestExportsGoThroughTheGateOfExports(t *testing.T) {
 	olivia.Close()
 	_, err = f.inv.Export(ctx, f.olivia, inventory.AgentFilter{}, "csv", false)
 	refused(t, err, inventory.Busy)
+}
+
+// An export is recorded in the audit log before it reads any agent, with
+// its format, whether it leaves names out, and its filters: states, risk
+// tiers, coverage levels and IDs in clear, and what the caller typed freely
+// only by its SHA-256, which the event never holds in clear (NFR-20). A
+// refused export records nothing.
+func TestAnExportIsRecordedBeforeItReadsAnyAgent(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	useCase := f.threeAgents(t)
+	otto := uuid.MustParse(f.otto.ID)
+	filter := inventory.AgentFilter{
+		States: []string{"draft", "active"}, OwnerID: &otto, RiskTiers: []string{"high"}, Environment: "production",
+		Coverage: []string{inventory.C0}, Labels: []string{"team=finance", "tier=gold"}, UseCaseID: &useCase,
+		Text: "  Confidential Project  ",
+	}
+	_, err := f.inv.Export(ctx, f.omar, inventory.AgentFilter{States: []string{"paused"}}, "csv", false)
+	refused(t, err, inventory.Invalid)
+	export, err := f.inv.Export(ctx, f.omar, filter, "json", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.inv.Export(ctx, f.omar, filter, "json", true)
+	refused(t, err, inventory.Busy)
+	events := f.events(t, "whitetower.inventory.exported.v1")
+	if len(events) != 1 {
+		t.Fatalf("%d events before the export read anything, want 1", len(events))
+	}
+	e := events[0]
+	sha := func(s string) string {
+		sum := sha256.Sum256([]byte(s))
+		return hex.EncodeToString(sum[:])
+	}
+	want := map[string]any{
+		"actor": map[string]any{"type": "human", "id": f.omar.ID}, "format": "json", "pseudonymize": true,
+		"filters": map[string]any{
+			"states": []any{"draft", "active"}, "risk_tiers": []any{"high"}, "coverage": []any{"C0"},
+			"owner_id": f.otto.ID, "use_case_id": useCase.String(), "environment_sha256": sha("production"),
+			"labels_sha256": []any{sha("team=finance"), sha("tier=gold")}, "text_sha256": sha("Confidential Project"),
+		},
+	}
+	if e.subject != nil || e.actorType != "human" || e.actorID != f.omar.ID || !reflect.DeepEqual(e.data, want) {
+		t.Errorf("the event: %+v\nwant data %v", e, want)
+	}
+	raw, err := json.Marshal(e.data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, typed := range []string{"production", "finance", "gold", "Confidential"} {
+		if strings.Contains(string(raw), typed) {
+			t.Errorf("the event holds %q in clear: %s", typed, raw)
+		}
+	}
+	export.Close()
+
+	plain, err := f.inv.Export(ctx, f.uma, inventory.AgentFilter{}, "csv", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain.Close()
+	events = f.events(t, "whitetower.inventory.exported.v1")
+	if len(events) != 2 || !reflect.DeepEqual(events[1].data["filters"], map[string]any{}) || events[1].data["format"] != "csv" {
+		t.Errorf("an export without filters: %+v", events)
+	}
+}
+
+// An export that cannot be recorded is refused, and leaves the gate of
+// exports as it was.
+func TestAnExportThatCannotBeRecordedIsRefused(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	admin := f.database.Superuser(t)
+	if _, err := admin.Exec(ctx, `REVOKE INSERT ON whitetower.audit_events FROM whitetower_runtime`); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.inv.Export(ctx, f.omar, inventory.AgentFilter{}, "csv", false)
+	if r := (*inventory.Refusal)(nil); err == nil || errors.As(err, &r) {
+		t.Fatalf("an export that cannot be recorded: %v, want an error that is no refusal", err)
+	}
+	if _, err := admin.Exec(ctx, `GRANT INSERT ON whitetower.audit_events TO whitetower_runtime`); err != nil {
+		t.Fatal(err)
+	}
+	export, err := f.inv.Export(ctx, f.omar, inventory.AgentFilter{}, "csv", false)
+	if err != nil {
+		t.Fatalf("once the export can be recorded: %v", err)
+	}
+	export.Close()
 }

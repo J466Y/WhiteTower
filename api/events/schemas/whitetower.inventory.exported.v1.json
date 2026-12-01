@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Inventory exported",
+  "description": "A person, a service account or a break-glass session exported the agents of the inventory that the filters select, as CSV or JSON (INV-09; plan P1-04, step 9; the maintainer's decision of 2026-12-01). It is recorded before the export reads any agent, so that an export cut off midway is recorded too, and an export that cannot be recorded is refused; the number of agents is not known then. The filters name lifecycle states, risk tiers, coverage levels, a principal and a use case in clear, and what the caller typed freely, the environment, the labels and the text searched, only by the SHA-256 of its UTF-8 bytes, so that no person is named but by a pseudonymous ID (NFR-20).",
+  "type": "object",
+  "required": [
+    "actor",
+    "format",
+    "pseudonymize",
+    "filters"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "actor": {
+      "$ref": "common.schema.json#/$defs/actor"
+    },
+    "format": {
+      "enum": [
+        "csv",
+        "json"
+      ]
+    },
+    "pseudonymize": {
+      "description": "Whether the export left out the names of people.",
+      "type": "boolean"
+    },
+    "filters": {
+      "description": "The filters of the export, each present only when given.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "states": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "common.schema.json#/$defs/lifecycleState"
+          }
+        },
+        "risk_tiers": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "critical"
+            ]
+          }
+        },
+        "coverage": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "C0",
+              "C1",
+              "C2",
+              "C3"
+            ]
+          }
+        },
+        "owner_id": {
+          "description": "The principal who is the primary owner or a delegate of each agent selected.",
+          "$ref": "common.schema.json#/$defs/uuid"
+        },
+        "use_case_id": {
+          "$ref": "common.schema.json#/$defs/uuid"
+        },
+        "environment_sha256": {
+          "description": "The SHA-256 of the environment.",
+          "$ref": "common.schema.json#/$defs/sha256"
+        },
+        "labels_sha256": {
+          "description": "The SHA-256 of each label, written key=value, as the caller wrote it.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "common.schema.json#/$defs/sha256"
+          }
+        },
+        "text_sha256": {
+          "description": "The SHA-256 of the text searched, without the spaces around it.",
+          "$ref": "common.schema.json#/$defs/sha256"
+        }
+      }
+    }
+  }
+}
