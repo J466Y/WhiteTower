@@ -2,6 +2,7 @@ package inventory_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/J466Y/WhiteTower/internal/inventory"
 	"github.com/J466Y/WhiteTower/internal/platform/auth"
@@ -604,5 +606,204 @@ func TestANewPrimaryOwnerTakesOverTheReviewsReminder(t *testing.T) {
 	}
 	if !holds(f.inbox(t, f.olivia), "review_due", r.ID) || holds(f.inbox(t, f.otto), "review_due", r.ID) {
 		t.Error("the reminder did not go to the owner who accepted the transfer")
+	}
+}
+
+// itemOf returns the ID of the item of the kind given about the subject given
+// in the caller's inbox.
+func (f *fixture) itemOf(t *testing.T, caller auth.Principal, kind string, subject uuid.UUID) uuid.UUID {
+	t.Helper()
+	items := f.inbox(t, caller)
+	i := slices.IndexFunc(items, func(i inventory.InboxItem) bool { return i.Kind == kind && i.SubjectID == subject })
+	if i < 0 {
+		t.Fatalf("%s's inbox holds no %s item about %s: %+v", caller.Name, kind, subject, items)
+	}
+	return items[i].ID
+}
+
+// Each person dismisses their own copy of a notice: it leaves their inbox,
+// everyone else it reaches keeps theirs, and the audit log records who
+// dismissed what. Dismissing it again changes and records nothing.
+func TestEachPersonDismissesTheirOwnCopyOfANotice(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	a := f.inState(t, "invoice-triage", "active")
+	ada := f.member(t, "Ada Advisory", "advisory")
+	validated := f.itemOf(t, f.olivia, "agent_validated", a.ID)
+	if err := f.inv.Dismiss(ctx, f.olivia, validated); err != nil {
+		t.Fatal(err)
+	}
+	if holds(f.inbox(t, f.olivia), "agent_validated", a.ID) {
+		t.Error("the owner's notice stayed in their inbox")
+	}
+	f.setStatus(t, f.olivia, "inactive")
+	if !f.system(t, a.ID, inventory.Cause{Action: "auto_suspend", Reason: "owner_inactive"}) {
+		t.Fatal("the agent was not suspended")
+	}
+	suspended := f.itemOf(t, f.alex, "agent_suspended", a.ID)
+	f.clk.Advance(time.Minute)
+	if err := f.inv.Dismiss(ctx, f.alex, suspended); err != nil {
+		t.Fatal(err)
+	}
+	if holds(f.inbox(t, f.alex), "agent_suspended", a.ID) {
+		t.Error("the notice stayed in the inbox of whoever dismissed it")
+	}
+	if !holds(f.inbox(t, ada), "agent_suspended", a.ID) || !holds(f.inbox(t, f.omar), "agent_suspended", a.ID) {
+		t.Error("a dismissal took the notice out of someone else's inbox")
+	}
+	if at := scalar[time.Time](t, f, `SELECT dismissed_at FROM whitetower.inbox_dismissals WHERE item_id = $1`, suspended); !at.Equal(f.clk.Now()) {
+		t.Errorf("dismissed at %s, want %s from the application's clock", at, f.clk.Now())
+	}
+	if err := f.inv.Dismiss(ctx, f.alex, suspended); err != nil {
+		t.Fatalf("a second dismissal: %v", err)
+	}
+	dismissed := f.events(t, "whitetower.inbox.item_dismissed.v1")
+	if len(dismissed) != 2 {
+		t.Fatalf("%d dismissals recorded, want 2", len(dismissed))
+	}
+	for i, want := range []struct {
+		item  uuid.UUID
+		kind  string
+		actor auth.Principal
+		role  any
+	}{
+		{validated, "agent_validated", f.olivia, nil},
+		{suspended, "agent_suspended", f.alex, "advisory"},
+	} {
+		e := dismissed[i]
+		if e.subject == nil || *e.subject != a.ID || e.actorType != "human" || e.actorID != want.actor.ID ||
+			e.data["item_id"] != want.item.String() || e.data["kind"] != want.kind || e.data["subject_type"] != "agent" ||
+			e.data["subject_id"] != a.ID.String() || e.data["role"] != want.role {
+			t.Errorf("dismissal %d: %+v", i, e)
+		}
+	}
+}
+
+// Security test ST-90: nobody dismisses another person's copy of a notice,
+// an item they may not see or that is in no inbox, a work item, or anything
+// from a break-glass session; a token without identity.me.read dismisses
+// nothing. Each refusal records nothing, and whoever may not see an item
+// learns no more than from one that does not exist.
+func TestADismissalIsRefused(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	a := f.inState(t, "invoice-triage", "active")
+	validated := f.itemOf(t, f.olivia, "agent_validated", a.ID)
+	proposed := f.submitted(t, "proposed")
+	work := f.itemOf(t, f.alex, "use_case_validation", proposed.ID)
+	draft := f.propose(t, "draft")
+	hidden := f.addItem(t, f.otto.ID, "agent_rejected", "agent", draft.ID, &draft.ID, f.clk.Now())
+	handled := f.addItem(t, f.olivia.ID, "agent_changes_requested", "agent", a.ID, &a.ID, f.clk.Now())
+	f.set(t, `UPDATE whitetower.inbox_items SET resolved_at = $2 WHERE id = $1`, handled, f.clk.Now())
+	committee := f.addItem(t, "advisory", "agent_suspended", "agent", a.ID, &a.ID, f.clk.Now())
+
+	missing := f.inv.Dismiss(ctx, f.olivia, uuid.Must(uuid.NewV7()))
+	refused(t, missing, inventory.NotFound)
+	user := f.otto
+	user.Roles = []string{"user"}
+	token := f.olivia
+	token.Scopes = []string{"inventory.view"}
+	custodian := f.olivia
+	custodian.IsBreakglass = true
+	custodian.Scopes = []string{"identity.me.read", "inventory.view"}
+	for _, c := range []struct {
+		name   string
+		caller auth.Principal
+		item   uuid.UUID
+		kind   inventory.RefusalKind
+	}{
+		{"another person's copy", f.otto, validated, inventory.NotFound},
+		{"a notice about an agent hidden from the reader", user, hidden, inventory.NotFound},
+		{"a notice that someone handled", f.olivia, handled, inventory.NotFound},
+		{"a notice to a role, by a service account that holds it", f.serviceAccount(t, "advisory"), committee, inventory.NotFound},
+		{"work", f.alex, work, inventory.Conflict},
+		{"a token without identity.me.read", token, validated, inventory.Forbidden},
+		{"a break-glass session", custodian, validated, inventory.Forbidden},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			err := f.inv.Dismiss(ctx, c.caller, c.item)
+			refused(t, err, c.kind)
+			if c.kind == inventory.NotFound && err.Error() != missing.Error() {
+				t.Errorf("refused with %q, want the words of a missing item, %q", err, missing)
+			}
+		})
+	}
+	if n := scalar[int](t, f, `SELECT count(*) FROM whitetower.inbox_dismissals`); n != 0 {
+		t.Errorf("%d dismissals stored, want none", n)
+	}
+	if n := len(f.events(t, "whitetower.inbox.item_dismissed.v1")); n != 0 {
+		t.Errorf("%d dismissals recorded, want none", n)
+	}
+	if err := f.inv.Dismiss(ctx, f.otto, hidden); err != nil {
+		t.Errorf("the owner's own notice about a draft: %v", err)
+	}
+}
+
+// Security test ST-90: the database keeps each dismissal to a person's own
+// copy of a notice, as the inventory does: it refuses the dismissal of work,
+// of a notice that someone handled, of another person's copy and by a
+// service account, and nothing deletes a dismissal. The kinds that the
+// inventory shows as dismissible are those that the database lets a person
+// dismiss.
+func TestTheDatabaseKeepsEachDismissalToAPersonsOwnCopyOfANotice(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	a := f.propose(t, "invoice-triage")
+	noticeKinds := []string{"agent_changes_requested", "agent_rejected", "agent_validated", "agent_suspended", "role_granted"}
+	kinds := append([]string{
+		"use_case_validation", "policy_approval", "review_due", "review_signoff", "halt_release", "ownership_transfer",
+		"module_approval", "catalog_review", "tooling_request", "unblock_request",
+	}, noticeKinds...)
+	ids := map[string]uuid.UUID{}
+	for _, kind := range kinds {
+		ids[kind] = f.addItem(t, f.alex.ID, kind, "agent", a.ID, &a.ID, f.clk.Now())
+	}
+	dismissible := map[uuid.UUID]bool{}
+	for _, i := range f.inbox(t, f.alex) {
+		dismissible[i.ID] = i.Dismissible
+	}
+	dismiss := func(item uuid.UUID, by string) error {
+		_, err := f.pool.Exec(ctx, `INSERT INTO whitetower.inbox_dismissals (item_id, principal_id, dismissed_at) VALUES ($1, $2, $3)`,
+			item, uuid.MustParse(by), f.clk.Now())
+		return err
+	}
+	code := func(err error) string {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) {
+			return pgErr.Code
+		}
+		return fmt.Sprint(err)
+	}
+	for _, kind := range kinds {
+		notice := slices.Contains(noticeKinds, kind)
+		err := dismiss(ids[kind], f.alex.ID)
+		switch {
+		case dismissible[ids[kind]] != notice:
+			t.Errorf("the inventory shows a %s item as dismissible: %t", kind, dismissible[ids[kind]])
+		case notice && err != nil:
+			t.Errorf("the database refuses the dismissal of a %s notice: %v", kind, err)
+		case !notice && code(err) != "23000":
+			t.Errorf("the dismissal of a %s item: %v, want integrity_constraint_violation", kind, err)
+		}
+	}
+	others := f.addItem(t, f.olivia.ID, "agent_validated", "agent", a.ID, &a.ID, f.clk.Now())
+	handled := f.addItem(t, f.alex.ID, "agent_rejected", "agent", a.ID, &a.ID, f.clk.Now())
+	f.set(t, `UPDATE whitetower.inbox_items SET resolved_at = $2 WHERE id = $1`, handled, f.clk.Now())
+	committee := f.addItem(t, "advisory", "agent_suspended", "agent", a.ID, &a.ID, f.clk.Now())
+	for _, c := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"another person's copy", dismiss(others, f.alex.ID), "42501"},
+		{"a notice that someone handled", dismiss(handled, f.alex.ID), "23000"},
+		{"a service account", dismiss(committee, f.serviceAccount(t, "advisory").ID), "42501"},
+	} {
+		if got := code(c.err); got != c.want {
+			t.Errorf("%s: %s, want %s", c.name, got, c.want)
+		}
+	}
+	if _, err := f.pool.Exec(ctx, `DELETE FROM whitetower.inbox_dismissals`); code(err) != "42501" {
+		t.Errorf("the runtime role deletes a dismissal: %v", err)
 	}
 }

@@ -550,6 +550,13 @@ UPDATE whitetower.inbox_items SET principal_id = sqlc.arg(to_principal)::uuid
 WHERE agent_id = sqlc.arg(agent_id)::uuid AND kind = 'review_due' AND principal_id = sqlc.arg(from_principal)::uuid
   AND resolved_at IS NULL;
 
+-- name: DismissInboxItem :execrows
+-- Records that a person dismissed their own copy of a notice, at the time
+-- given, unless they did already.
+INSERT INTO whitetower.inbox_dismissals (item_id, principal_id, dismissed_at)
+VALUES (sqlc.arg(item_id), sqlc.arg(principal_id), sqlc.arg(dismissed_at))
+ON CONFLICT (item_id, principal_id) DO NOTHING;
+
 -- name: InboxItems :many
 -- The open items in a reader's inbox, newest first: those addressed to them,
 -- and those addressed to one of the roles given. With an item's ID, only

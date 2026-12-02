@@ -525,6 +525,28 @@ func (q *Queries) DecideTransfer(ctx context.Context, arg DecideTransferParams) 
 	return result.RowsAffected(), nil
 }
 
+const dismissInboxItem = `-- name: DismissInboxItem :execrows
+INSERT INTO whitetower.inbox_dismissals (item_id, principal_id, dismissed_at)
+VALUES ($1, $2, $3)
+ON CONFLICT (item_id, principal_id) DO NOTHING
+`
+
+type DismissInboxItemParams struct {
+	ItemID      uuid.UUID
+	PrincipalID uuid.UUID
+	DismissedAt time.Time
+}
+
+// Records that a person dismissed their own copy of a notice, at the time
+// given, unless they did already.
+func (q *Queries) DismissInboxItem(ctx context.Context, arg DismissInboxItemParams) (int64, error) {
+	result, err := q.db.Exec(ctx, dismissInboxItem, arg.ItemID, arg.PrincipalID, arg.DismissedAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const endAssignment = `-- name: EndAssignment :exec
 UPDATE whitetower.agent_owners
 SET ended_by = $1, ended_at = $2, end_reason = $3

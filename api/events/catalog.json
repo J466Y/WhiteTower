@@ -186,6 +186,16 @@
       "example": "examples/whitetower.inventory.exported.v1.json"
     },
     {
+      "type": "whitetower.inbox.item_dismissed.v1",
+      "summary": "A person dismissed their own copy of a notice from their inbox, which everyone else it reaches keeps (UI-09).",
+      "emitters": [
+        "core"
+      ],
+      "subject": "optional",
+      "schema": "schemas/whitetower.inbox.item_dismissed.v1.json",
+      "example": "examples/whitetower.inbox.item_dismissed.v1.json"
+    },
+    {
       "type": "whitetower.policy.version_approved.v1",
       "summary": "A committee approved a policy version. The subject is the agent for agent-specific policies.",
       "emitters": [

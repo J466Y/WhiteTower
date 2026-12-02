@@ -7,9 +7,11 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/J466Y/WhiteTower/internal/audit"
 	"github.com/J466Y/WhiteTower/internal/authz"
 	"github.com/J466Y/WhiteTower/internal/inventory/inventorydb"
 	"github.com/J466Y/WhiteTower/internal/platform/auth"
+	"github.com/J466Y/WhiteTower/internal/platform/db"
 )
 
 // The inbox (plan P1-04, step 10; UI-09) holds the work and the notices that
@@ -124,6 +126,68 @@ func (inv *Inventory) Inbox(ctx context.Context, caller auth.Principal, after *I
 		items[i] = inboxItemOf(r)
 	}
 	return items, more, nil
+}
+
+// Dismiss takes a notice out of the caller's inbox, and out of theirs only:
+// everyone else it reaches keeps their own copy (the maintainer's decision of
+// 2026-10-22). A break-glass session dismisses nothing (ST-20), and the
+// caller needs identity.me.read. An item that is not in the caller's inbox,
+// or that they may not see, as Inbox decides with the same query, is refused
+// word for word as one that does not exist; work, which leaves the inbox once
+// someone handles it, is refused. A notice dismissed already stays so, and
+// records nothing again. Every check comes before the one write, which locks
+// no row but the one it inserts, and the dismissal records
+// whitetower.inbox.item_dismissed.v1 in its transaction.
+func (inv *Inventory) Dismiss(ctx context.Context, caller auth.Principal, id uuid.UUID) error {
+	if caller.IsBreakglass {
+		return refuse(Forbidden, "your roles do not permit this")
+	}
+	params, err := inv.inboxReader(ctx, caller)
+	if err != nil {
+		return err
+	}
+	params.ItemID, params.PageLimit = &id, 1
+	return inv.db.InTx(ctx, func(ctx context.Context, tx *db.Tx) error {
+		q := inventorydb.New(tx)
+		rows, err := q.InboxItems(ctx, params)
+		if err != nil {
+			return fmt.Errorf("reading the inbox item: %w", err)
+		}
+		if len(rows) == 0 {
+			return refuse(NotFound, "no inbox item has this ID")
+		}
+		item := rows[0]
+		if !dismissible(item.Kind) {
+			return refuse(Conflict, "the item is work, which leaves the inbox once someone handles it: only a notice is dismissed")
+		}
+		if item.Dismissed {
+			return nil
+		}
+		n, err := q.DismissInboxItem(ctx, inventorydb.DismissInboxItemParams{
+			ItemID: id, PrincipalID: params.Reader, DismissedAt: inv.clk.Now().UTC(),
+		})
+		if err != nil {
+			return fmt.Errorf("dismissing the notice: %w", err)
+		}
+		if n == 0 {
+			return nil // dismissed by a request of the caller's that ran at the same time
+		}
+		data := map[string]any{
+			"item_id": id.String(), "kind": item.Kind, "subject_type": item.SubjectType, "subject_id": item.SubjectID.String(),
+			"actor": actorOf(caller),
+		}
+		if item.Role != nil {
+			data["role"] = *item.Role
+		}
+		var subject string
+		if item.AgentID != nil {
+			subject = item.AgentID.String()
+		}
+		if err := inv.writer.Record(ctx, tx, audit.Event{Type: "whitetower.inbox.item_dismissed.v1", Subject: subject, Data: data}); err != nil {
+			return fmt.Errorf("recording the dismissal: %w", err)
+		}
+		return nil
+	})
 }
 
 // inboxReader returns the parameters of InboxItems that say what the
