@@ -135,9 +135,9 @@ func (inv *Inventory) Inbox(ctx context.Context, caller auth.Principal, after *I
 // or that they may not see, as Inbox decides with the same query, is refused
 // word for word as one that does not exist; work, which leaves the inbox once
 // someone handles it, is refused. A notice dismissed already stays so, and
-// records nothing again. Every check comes before the one write, which locks
-// no row but the one it inserts, and the dismissal records
-// whitetower.inbox.item_dismissed.v1 in its transaction.
+// records nothing again. Every check comes before its writes, the dismissal
+// and its audit event (whitetower.inbox.item_dismissed.v1), which lock no
+// agent and no governance state, so that no halt waits for them.
 func (inv *Inventory) Dismiss(ctx context.Context, caller auth.Principal, id uuid.UUID) error {
 	if caller.IsBreakglass {
 		return refuse(Forbidden, "your roles do not permit this")
