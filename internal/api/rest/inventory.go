@@ -43,6 +43,10 @@ type (
 		ConnectedAt time.Time `json:"connectedAt"`
 		ID          uuid.UUID `json:"id"`
 	}
+	inboxPosition struct {
+		CreatedAt time.Time `json:"createdAt"`
+		ID        uuid.UUID `json:"id"`
+	}
 )
 
 // inventoryCaller returns the principal that the middleware authenticated,
@@ -823,15 +827,69 @@ func (s Server) SignOffReview(ctx context.Context, request gen.SignOffReviewRequ
 	return gen.SignOffReview200JSONResponse{Body: reviewOf(r), Headers: gen.SignOffReview200ResponseHeaders{ETag: ETag(r.Version)}}, nil
 }
 
-// ListInboxItems lists the work that waits for the caller (P1-04, step 10).
-func (Server) ListInboxItems(context.Context, gen.ListInboxItemsRequestObject) (gen.ListInboxItemsResponseObject, error) {
-	return nil, notBuilt()
+// ListInboxItems lists the work and the notices that wait for the caller,
+// newest first (P1-04, step 10; UI-09).
+func (s Server) ListInboxItems(ctx context.Context, request gen.ListInboxItemsRequestObject) (gen.ListInboxItemsResponseObject, error) {
+	p, err := s.inventoryCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	size, err := PageSize(request.Params.Limit)
+	if err != nil {
+		return nil, err
+	}
+	var after *inventory.InboxPosition
+	if request.Params.Cursor != nil {
+		var pos inboxPosition
+		if err := DecodeCursor(*request.Params.Cursor, &pos); err != nil {
+			return nil, err
+		}
+		after = &inventory.InboxPosition{CreatedAt: pos.CreatedAt, ID: pos.ID}
+	}
+	items, more, err := s.inventory.Inbox(ctx, *p, after, size)
+	if err != nil {
+		return nil, s.listError(ctx, "listInboxItems", err)
+	}
+	res := gen.ListInboxItems200JSONResponse{Items: make([]gen.InboxItem, len(items))}
+	for i := range items {
+		res.Items[i] = inboxItemOf(&items[i])
+	}
+	if more {
+		last := items[len(items)-1]
+		next, err := EncodeCursor(inboxPosition{CreatedAt: last.CreatedAt, ID: last.ID})
+		if err != nil {
+			return nil, err
+		}
+		res.NextCursor = &next
+	}
+	return res, nil
 }
 
 // DismissInboxItem takes a notice out of the caller's own inbox (P1-04,
 // step 10).
-func (Server) DismissInboxItem(context.Context, gen.DismissInboxItemRequestObject) (gen.DismissInboxItemResponseObject, error) {
-	return nil, notBuilt()
+func (s Server) DismissInboxItem(ctx context.Context, request gen.DismissInboxItemRequestObject) (gen.DismissInboxItemResponseObject, error) {
+	p, err := s.inventoryCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.inventory.Dismiss(ctx, *p, request.Id); err != nil {
+		return nil, inventoryError(err)
+	}
+	return gen.DismissInboxItem204Response{}, nil
+}
+
+// inboxItemOf is how the API shows an item of the inbox: its subject and
+// its agent by ID only.
+func inboxItemOf(i *inventory.InboxItem) gen.InboxItem {
+	out := gen.InboxItem{
+		Id: i.ID, Kind: i.Kind, SubjectType: i.SubjectType, SubjectId: i.SubjectID, AgentId: i.AgentID,
+		CreatedAt: i.CreatedAt, Dismissible: &i.Dismissible,
+	}
+	if i.Role != "" {
+		role := gen.InboxItemRole(i.Role)
+		out.Role = &role
+	}
+	return out
 }
 
 // beforeOf reads the position of a cursor of a list that goes newest first.

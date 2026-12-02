@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -109,7 +110,6 @@ func ifMatch(etag string) http.Header { return http.Header{"If-Match": []string{
 // unbuilt lists the operations of plans P1-04 and P1-16 whose server side is
 // not built yet. The pull request that builds one removes it from here.
 var unbuilt = []string{
-	"listInboxItems", "dismissInboxItem",
 	// P1-16: the catalog's blocks and usage rules.
 	"listCatalogBlocks", "issueCatalogBlock", "getCatalogBlock",
 	"requestCatalogUnblock", "approveCatalogUnblock", "declineCatalogUnblock", "compileUsageRules",
@@ -769,5 +769,108 @@ func TestInstancesAndCoverageThroughTheAPI(t *testing.T) {
 	if res = send(http.MethodGet, "/agents", olivia, "", nil); res.status != http.StatusOK || json.Unmarshal(res.body, &agents) != nil ||
 		len(agents.Agents) != 1 || agents.Agents[0].Coverage != gen.C1 {
 		t.Errorf("listAgents: %d %s", res.status, res.body)
+	}
+}
+
+// The inbox through the API: the items of the caller's inbox, newest first,
+// a page at a time, with the members of InboxItem only; the dismissal of a
+// notice from the caller's own inbox, again without change; and each
+// refusal's problem: work, someone else's item, a break-glass session, a
+// token without identity.me.read and a bad cursor.
+func TestTheInboxThroughTheAPI(t *testing.T) {
+	opts, _ := inventoryStore(t, map[string]string{olivia: "Olivia Owner", alex: "Alex Advisory"})
+	send := sender(Handler(opts))
+	as := func(p auth.Principal) func(method, path, as, body string, header http.Header) result {
+		o := opts
+		o.Authenticator = fixedAuthenticator{p: p}
+		return sender(Handler(o))
+	}
+	asAlex := as(auth.Principal{ID: alex, Kind: auth.Human, Name: "Alex Advisory", Roles: []string{"advisory"}})
+	res := send(http.MethodPost, "/use-cases", olivia, useCaseJSON, nil)
+	var uc gen.UseCase
+	if res.status != http.StatusCreated || json.Unmarshal(res.body, &uc) != nil {
+		t.Fatalf("createUseCase: %d %s", res.status, res.body)
+	}
+	res = send(http.MethodPost, "/agents", olivia, proposalJSON(uc.Id), nil)
+	var agent gen.Agent
+	if res.status != http.StatusCreated || json.Unmarshal(res.body, &agent) != nil {
+		t.Fatalf("proposeAgent: %d %s", res.status, res.body)
+	}
+	path := "/agents/" + agent.Id.String()
+	act := func(send func(method, path, as, body string, header http.Header) result, action string) {
+		t.Helper()
+		etag := ifMatch(send(http.MethodGet, path, olivia, "", nil).header.Get("ETag"))
+		if res := send(http.MethodPost, path+"/transitions", olivia, fmt.Sprintf(`{"action":%q,"comment":"Decided."}`, action), etag); res.status != http.StatusOK {
+			t.Fatalf("%s: %d %s", action, res.status, res.body)
+		}
+	}
+	inbox := func(send func(method, path, as, body string, header http.Header) result, query string) gen.InboxItemList {
+		t.Helper()
+		res := send(http.MethodGet, "/inbox"+query, olivia, "", nil)
+		var list gen.InboxItemList
+		if res.status != http.StatusOK || json.Unmarshal(res.body, &list) != nil {
+			t.Fatalf("listInboxItems: %d %s", res.status, res.body)
+		}
+		var raw struct {
+			Items []map[string]any `json:"items"`
+		}
+		if err := json.Unmarshal(res.body, &raw); err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range raw.Items {
+			for member := range item {
+				if !slices.Contains([]string{"id", "kind", "dismissible", "subjectType", "subjectId", "agentId", "role", "createdAt"}, member) {
+					t.Errorf("an item holds the member %s: %s", member, res.body)
+				}
+			}
+		}
+		return list
+	}
+
+	act(send, "submit")
+	list := inbox(asAlex, "")
+	if len(list.Items) != 1 || list.NextCursor != nil {
+		t.Fatalf("the advisory committee's inbox: %+v", list)
+	}
+	work := list.Items[0]
+	if work.Kind != "use_case_validation" || work.SubjectType != "agent" || work.SubjectId != agent.Id || work.AgentId == nil ||
+		*work.AgentId != agent.Id || work.Role == nil || *work.Role != gen.Advisory || work.Dismissible == nil || *work.Dismissible {
+		t.Errorf("the committee's item: %+v", work)
+	}
+	if list := inbox(send, ""); len(list.Items) != 0 {
+		t.Errorf("the owner's inbox holds the committee's item: %+v", list)
+	}
+	problemOf(t, asAlex(http.MethodPost, "/inbox/"+work.Id.String()+"/dismissal", "", "", nil), problem.Conflict)
+	problemOf(t, send(http.MethodPost, "/inbox/"+work.Id.String()+"/dismissal", olivia, "", nil), problem.NotFound)
+
+	// The committee asks for changes, then rejects the proposal submitted
+	// again: two notices for the owner, the newest first, a page at a time.
+	act(asAlex, "request_changes")
+	act(send, "submit")
+	act(asAlex, "reject")
+	first := inbox(send, "?limit=1")
+	if len(first.Items) != 1 || first.Items[0].Kind != "agent_rejected" || first.Items[0].Role != nil ||
+		first.Items[0].Dismissible == nil || !*first.Items[0].Dismissible || first.NextCursor == nil {
+		t.Fatalf("the owner's first page: %+v", first)
+	}
+	second := inbox(send, "?limit=1&cursor="+*first.NextCursor)
+	if len(second.Items) != 1 || second.Items[0].Kind != "agent_changes_requested" || second.NextCursor != nil {
+		t.Fatalf("the owner's second page: %+v", second)
+	}
+	problemOf(t, send(http.MethodGet, "/inbox?cursor=lost", olivia, "", nil), problem.InvalidCursor)
+
+	notice := "/inbox/" + first.Items[0].Id.String() + "/dismissal"
+	problemOf(t, asAlex(http.MethodPost, notice, "", "", nil), problem.NotFound)
+	problemOf(t, send(http.MethodPost, notice, "breakglass", "", nil), problem.Forbidden)
+	token := as(auth.Principal{ID: olivia, Kind: auth.Human, Name: "Olivia Owner", Roles: []string{"owner"}, Scopes: []string{"inventory.view"}})
+	problemOf(t, token(http.MethodPost, notice, "", "", nil), problem.Forbidden)
+	problemOf(t, token(http.MethodGet, "/inbox", "", "", nil), problem.Forbidden)
+	for range 2 {
+		if res := send(http.MethodPost, notice, olivia, "", nil); res.status != http.StatusNoContent || len(res.body) != 0 {
+			t.Fatalf("dismissInboxItem: %d %s", res.status, res.body)
+		}
+	}
+	if list := inbox(send, ""); len(list.Items) != 1 || list.Items[0].Kind != "agent_changes_requested" {
+		t.Errorf("the owner's inbox after the dismissal: %+v", list)
 	}
 }
