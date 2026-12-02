@@ -11,7 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/J466Y/WhiteTower/test/conformance/canonical"
+	"github.com/J466Y/WhiteTower/internal/platform/canonical"
 )
 
 // ErrInvalidArgument is the error of a call's arguments that EP-19 denies with

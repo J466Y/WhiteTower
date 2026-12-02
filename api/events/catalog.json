@@ -436,6 +436,16 @@
       "example": "examples/whitetower.catalog.declined.v1.json"
     },
     {
+      "type": "whitetower.catalog.redacted.v1",
+      "summary": "The core applied the deployment's changed redaction rules again to the references the catalog holds: an entry whose reference changed keeps its status, and entries that became one were merged into a discovered entry, enabled for no agent (CORE-11). They are named by key and by the SHA-256 of their references, before and after.",
+      "emitters": [
+        "core"
+      ],
+      "subject": "none",
+      "schema": "schemas/whitetower.catalog.redacted.v1.json",
+      "example": "examples/whitetower.catalog.redacted.v1.json"
+    },
+    {
       "type": "whitetower.tooling.requested.v1",
       "summary": "A person asked, with a reason, that a tool, a model or an MCP server's approved tools be enabled for an agent, which a person with no part in the agent decides (RFC-0002, section 10). The entry is named by key and by the SHA-256 of its reference.",
       "emitters": [

@@ -74,7 +74,7 @@ func toolingAPI(t *testing.T) *toolingFixture {
 		DB: pool, Clock: clk, Writer: audit.NewWriter(eventCatalog, clk), Policies: catalog.NoPolicies{}, Authorizer: authz.NewAuthorizer(),
 		Agents: inventory.New(inventory.Options{DB: pool, Clock: clk, HaltCoverage: inventory.NoHaltCoverage{}}),
 	})
-	if _, err := cat.RecordReport(ctx, catalog.ReportCaller{Instance: uuid.New(), Agents: []uuid.UUID{agent}}, catalog.Report{
+	if _, err := cat.RecordReport(ctx, catalog.ReportCaller{Instance: registeredInstance(t, pool, creator), Agents: []uuid.UUID{agent}}, catalog.Report{
 		Agent: agent,
 		Tools: []catalog.ReportedTool{{Kind: "builtin", Origin: "provider", Provider: "openai", Type: "web_search", Name: "web_search"}},
 		Models: []catalog.ReportedModel{
@@ -334,7 +334,8 @@ func TestDeclaringAgentToolingThroughTheAPI(t *testing.T) {
 		t.Fatalf("%v %d %s", err, declared.StatusCode(), declared.Body)
 	}
 	if d := declared.JSON200; declared.HTTPResponse.Header.Get("ETag") != `"1"` || d.DeclaredBy == nil || d.DeclaredBy.Id.String() != owen.ID ||
-		d.DeclaredAt == nil || len(d.Servers) != 1 || d.Servers[0].Name == nil || *d.Servers[0].Name != "github" || d.Servers[0].DisplayForm != nil ||
+		d.DeclaredAt == nil || len(d.Servers) != 1 || d.Servers[0].Name == nil || *d.Servers[0].Name != "github" ||
+		d.Servers[0].DisplayForm == nil || *d.Servers[0].DisplayForm != "https://api.githubcopilot.com/mcp/" ||
 		len(d.Tools) != 1 || d.Tools[0].Server == nil || *d.Tools[0].Server != 0 || len(d.Models) != 1 {
 		t.Fatalf("the declaration %s, ETag %s", declared.Body, declared.HTTPResponse.Header.Get("ETag"))
 	}
@@ -392,14 +393,16 @@ func TestAnAgentsToolingThroughTheAPI(t *testing.T) {
 		t.Fatalf("the agent's tooling %+v", entries)
 	}
 	if web := entries[0]; web.Key != "provider.openai/web_search" || !web.Enabled || web.EnabledAt == nil || web.RequestId == nil ||
-		*web.RequestId != requested.JSON201.Id || web.Declared || web.Blocked || len(web.Observations) != 0 || web.Status != apiclient.CatalogStatusApproved {
-		t.Fatalf("the enabled tool %+v", web)
+		*web.RequestId != requested.JSON201.Id || web.Declared || web.Blocked || web.Status != apiclient.CatalogStatusApproved ||
+		len(web.Observations) != 1 || web.Observations[0].Source != apiclient.Report || !web.Observations[0].Current {
+		t.Fatalf("the enabled and reported tool %+v", web)
 	}
+	// The model is reported, and declared.
 	gpt := entries[1]
-	if gpt.Key != "openai/gpt-4o" || gpt.Enabled || !gpt.Declared || len(gpt.Observations) != 1 {
+	if gpt.Key != "openai/gpt-4o" || gpt.Enabled || !gpt.Declared || len(gpt.Observations) != 2 || gpt.Observations[0].Source != apiclient.Report {
 		t.Fatalf("the declared model %+v", gpt)
 	}
-	if o := gpt.Observations[0]; o.Source != apiclient.Declaration || o.DeclaredBy == nil ||
+	if o := gpt.Observations[1]; o.Source != apiclient.Declaration || o.DeclaredBy == nil ||
 		o.DeclaredBy.Id.String() != owen.ID || o.InstanceId != nil || o.Origin != nil || !o.Current {
 		t.Fatalf("the model's declaration %+v", o)
 	}

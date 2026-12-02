@@ -18,6 +18,7 @@ import (
 	"github.com/J466Y/WhiteTower/internal/inventory"
 	"github.com/J466Y/WhiteTower/internal/platform/auth"
 	"github.com/J466Y/WhiteTower/internal/platform/db"
+	"github.com/J466Y/WhiteTower/internal/tooling"
 )
 
 // Declared tooling (plan P1-16, step 3; CAT-08; RFC-0002, section 10). The
@@ -84,20 +85,23 @@ func (c *Catalog) DeclaredTooling(ctx context.Context, agent uuid.UUID) (*Declar
 // DeclareTooling replaces the tooling declared for an agent below coverage C2
 // (CAT-08), if it is still at the version the caller read, and returns the
 // new declaration. Only a person declares: the agent's owners for their
-// agents, and operators for any. What the catalog lacks becomes a discovered
-// entry, which waits for review; the change of what is declared is recorded in
-// tooling.observed events, which name the entries new to the catalog (the
-// reviewer's decision 11 of 2026-11-30). A declaration whose new entries
-// would leave more waiting for review than the agent's bound allows is
-// refused, and records nothing (DC-10). A declaration that changes nothing
-// keeps its version.
+// agents, and operators for any. The declaration is stored as the core
+// redacts it, with the deployment's redaction rules, as a report is. What the
+// catalog lacks becomes a discovered entry, which waits for review; the
+// change of what is declared is recorded in tooling.observed events, which
+// name the entries new to the catalog (the reviewer's decision 11 of
+// 2026-11-30). A declaration whose new entries would leave more waiting for
+// review than the agent's bound allows is refused, and records nothing
+// (DC-10). A declaration that changes nothing keeps its version. Its
+// transaction follows the order of the catalog's writers that
+// lockAgentWrites describes.
 func (c *Catalog) DeclareTooling(ctx context.Context, caller auth.Principal, agent uuid.UUID, version int64, d Declaration) (*Declaration, error) {
 	actor, err := personOf(caller, "only a person declares the tooling of an agent")
 	if err != nil {
 		return nil, err
 	}
-	report := d.report(agent)
-	if err := report.validate(); err != nil {
+	unredacted := d.report(agent)
+	if err := unredacted.validate(); err != nil {
 		return nil, err
 	}
 	q := catalogdb.New(c.db)
@@ -120,7 +124,16 @@ func (c *Catalog) DeclareTooling(ctx context.Context, caller auth.Principal, age
 	if level != inventory.C0 && level != inventory.C1 {
 		return nil, refuse(Conflict, "the agent is at coverage %s: its enforcement points report its tooling, and only an agent below C2 has its tooling declared", level)
 	}
-	doc, err := json.Marshal(d.document())
+	rules, err := readRedactionRules(ctx, q, false)
+	if err != nil {
+		return nil, err
+	}
+	redacted, err := d.redact(rules.Rules)
+	if err != nil {
+		return nil, err
+	}
+	report := redacted.report(agent)
+	doc, err := json.Marshal(redacted)
 	if err != nil {
 		return nil, fmt.Errorf("encoding the declaration: %w", err)
 	}
@@ -155,6 +168,19 @@ func (c *Catalog) DeclareTooling(ctx context.Context, caller auth.Principal, age
 	err = c.db.InTx(ctx, func(ctx context.Context, tx *db.Tx) error {
 		q := catalogdb.New(tx)
 		now := c.clk.Now().UTC()
+		locked, err := readRedactionRules(ctx, q, true)
+		if err != nil {
+			return err
+		}
+		report, doc := report, doc
+		if locked.version != rules.version {
+			if report, doc, err = d.redactedWith(agent, locked.Rules); err != nil {
+				return err
+			}
+		}
+		if err := lockAgentWrites(ctx, q, agent); err != nil {
+			return err
+		}
 		if err := replaceDeclaration(ctx, q, agent, version, actor, doc, now); err != nil {
 			return err
 		}
@@ -162,7 +188,7 @@ func (c *Catalog) DeclareTooling(ctx context.Context, caller auth.Principal, age
 		if err != nil {
 			return fmt.Errorf("reading the agent's declared entries: %w", err)
 		}
-		r, err := record(ctx, q, report, now)
+		r, err := record(ctx, q, report, now, nil, false)
 		if err != nil {
 			return err
 		}
@@ -177,16 +203,39 @@ func (c *Catalog) DeclareTooling(ctx context.Context, caller auth.Principal, age
 		if err := observeDeclared(ctx, q, agent, actor, r.named, now); err != nil {
 			return err
 		}
-		changes, err := declaredChanges(ctx, q, previous, r.named)
+		held := make([]heldEntry, len(previous))
+		for i, p := range previous {
+			held[i] = heldEntry{p.ServerID, p.ToolID, p.ModelID}
+		}
+		changes, err := changesOf(ctx, q, held, r.named)
 		if err != nil {
 			return err
 		}
-		return c.recordObserved(ctx, tx, agent, version+1, caller, changes)
+		// A declaration that changes only its text records one event with
+		// both lists empty, since it changes state.
+		if len(changes) == 0 {
+			changes = []change{}
+		}
+		return c.recordObserved(ctx, tx, agent, map[string]any{"declaration_version": version + 1, "actor": toolingActor(caller)}, changes)
 	})
 	if err != nil {
 		return nil, err
 	}
 	return declarationOf(ctx, catalogdb.New(c.db), agent)
+}
+
+// redactedWith returns the declaration redacted with the rules given, as a
+// report about the agent and as the database stores it.
+func (d *Declaration) redactedWith(agent uuid.UUID, rules tooling.Rules) (Report, []byte, error) {
+	redacted, err := d.redact(rules)
+	if err != nil {
+		return Report{}, nil, err
+	}
+	doc, err := json.Marshal(redacted)
+	if err != nil {
+		return Report{}, nil, fmt.Errorf("encoding the declaration: %w", err)
+	}
+	return redacted.report(agent), doc, nil
 }
 
 // report returns the declaration as a report about the agent, which a
@@ -310,12 +359,12 @@ type change struct {
 	removed bool
 }
 
-// declaredChanges returns what the new declaration adds to what was declared
-// before, in its order, and what it removes, by kind and key.
-func declaredChanges(ctx context.Context, q *catalogdb.Queries, previous []catalogdb.DeclaredEntriesRow, named []namedEntry) ([]change, error) {
+// changesOf returns what a source's new report or declaration adds to what it
+// held before, in its order, and what it removes, by kind and key.
+func changesOf(ctx context.Context, q *catalogdb.Queries, previous []heldEntry, named []namedEntry) ([]change, error) {
 	before := map[uuid.UUID]bool{}
 	for _, p := range previous {
-		before[*firstID(p.ServerID, p.ToolID, p.ModelID)] = true
+		before[p.id()] = true
 	}
 	now := map[uuid.UUID]bool{}
 	var changes []change
@@ -328,13 +377,13 @@ func declaredChanges(ctx context.Context, q *catalogdb.Queries, previous []catal
 	var servers, tools, models []uuid.UUID
 	for _, p := range previous {
 		switch {
-		case now[*firstID(p.ServerID, p.ToolID, p.ModelID)]:
-		case p.ServerID != nil:
-			servers = append(servers, *p.ServerID)
-		case p.ToolID != nil:
-			tools = append(tools, *p.ToolID)
+		case now[p.id()]:
+		case p.server != nil:
+			servers = append(servers, *p.server)
+		case p.tool != nil:
+			tools = append(tools, *p.tool)
 		default:
-			models = append(models, *p.ModelID)
+			models = append(models, *p.model)
 		}
 	}
 	if len(servers) > 0 {
@@ -356,16 +405,18 @@ func declaredChanges(ctx context.Context, q *catalogdb.Queries, previous []catal
 	return changes, nil
 }
 
-// recordObserved records a new version of the agent's declaration, by the
-// person who declared it, with the entries that it adds and removes, in as
-// many tooling.observed events as eventChunks makes; one event when it
-// changes no entry.
-func (c *Catalog) recordObserved(ctx context.Context, tx *db.Tx, agent uuid.UUID, version int64, caller auth.Principal, changes []change) error {
+// recordObserved records a change of what a source holds for the agent, with
+// the entries that it adds and removes, in as many tooling.observed events as
+// eventChunks makes, each with the members of its source given: the
+// reporting instance and the system, or the declaration's version and the
+// person who declared it. Changes that are empty but not nil record one
+// event with both lists empty.
+func (c *Catalog) recordObserved(ctx context.Context, tx *db.Tx, agent uuid.UUID, source map[string]any, changes []change) error {
 	chunks, err := eventChunks(changes)
 	if err != nil {
 		return err
 	}
-	if len(chunks) == 0 {
+	if len(chunks) == 0 && changes != nil {
 		chunks = [][]change{nil}
 	}
 	for _, chunk := range chunks {
@@ -377,10 +428,12 @@ func (c *Catalog) recordObserved(ctx context.Context, tx *db.Tx, agent uuid.UUID
 				added = append(added, ch.observedEntry)
 			}
 		}
-		if err := c.writer.Record(ctx, tx, audit.Event{Type: "whitetower.tooling.observed.v1", Subject: agent.String(), Data: map[string]any{
-			"declaration_version": version, "added": added, "removed": removed, "actor": toolingActor(caller),
-		}}); err != nil {
-			return fmt.Errorf("recording the declared tooling: %w", err)
+		data := map[string]any{"added": added, "removed": removed}
+		for k, v := range source {
+			data[k] = v
+		}
+		if err := c.writer.Record(ctx, tx, audit.Event{Type: "whitetower.tooling.observed.v1", Subject: agent.String(), Data: data}); err != nil {
+			return fmt.Errorf("recording the tooling observed: %w", err)
 		}
 	}
 	return nil

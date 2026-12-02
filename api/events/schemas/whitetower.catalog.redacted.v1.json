@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Catalog entries redacted again",
+  "description": "The core applied the deployment's redaction rules again to the references the catalog holds, after the rules changed (CORE-11; plan P1-16, step 4). An entry whose reference changed keeps its status. Entries that became one were merged into a discovered entry, enabled for no agent, so that a merge never approves or enables anything; a merged entry stays as history, and its key stays reserved. Entries are named by their keys and the SHA-256 of their references, before and after, never by a reference in clear (NFR-20, CORE-11). The system is the actor. An event lists at most 100 entries: a change that touches more records several.",
+  "type": "object",
+  "required": [
+    "rules_version",
+    "entries",
+    "actor"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "rules_version": {
+      "description": "The version of the setting catalog.redaction_rules that the core applied.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "entries": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "items": {
+        "$ref": "#/$defs/entry"
+      }
+    },
+    "actor": {
+      "description": "The system.",
+      "$ref": "common.schema.json#/$defs/actor",
+      "properties": {
+        "type": {
+          "const": "system"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "required": [
+        "type",
+        "key",
+        "reference_sha256"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": [
+            "server",
+            "tool",
+            "model"
+          ]
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "reference_sha256": {
+          "description": "The SHA-256 of the UTF-8 bytes of the string form of the entry's reference, as the rules leave it (contracts, section 4.10).",
+          "$ref": "common.schema.json#/$defs/sha256"
+        },
+        "previous_reference_sha256": {
+          "description": "The SHA-256 of the string form of the entry's reference before the rules were applied again, when they changed it.",
+          "$ref": "common.schema.json#/$defs/sha256"
+        },
+        "merged_into": {
+          "description": "The key of the entry that this one was merged into.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "discovered": {
+          "description": "A merge made the entry, a discovered entry that waits for review, from entries that were all approved.",
+          "const": true
+        }
+      }
+    }
+  }
+}

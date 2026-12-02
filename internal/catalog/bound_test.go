@@ -122,14 +122,20 @@ func TestTheBoundIsCountedAgainUnderTheDeclarationsLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The declaration counts four tools within the bound, then waits for the
-	// declaration's lock, while a report brings another tool of the agent.
+	// declaration's lock, while another tool of the agent comes to wait for
+	// review. A report would wait for the agent's lock, which the declaration
+	// holds by then, so the tool is added as a change that committed between
+	// the count and the lock would add it.
 	done := make(chan error, 1)
 	go func() {
 		_, err := f.cat.DeclareTooling(ctx, olivia, f.agent, 1, withExtra(declaration()))
 		done <- err
 	}()
 	f.awaitLockWait(t)
-	f.record(t, f.agent, catalog.Report{Tools: []catalog.ReportedTool{{Kind: "function", Origin: "agent", Name: "reported"}}})
+	if err := f.exec(t, `INSERT INTO whitetower.catalog_tools (id, key, kind, name, agent_id, first_agent_id, first_seen_at, last_seen_at)
+		VALUES (gen_random_uuid(), 'agent/reported', 'function', 'reported', $1, $1, now(), now())`, f.agent); err != nil {
+		t.Fatal(err)
+	}
 	if err := holder.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}

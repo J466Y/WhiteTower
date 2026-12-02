@@ -28,6 +28,8 @@ type WhitetowerCatalogModel struct {
 	DeclinedBy    *uuid.UUID
 	DeclinedAt    *time.Time
 	DeclineReason *string
+	MergedInto    *uuid.UUID
+	MergedAt      *time.Time
 }
 
 type WhitetowerCatalogServer struct {
@@ -49,6 +51,8 @@ type WhitetowerCatalogServer struct {
 	DeclinedBy       *uuid.UUID
 	DeclinedAt       *time.Time
 	DeclineReason    *string
+	MergedInto       *uuid.UUID
+	MergedAt         *time.Time
 }
 
 type WhitetowerCatalogTool struct {
@@ -74,6 +78,8 @@ type WhitetowerCatalogTool struct {
 	ReadOnly         *bool
 	Destructive      *bool
 	OpenWorld        *bool
+	MergedInto       *uuid.UUID
+	MergedAt         *time.Time
 }
 
 type WhitetowerCatalogToolArgument struct {

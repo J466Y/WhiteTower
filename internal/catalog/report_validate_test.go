@@ -5,9 +5,19 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/J466Y/WhiteTower/internal/platform/clock/clocktest"
+	"github.com/J466Y/WhiteTower/internal/platform/ratelimit"
 )
+
+// unlimited returns a catalog without a database, whose rate limit lets
+// every report through, for the checks made before anything is read.
+func unlimited() *Catalog {
+	return New(Options{Clock: clocktest.New(time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)), ReportLimiter: ratelimit.New(1e6, 1e6)})
+}
 
 // validReport returns a report that holds every kind of entry.
 func validReport(agent uuid.UUID) Report {
@@ -111,7 +121,7 @@ func TestAMalformedReportIsRefusedAsAWholeBeforeAnythingIsRead(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			r := validReport(agent)
 			tt.edit(&r)
-			_, err := New(Options{}).RecordReport(context.Background(), ReportCaller{Agents: []uuid.UUID{agent}}, r)
+			_, err := unlimited().RecordReport(context.Background(), ReportCaller{Agents: []uuid.UUID{agent}}, r)
 			var refusal *Refusal
 			if !errors.As(err, &refusal) || refusal.Kind != Invalid || !strings.Contains(refusal.Detail, tt.detail) {
 				t.Fatalf("got %v, want a refusal that names %q", err, tt.detail)
@@ -125,7 +135,7 @@ func TestAMalformedReportIsRefusedAsAWholeBeforeAnythingIsRead(t *testing.T) {
 func TestAReportAboutAnAgentOutsideTheScopeIsRefusedFirst(t *testing.T) {
 	r := validReport(uuid.New())
 	r.Tools = append(r.Tools, ReportedTool{Kind: "bogus"})
-	_, err := New(Options{}).RecordReport(context.Background(), ReportCaller{Instance: uuid.New(), Agents: []uuid.UUID{uuid.New()}}, r)
+	_, err := unlimited().RecordReport(context.Background(), ReportCaller{Instance: uuid.New(), Agents: []uuid.UUID{uuid.New()}}, r)
 	var refusal *Refusal
 	if !errors.As(err, &refusal) || refusal.Kind != Forbidden {
 		t.Fatalf("got %v, want forbidden", err)

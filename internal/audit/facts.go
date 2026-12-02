@@ -77,11 +77,13 @@ var rules = map[string]rule{
 	"whitetower.service_account.created.v1":  {actor: "actor", fixed: "success"},
 	"whitetower.access.revoked_all.v1":       {actor: "actor", fixed: "success", reason: "reason"},
 	// The catalog of MCP servers, tools and models (plan P1-16): what a
-	// report brings has the system as its actor, and a review the reviewer.
+	// report brings, and what the redaction rules change, has the system as
+	// its actor, and a review the reviewer.
 	"whitetower.catalog.discovered.v1":         {actor: "actor"},
 	"whitetower.catalog.definition_changed.v1": {actor: "actor"},
 	"whitetower.catalog.approved.v1":           {actor: "actor"},
 	"whitetower.catalog.declined.v1":           {actor: "actor", reason: "reason"},
+	"whitetower.catalog.redacted.v1":           {actor: "actor"},
 	// Agents' tooling (plan P1-16): the person who requested, decided,
 	// disabled or declared.
 	"whitetower.tooling.requested.v1":        {actor: "actor", reason: "reason"},

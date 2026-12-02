@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/J466Y/WhiteTower/test/conformance/canonical"
+	"github.com/J466Y/WhiteTower/internal/platform/canonical"
 )
 
 // Rules are the deployment's redaction rules, which the catalog file carries

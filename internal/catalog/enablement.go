@@ -510,9 +510,9 @@ func live(state string) error {
 }
 
 // requestable reads the entry that a new request names, and refuses one that
-// does not exist, that is not approved, that is another agent's own tool, or
-// that is enabled for the agent already, as every approved tool of a server
-// is. It returns the entry, as the request's event names it, and for a
+// does not exist, that is merged or not approved, that is another agent's own
+// tool, or that is enabled for the agent already, as every approved tool of a
+// server is. It returns the entry, as the request's event names it, and for a
 // server its approved tools.
 func requestable(ctx context.Context, q *catalogdb.Queries, agent uuid.UUID, entry EntrySelector) (eventEntry, []uuid.UUID, error) {
 	var toolIDs, modelIDs []uuid.UUID
@@ -525,6 +525,9 @@ func requestable(ctx context.Context, q *catalogdb.Queries, agent uuid.UUID, ent
 		}
 		if err != nil {
 			return eventEntry{}, nil, fmt.Errorf("reading the server: %w", err)
+		}
+		if s.MergedInto != nil {
+			return eventEntry{}, nil, mergedEntry("server")
 		}
 		if s.Status != "approved" {
 			return eventEntry{}, nil, refuse(Conflict, "only an approved entry of the catalog is enabled")
@@ -575,6 +578,9 @@ func requestable(ctx context.Context, q *catalogdb.Queries, agent uuid.UUID, ent
 		}
 		modelIDs, named = []uuid.UUID{entry.ID}, eventEntry{Type: "model", Key: models[0].Key, ReferenceSHA256: sha256Hex(ref)}
 	}
+	if err := noneMerged(ctx, q, toolIDs, modelIDs); err != nil {
+		return eventEntry{}, nil, err
+	}
 	enabled, err := q.EnabledFor(ctx, catalogdb.EnabledForParams{AgentID: agent, ToolIds: toolIDs, ModelIds: modelIDs})
 	if err != nil {
 		return eventEntry{}, nil, fmt.Errorf("reading what is enabled for the agent: %w", err)
@@ -586,6 +592,20 @@ func requestable(ctx context.Context, q *catalogdb.Queries, agent uuid.UUID, ent
 		toolIDs = nil
 	}
 	return named, toolIDs, nil
+}
+
+// noneMerged refuses a request, or its approval, that names a merged tool or
+// model, or a tool of a merged server, which the database refuses to enable
+// too.
+func noneMerged(ctx context.Context, q *catalogdb.Queries, toolIDs, modelIDs []uuid.UUID) error {
+	merged, err := q.AnyMerged(ctx, catalogdb.AnyMergedParams{ToolIds: nonNil(toolIDs), ModelIds: nonNil(modelIDs)})
+	if err != nil {
+		return fmt.Errorf("reading whether the entries are merged: %w", err)
+	}
+	if merged {
+		return mergedEntry("entry")
+	}
+	return nil
 }
 
 // requestOf reads one of the agent's requests, without a lock.
@@ -620,9 +640,9 @@ type enablement struct {
 }
 
 // enabling reads what an approval of the request would enable. It refuses
-// the approval when an entry that the request names was disabled for the
-// agent after the request was made, which asks again, and when everything it
-// names is enabled already.
+// the approval when an entry that the request names was merged since, or was
+// disabled for the agent after the request was made, which asks again, and
+// when everything it names is enabled already.
 func enabling(ctx context.Context, q *catalogdb.Queries, r catalogdb.WhitetowerToolingRequest) (*enablement, error) {
 	var toolIDs, modelIDs []uuid.UUID
 	switch {
@@ -635,6 +655,9 @@ func enabling(ctx context.Context, q *catalogdb.Queries, r catalogdb.WhitetowerT
 		if toolIDs, err = q.RequestTools(ctx, r.ID); err != nil {
 			return nil, fmt.Errorf("reading the tools of the request: %w", err)
 		}
+	}
+	if err := noneMerged(ctx, q, toolIDs, modelIDs); err != nil {
+		return nil, err
 	}
 	disabled, err := q.DisabledSince(ctx, catalogdb.DisabledSinceParams{AgentID: r.AgentID, Since: r.RequestedAt, ToolIds: toolIDs, ModelIds: modelIDs})
 	if err != nil {

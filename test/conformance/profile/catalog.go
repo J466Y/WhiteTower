@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"slices"
 
-	"github.com/J466Y/WhiteTower/test/conformance/tooling"
+	"github.com/J466Y/WhiteTower/internal/tooling"
 )
 
 // The reasons of the catalog check (section 6.9).

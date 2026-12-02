@@ -2581,7 +2581,11 @@ export interface components {
             announcedName?: string;
             /** @description The version the server announces. */
             announcedVersion?: string;
-            /** @description The server's URL or command line, redacted. */
+            /**
+             * @description The server's URL or command line, as the core derives it from the
+             *     redacted reference: the URL, or the command line's arguments
+             *     joined with spaces.
+             */
             displayForm?: string;
             status: components["schemas"]["CatalogStatus"];
             /** @description Whether an active block covers the server; a block never changes its status. */
@@ -3025,13 +3029,24 @@ export interface components {
             requests: components["schemas"]["ToolingRequest"][];
             nextCursor?: string | null;
         };
-        /** @description A declared MCP server, as a report carries one; the server checks the limits in UTF-8 bytes. */
+        /**
+         * @description A declared MCP server, as a report carries one; the server checks the
+         *     limits in UTF-8 bytes. The core stores it as it redacts a report:
+         *     its URL normalized, EP-14 and the deployment's redaction rules
+         *     applied, and its display form derived from the reference that
+         *     remains (CORE-11).
+         */
         DeclaredServer: {
             reference: string;
             /** @enum {string} */
             transport: "stdio" | "http";
             name?: string;
             version?: string;
+            /**
+             * @description The core replaces it with the form it derives from the redacted
+             *     reference: the URL, or the command line's arguments joined with
+             *     spaces, since free text cannot be redacted reliably.
+             */
             displayForm?: string;
         };
         /**

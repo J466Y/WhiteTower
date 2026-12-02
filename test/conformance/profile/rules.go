@@ -13,8 +13,8 @@ import (
 
 	"github.com/cedar-policy/cedar-go"
 
-	"github.com/J466Y/WhiteTower/test/conformance/canonical"
-	"github.com/J466Y/WhiteTower/test/conformance/tooling"
+	"github.com/J466Y/WhiteTower/internal/platform/canonical"
+	"github.com/J466Y/WhiteTower/internal/tooling"
 )
 
 // ErrUsageRule is the error of a usage rule that the generator refuses, and

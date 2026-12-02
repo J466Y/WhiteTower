@@ -6,8 +6,9 @@
 SELECT lifecycle_state FROM whitetower.agents WHERE id = $1;
 
 -- name: ApprovedToolsOfServer :many
--- The approved tools of an MCP server, in the order of their IDs.
-SELECT * FROM whitetower.catalog_tools WHERE server_id = $1 AND status = 'approved' ORDER BY id;
+-- The approved tools of an MCP server that are not merged, in the order of
+-- their IDs.
+SELECT * FROM whitetower.catalog_tools WHERE server_id = $1 AND status = 'approved' AND merged_into IS NULL ORDER BY id;
 
 -- name: EnabledFor :many
 -- Which of these tools and models are enabled for the agent.
@@ -153,21 +154,23 @@ ON CONFLICT (subject_type, subject_id) WHERE kind = 'catalog_review' AND resolve
 -- entries of which nothing waits for review any more: neither the entry,
 -- discovered and not declined, nor a reported definition or digest that
 -- differs from the pinned one and that no reviewer approved or declined.
+-- Nothing of a merged entry waits.
 UPDATE whitetower.inbox_items i SET resolved_at = sqlc.arg(resolved_at)
 WHERE i.kind = 'catalog_review' AND i.resolved_at IS NULL AND i.subject_id = ANY(sqlc.arg(ids)::uuid[])
   AND NOT EXISTS (
     SELECT FROM whitetower.catalog_servers s
-    WHERE i.subject_type = 'catalog_server' AND s.id = i.subject_id AND s.status = 'discovered' AND s.declined_at IS NULL)
+    WHERE i.subject_type = 'catalog_server' AND s.id = i.subject_id AND s.status = 'discovered' AND s.declined_at IS NULL
+      AND s.merged_into IS NULL)
   AND NOT EXISTS (
     SELECT FROM whitetower.catalog_tools t
-    WHERE i.subject_type = 'catalog_tool' AND t.id = i.subject_id
+    WHERE i.subject_type = 'catalog_tool' AND t.id = i.subject_id AND t.merged_into IS NULL
       AND ((t.status = 'discovered' AND t.declined_at IS NULL) OR EXISTS (
         SELECT FROM whitetower.catalog_reported_definitions d
         WHERE d.tool_id = t.id AND d.approved_at IS NULL AND d.declined_at IS NULL
           AND d.definition_sha256 IS DISTINCT FROM t.definition_sha256)))
   AND NOT EXISTS (
     SELECT FROM whitetower.catalog_models m
-    WHERE i.subject_type = 'catalog_model' AND m.id = i.subject_id
+    WHERE i.subject_type = 'catalog_model' AND m.id = i.subject_id AND m.merged_into IS NULL
       AND ((m.status = 'discovered' AND m.declined_at IS NULL) OR EXISTS (
         SELECT FROM whitetower.catalog_reported_digests d
         WHERE d.model_id = m.id AND d.approved_at IS NULL AND d.declined_at IS NULL AND d.digest IS DISTINCT FROM m.digest)));
@@ -178,15 +181,27 @@ WHERE i.kind = 'catalog_review' AND i.resolved_at IS NULL AND i.subject_id = ANY
 -- The value of a setting, as JSON (domain model, section 5).
 SELECT value FROM whitetower.settings WHERE key = $1;
 
+-- name: Setting :one
+-- The value of a setting, as JSON, and its version.
+SELECT value, version FROM whitetower.settings WHERE key = $1;
+
+-- name: ShareSetting :one
+-- The value of a setting and its version, read FOR SHARE: a change of the
+-- setting waits for the transaction, which reads it only once any change
+-- under way has committed (P1-17, step 5).
+SELECT value, version FROM whitetower.settings WHERE key = $1 FOR SHARE;
+
 -- name: UnusedTooling :many
--- The tools and models enabled for the agent that it has used neither since
--- the time given nor since they were enabled, by kind and key.
+-- The tools and models enabled for the agent, and not merged, that it has
+-- used neither since the time given nor since they were enabled, by kind and
+-- key.
 SELECT (CASE WHEN a.tool_id IS NULL THEN 'model' ELSE 'tool' END)::text AS kind, coalesce(t.key, m.key)::text AS key,
   a.last_used_at
 FROM whitetower.agent_tooling a
 LEFT JOIN whitetower.catalog_tools t ON t.id = a.tool_id
 LEFT JOIN whitetower.catalog_models m ON m.id = a.model_id
 WHERE a.agent_id = sqlc.arg(agent_id) AND a.disabled_at IS NULL
+  AND coalesce(t.merged_into, m.merged_into) IS NULL
   AND coalesce(a.last_used_at, a.enabled_at) < sqlc.arg(since)::timestamptz
 ORDER BY 1, 2, a.id;
 
@@ -306,7 +321,8 @@ SELECT id, key, reference FROM whitetower.catalog_servers WHERE id = ANY(sqlc.ar
 -- A page of what is known of the agent's tooling, by kind (servers, tools,
 -- models) and key: the tools and models enabled for it, the servers of
 -- which one of its tools is, and what the latest report or declaration of a
--- source holds; with whether each is enabled and declared.
+-- source holds; with whether each is enabled and declared. Merged entries
+-- are left out.
 WITH entries AS (
   SELECT 1 AS rank, 'server' AS entry_type, o.server_id AS id FROM whitetower.tooling_observations o
   WHERE o.agent_id = sqlc.arg(agent_id) AND o.server_id IS NOT NULL AND o.ended_at IS NULL
@@ -327,7 +343,7 @@ WITH entries AS (
   WHERE a.agent_id = sqlc.arg(agent_id) AND a.model_id IS NOT NULL AND a.disabled_at IS NULL
 ), described AS (
   SELECT e.rank, e.entry_type, e.id, coalesce(s.key, t.key, m.key) AS key, coalesce(s.status, t.status, m.status) AS status,
-    a.enabled_at, a.request_id, a.last_used_at,
+    coalesce(s.merged_into, t.merged_into, m.merged_into) AS merged_into, a.enabled_at, a.request_id, a.last_used_at,
     (a.id IS NOT NULL OR (e.entry_type = 'server' AND EXISTS (
       SELECT FROM whitetower.agent_tooling sa JOIN whitetower.catalog_tools st ON st.id = sa.tool_id
       WHERE sa.agent_id = sqlc.arg(agent_id) AND sa.disabled_at IS NULL AND st.server_id = e.id))) AS enabled,
@@ -345,7 +361,8 @@ WITH entries AS (
 SELECT d.rank::int AS rank, d.entry_type::text AS entry_type, d.id::uuid AS id, d.key::text AS key, d.status::text AS status,
   d.enabled_at, d.request_id, d.last_used_at, d.enabled::boolean AS enabled, d.declared::boolean AS declared
 FROM described d
-WHERE (sqlc.narg(entry_type)::text IS NULL OR d.entry_type = sqlc.narg(entry_type)::text)
+WHERE d.merged_into IS NULL
+  AND (sqlc.narg(entry_type)::text IS NULL OR d.entry_type = sqlc.narg(entry_type)::text)
   AND (sqlc.narg(enabled)::boolean IS NULL OR d.enabled = sqlc.narg(enabled)::boolean)
   AND (sqlc.narg(after_rank)::int IS NULL
     OR (d.rank, d.key, d.id) > (sqlc.narg(after_rank)::int, sqlc.narg(after_key)::text, sqlc.narg(after_id)::uuid))
@@ -370,17 +387,74 @@ ORDER BY o.first_seen_at, o.id;
 -- the same that DeclinePendingFrom declines: its discovered entries that no
 -- reviewer declined, and the definitions and digests it reported that
 -- differ from their entry's pinned one and that no reviewer approved or
--- declined.
+-- declined. Nothing of a merged entry waits.
 SELECT
   (SELECT count(*) FROM whitetower.catalog_servers s
-   WHERE s.first_agent_id = sqlc.arg(agent_id) AND s.status = 'discovered' AND s.declined_at IS NULL)::bigint AS servers,
+   WHERE s.first_agent_id = sqlc.arg(agent_id) AND s.status = 'discovered' AND s.declined_at IS NULL
+     AND s.merged_into IS NULL)::bigint AS servers,
   (SELECT count(*) FROM whitetower.catalog_tools t
-   WHERE t.first_agent_id = sqlc.arg(agent_id) AND t.status = 'discovered' AND t.declined_at IS NULL)::bigint AS tools,
+   WHERE t.first_agent_id = sqlc.arg(agent_id) AND t.status = 'discovered' AND t.declined_at IS NULL
+     AND t.merged_into IS NULL)::bigint AS tools,
   (SELECT count(*) FROM whitetower.catalog_models m
-   WHERE m.first_agent_id = sqlc.arg(agent_id) AND m.status = 'discovered' AND m.declined_at IS NULL)::bigint AS models,
+   WHERE m.first_agent_id = sqlc.arg(agent_id) AND m.status = 'discovered' AND m.declined_at IS NULL
+     AND m.merged_into IS NULL)::bigint AS models,
   (SELECT count(*) FROM whitetower.catalog_reported_definitions d JOIN whitetower.catalog_tools t ON t.id = d.tool_id
    WHERE d.first_agent_id = sqlc.arg(agent_id) AND d.approved_at IS NULL AND d.declined_at IS NULL
-     AND d.definition_sha256 IS DISTINCT FROM t.definition_sha256)::bigint AS definitions,
+     AND d.definition_sha256 IS DISTINCT FROM t.definition_sha256 AND t.merged_into IS NULL)::bigint AS definitions,
   (SELECT count(*) FROM whitetower.catalog_reported_digests d JOIN whitetower.catalog_models m ON m.id = d.model_id
    WHERE d.first_agent_id = sqlc.arg(agent_id) AND d.approved_at IS NULL AND d.declined_at IS NULL
-     AND d.digest IS DISTINCT FROM m.digest)::bigint AS digests;
+     AND d.digest IS DISTINCT FROM m.digest AND m.merged_into IS NULL)::bigint AS digests;
+
+-- name: LockAgentWrites :exec
+-- Takes the transaction-level advisory lock that serializes, for one agent,
+-- what writes its entries waiting for review and its observations: reports
+-- and declarations. Its key is in the two-key form: a class of the
+-- catalog's, and a hash of the agent's ID.
+SELECT pg_advisory_xact_lock(sqlc.arg(class)::int, sqlc.arg(key)::int);
+
+-- Observations from reports (plan P1-16, step 4) ------------------------------------
+
+-- name: ReportedObservations :many
+-- What the instance's latest report holds for the agent: its current
+-- observations.
+SELECT server_id, tool_id, model_id, origin, definition_sha256, digest, last_seen_at
+FROM whitetower.tooling_observations
+WHERE agent_id = sqlc.arg(agent_id) AND instance_id = sqlc.arg(instance_id) AND ended_at IS NULL;
+
+-- name: ObserveReported :exec
+-- Records that the instance reports these entries for the agent, in the
+-- order given, with a tool's origin and definition and a model's digest, each
+-- empty when it has none: an entry it reported before keeps when it was
+-- first seen.
+INSERT INTO whitetower.tooling_observations (
+  id, agent_id, server_id, tool_id, model_id, instance_id, origin, definition_sha256, digest, first_seen_at, last_seen_at
+)
+SELECT o.id, sqlc.arg(agent_id)::uuid, CASE WHEN o.kind = 'server' THEN o.entry END,
+  CASE WHEN o.kind = 'tool' THEN o.entry END, CASE WHEN o.kind = 'model' THEN o.entry END,
+  sqlc.arg(instance_id)::uuid, NULLIF(o.origin, ''), NULLIF(o.definition, ''::bytea), NULLIF(o.digest, ''),
+  sqlc.arg(seen_at)::timestamptz, sqlc.arg(seen_at)::timestamptz
+FROM (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id, unnest(sqlc.arg(kinds)::text[]) AS kind,
+        unnest(sqlc.arg(entry_ids)::uuid[]) AS entry, unnest(sqlc.arg(origins)::text[]) AS origin,
+        unnest(sqlc.arg(definitions)::bytea[]) AS definition, unnest(sqlc.arg(digests)::text[]) AS digest) AS o
+ON CONFLICT (agent_id, server_id, tool_id, model_id, instance_id, declared_by)
+DO UPDATE SET origin = excluded.origin, definition_sha256 = excluded.definition_sha256, digest = excluded.digest,
+  last_seen_at = excluded.last_seen_at, ended_at = NULL;
+
+-- name: EndReportedObservations :exec
+-- Marks as no longer observed what the instance's new report for the agent
+-- leaves out.
+UPDATE whitetower.tooling_observations SET ended_at = sqlc.arg(ended_at)
+WHERE agent_id = sqlc.arg(agent_id) AND instance_id = sqlc.arg(instance_id) AND ended_at IS NULL
+  AND coalesce(server_id, tool_id, model_id) <> ALL(sqlc.arg(entry_ids)::uuid[]);
+
+-- Merged entries --------------------------------------------------------------------
+
+-- name: AnyMerged :one
+-- Whether one of these tools or models is merged, or is a tool of a merged
+-- server, whose tools the redaction job merges after it.
+SELECT (EXISTS (
+    SELECT FROM whitetower.catalog_tools t
+    LEFT JOIN whitetower.catalog_servers s ON s.id = t.server_id
+    WHERE t.id = ANY(sqlc.arg(tool_ids)::uuid[]) AND (t.merged_into IS NOT NULL OR s.merged_into IS NOT NULL))
+  OR EXISTS (
+    SELECT FROM whitetower.catalog_models m WHERE m.id = ANY(sqlc.arg(model_ids)::uuid[]) AND m.merged_into IS NOT NULL))::boolean;

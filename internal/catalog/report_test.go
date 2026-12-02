@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -25,6 +26,7 @@ import (
 	"github.com/J466Y/WhiteTower/internal/platform/clock/clocktest"
 	"github.com/J466Y/WhiteTower/internal/platform/db"
 	"github.com/J466Y/WhiteTower/internal/platform/db/dbtest"
+	"github.com/J466Y/WhiteTower/internal/platform/ratelimit"
 )
 
 var epoch = time.Date(2026, 11, 18, 9, 0, 0, 0, time.UTC)
@@ -41,6 +43,26 @@ type fixture struct {
 	other    uuid.UUID
 	caller   catalog.ReportCaller
 	adam     auth.Principal
+	// logs holds what the catalog logs, as JSON lines.
+	logs *syncBuffer
+}
+
+// syncBuffer is a buffer that a logger writes to while a test may read it.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 func setup(t *testing.T) *fixture {
@@ -52,14 +74,19 @@ func setup(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	clk := clocktest.New(epoch)
+	logs := &syncBuffer{}
 	opts := catalog.Options{
 		DB: pool, Clock: clk, Writer: audit.NewWriter(eventCatalog, clk), Policies: catalog.NoPolicies{}, Authorizer: authz.NewAuthorizer(),
 		Agents: inventory.New(inventory.Options{DB: pool, Clock: clk, HaltCoverage: inventory.NoHaltCoverage{}}),
+		Logger: slog.New(slog.NewJSONHandler(logs, nil)),
+		// The tests record reports one after another: the rate limit has
+		// tests of its own.
+		ReportLimiter: ratelimit.New(1e6, 1e6),
 	}
-	f := &fixture{database: database, pool: pool, clk: clk, opts: opts, cat: catalog.New(opts)}
+	f := &fixture{database: database, pool: pool, clk: clk, opts: opts, cat: catalog.New(opts), logs: logs}
 	f.agent, f.other = addAgent(t, pool, "invoice-triage"), addAgent(t, pool, "support-bot")
-	f.caller = catalog.ReportCaller{Instance: uuid.New(), Agents: []uuid.UUID{f.agent, f.other}}
 	f.adam = f.person(t, "Adam Advisory", "advisory")
+	f.caller = catalog.ReportCaller{Instance: f.instance(t), Agents: []uuid.UUID{f.agent, f.other}}
 	return f
 }
 
@@ -108,8 +135,16 @@ func addAgent(t *testing.T, pool *db.DB, slug string) uuid.UUID {
 	return agent
 }
 
-// record records a report about the agent, which must succeed.
+// record records a report about the agent, which must succeed, and returns
+// what it brought that the catalog did not have.
 func (f *fixture) record(t *testing.T, agent uuid.UUID, r catalog.Report) catalog.Recorded {
+	t.Helper()
+	return f.report(t, agent, r).Recorded
+}
+
+// report records a report about the agent, which must succeed, and returns
+// the core's answer.
+func (f *fixture) report(t *testing.T, agent uuid.UUID, r catalog.Report) catalog.ReportOutcome {
 	t.Helper()
 	r.Agent = agent
 	got, err := f.cat.RecordReport(context.Background(), f.caller, r)
