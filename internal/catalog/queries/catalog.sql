@@ -469,7 +469,7 @@ UPDATE whitetower.catalog_models SET version = version + 1 WHERE id = ANY(sqlc.a
 -- name: ServersFrom :many
 -- A page of servers, merged or not, after the ID given, in the order of
 -- their IDs.
-SELECT id, reference, display_form, flags FROM whitetower.catalog_servers
+SELECT id, reference, display_form, flags, merged_into FROM whitetower.catalog_servers
 WHERE id > sqlc.arg(after) ORDER BY id LIMIT sqlc.arg(page_limit);
 
 -- name: LockServers :many
@@ -494,7 +494,7 @@ WHERE id = ANY(sqlc.arg(ids)::uuid[]);
 -- name: ToolsOfMergedServers :many
 -- At most so many tools that are not merged of servers that are, in the
 -- order of their IDs.
-SELECT t.id, t.name, t.server_id, t.first_agent_id, t.first_seen_at, t.last_seen_at
+SELECT t.id, t.key, t.name, t.server_id, t.first_agent_id
 FROM whitetower.catalog_tools t
 JOIN whitetower.catalog_servers s ON s.id = t.server_id
 WHERE s.merged_into IS NOT NULL AND t.merged_into IS NULL
@@ -508,7 +508,7 @@ WITH RECURSIVE chain AS (
   UNION ALL
   SELECT n.id, n.merged_into FROM whitetower.catalog_servers n JOIN chain ON n.id = chain.merged_into
 )
-SELECT s.id, s.key FROM chain JOIN whitetower.catalog_servers s ON s.id = chain.id WHERE chain.merged_into IS NULL;
+SELECT s.id, s.key, s.reference FROM chain JOIN whitetower.catalog_servers s ON s.id = chain.id WHERE chain.merged_into IS NULL;
 
 -- name: LiveToolsOfServer :many
 -- The tools that are not merged of a server, with these names.
@@ -524,7 +524,7 @@ WHERE t.id = a.id;
 -- name: ModelsFrom :many
 -- A page of models, merged or not, after the ID given, in the order of their
 -- IDs.
-SELECT id, provider, endpoint, name, flags FROM whitetower.catalog_models
+SELECT id, provider, endpoint, name, flags, merged_into FROM whitetower.catalog_models
 WHERE id > sqlc.arg(after) ORDER BY id LIMIT sqlc.arg(page_limit);
 
 -- name: LockModels :many

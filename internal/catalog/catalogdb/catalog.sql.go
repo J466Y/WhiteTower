@@ -1829,7 +1829,7 @@ func (q *Queries) ModelsForReview(ctx context.Context, ids []uuid.UUID) ([]White
 }
 
 const modelsFrom = `-- name: ModelsFrom :many
-SELECT id, provider, endpoint, name, flags FROM whitetower.catalog_models
+SELECT id, provider, endpoint, name, flags, merged_into FROM whitetower.catalog_models
 WHERE id > $1 ORDER BY id LIMIT $2
 `
 
@@ -1839,11 +1839,12 @@ type ModelsFromParams struct {
 }
 
 type ModelsFromRow struct {
-	ID       uuid.UUID
-	Provider string
-	Endpoint string
-	Name     string
-	Flags    []string
+	ID         uuid.UUID
+	Provider   string
+	Endpoint   string
+	Name       string
+	Flags      []string
+	MergedInto *uuid.UUID
 }
 
 // A page of models, merged or not, after the ID given, in the order of their
@@ -1863,6 +1864,7 @@ func (q *Queries) ModelsFrom(ctx context.Context, arg ModelsFromParams) ([]Model
 			&i.Endpoint,
 			&i.Name,
 			&i.Flags,
+			&i.MergedInto,
 		); err != nil {
 			return nil, err
 		}
@@ -2307,19 +2309,20 @@ WITH RECURSIVE chain AS (
   UNION ALL
   SELECT n.id, n.merged_into FROM whitetower.catalog_servers n JOIN chain ON n.id = chain.merged_into
 )
-SELECT s.id, s.key FROM chain JOIN whitetower.catalog_servers s ON s.id = chain.id WHERE chain.merged_into IS NULL
+SELECT s.id, s.key, s.reference FROM chain JOIN whitetower.catalog_servers s ON s.id = chain.id WHERE chain.merged_into IS NULL
 `
 
 type ServerItBecameRow struct {
-	ID  uuid.UUID
-	Key string
+	ID        uuid.UUID
+	Key       string
+	Reference string
 }
 
 // The server that is not merged that a server became, through every merge.
 func (q *Queries) ServerItBecame(ctx context.Context, id uuid.UUID) (ServerItBecameRow, error) {
 	row := q.db.QueryRow(ctx, serverItBecame, id)
 	var i ServerItBecameRow
-	err := row.Scan(&i.ID, &i.Key)
+	err := row.Scan(&i.ID, &i.Key, &i.Reference)
 	return i, err
 }
 
@@ -2420,7 +2423,7 @@ func (q *Queries) ServersByReference(ctx context.Context, refs []string) ([]Serv
 
 const serversFrom = `-- name: ServersFrom :many
 
-SELECT id, reference, display_form, flags FROM whitetower.catalog_servers
+SELECT id, reference, display_form, flags, merged_into FROM whitetower.catalog_servers
 WHERE id > $1 ORDER BY id LIMIT $2
 `
 
@@ -2434,6 +2437,7 @@ type ServersFromRow struct {
 	Reference   string
 	DisplayForm *string
 	Flags       []string
+	MergedInto  *uuid.UUID
 }
 
 // Applying the redaction rules again (CORE-11) -------------------------------------
@@ -2456,6 +2460,7 @@ func (q *Queries) ServersFrom(ctx context.Context, arg ServersFromParams) ([]Ser
 			&i.Reference,
 			&i.DisplayForm,
 			&i.Flags,
+			&i.MergedInto,
 		); err != nil {
 			return nil, err
 		}
@@ -2569,7 +2574,7 @@ func (q *Queries) ToolsForReview(ctx context.Context, ids []uuid.UUID) ([]Whitet
 }
 
 const toolsOfMergedServers = `-- name: ToolsOfMergedServers :many
-SELECT t.id, t.name, t.server_id, t.first_agent_id, t.first_seen_at, t.last_seen_at
+SELECT t.id, t.key, t.name, t.server_id, t.first_agent_id
 FROM whitetower.catalog_tools t
 JOIN whitetower.catalog_servers s ON s.id = t.server_id
 WHERE s.merged_into IS NOT NULL AND t.merged_into IS NULL
@@ -2579,11 +2584,10 @@ LIMIT $1
 
 type ToolsOfMergedServersRow struct {
 	ID           uuid.UUID
+	Key          string
 	Name         string
 	ServerID     *uuid.UUID
 	FirstAgentID uuid.UUID
-	FirstSeenAt  time.Time
-	LastSeenAt   time.Time
 }
 
 // At most so many tools that are not merged of servers that are, in the
@@ -2599,11 +2603,10 @@ func (q *Queries) ToolsOfMergedServers(ctx context.Context, pageLimit int32) ([]
 		var i ToolsOfMergedServersRow
 		if err := rows.Scan(
 			&i.ID,
+			&i.Key,
 			&i.Name,
 			&i.ServerID,
 			&i.FirstAgentID,
-			&i.FirstSeenAt,
-			&i.LastSeenAt,
 		); err != nil {
 			return nil, err
 		}

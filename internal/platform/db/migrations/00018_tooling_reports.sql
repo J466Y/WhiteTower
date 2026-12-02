@@ -81,16 +81,20 @@ CREATE TRIGGER catalog_models_keep_merge BEFORE INSERT OR UPDATE ON whitetower.c
 -- An entry is merged only into a discovered entry that is not merged, checked
 -- at commit, once the entry it becomes exists: so a merge never approves
 -- anything, and enables nothing, since only approved entries are enabled.
+-- The tools of a merged server merge after it, in batches, into the tools of
+-- their names of the server it became, which a reviewer may have approved
+-- meanwhile: a tool merges into a tool that is not merged, approved or not,
+-- which approves nothing, since what is merged stays history.
 -- +goose StatementBegin
 CREATE FUNCTION whitetower.merge_into_discovered() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
-  discovered boolean;
+  allowed boolean;
 BEGIN
-  EXECUTE format('SELECT EXISTS (SELECT FROM %I.%I WHERE id = $1 AND status = ''discovered'' AND merged_into IS NULL)',
+  EXECUTE format('SELECT EXISTS (SELECT FROM %I.%I WHERE id = $1 AND merged_into IS NULL AND (status = ''discovered'' OR $2))',
                  TG_TABLE_SCHEMA, TG_TABLE_NAME)
-    USING NEW.merged_into INTO discovered;
-  IF NOT discovered THEN
+    USING NEW.merged_into, TG_TABLE_NAME = 'catalog_tools' INTO allowed;
+  IF NOT allowed THEN
     RAISE EXCEPTION 'whitetower: entry % of %.% is merged only into a discovered entry that is not merged', NEW.id, TG_TABLE_SCHEMA, TG_TABLE_NAME
       USING ERRCODE = 'integrity_constraint_violation';
   END IF;

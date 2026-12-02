@@ -333,6 +333,16 @@ func serve(ctx context.Context, cfg config.Config, stdout io.Writer) error {
 		// no agent reaches coverage C3.
 		HaltCoverage: inventory.NoHaltCoverage{},
 	})
+	// The catalog of MCP servers, tools and models. The tooling reports that
+	// fill it arrive through the module API once plan P1-07 wires them. No
+	// policy reads declared arguments until plan P1-06 implements
+	// catalog.Policies. The inventory tells the catalog who owns an agent and
+	// who has a part in it, and a job applies the deployment's redaction
+	// rules again whenever they change.
+	cat := catalog.New(catalog.Options{
+		DB: database, Clock: clock.System, Writer: writer, Policies: catalog.NoPolicies{}, Authorizer: authorizer,
+		Agents: inv, Logger: logger,
+	})
 
 	api := rest.Handler(rest.Options{
 		Logger:        logger,
@@ -347,15 +357,7 @@ func serve(ctx context.Context, cfg config.Config, stdout io.Writer) error {
 		Revocation:    authn.NewEmergencyRevocation(sessionStore, logger),
 		AuditLog:      auditLog,
 		Inventory:     inv,
-		// The tooling reports that fill the catalog arrive through the
-		// module API once plan P1-07 wires them (P1-16, pull request 3). No
-		// policy reads declared arguments until plan P1-06 implements
-		// catalog.Policies. The inventory tells the catalog who owns an
-		// agent and who has a part in it.
-		Catalog: catalog.New(catalog.Options{
-			DB: database, Clock: clock.System, Writer: writer, Policies: catalog.NoPolicies{}, Authorizer: authorizer,
-			Agents: inv, Logger: logger,
-		}),
+		Catalog:       cat,
 	})
 	drain := server.NewDrain()
 	ready := health.NewReadiness(logger)
@@ -383,8 +385,9 @@ func serve(ctx context.Context, cfg config.Config, stdout io.Writer) error {
 	runner := jobs.New(jobs.Options{DB: database, Replica: replica, Logger: logger, Metrics: metrics.NewJobs(registry)})
 	// The lifecycle guard suspends the agents whose owner left or whose review
 	// lapsed, and reminds owners of their reviews; the use of tooling keeps
-	// when each enabled entry was last used.
-	for _, job := range []jobs.Job{authn.CleanupSessionsJob(sessionStore), inv.GuardJob(logger), usage.Job()} {
+	// when each enabled entry was last used; and the catalog applies the
+	// redaction rules again to what it holds when they change.
+	for _, job := range []jobs.Job{authn.CleanupSessionsJob(sessionStore), inv.GuardJob(logger), usage.Job(), cat.RedactionJob()} {
 		if err := runner.Add(job); err != nil {
 			return err
 		}

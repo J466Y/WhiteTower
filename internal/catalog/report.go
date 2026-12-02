@@ -421,7 +421,11 @@ func (r *recording) servers(ctx context.Context, reported []ReportedServer) (map
 			r.leftOut.Servers++
 			continue
 		}
-		e, added, err := r.addServer(ctx, first[ref])
+		id, err := uuid.NewV7()
+		if err != nil {
+			return nil, fmt.Errorf("generating a server's ID: %w", err)
+		}
+		e, added, err := r.addServer(ctx, first[ref], id)
 		if err != nil {
 			return nil, err
 		}
@@ -444,10 +448,10 @@ func (r *recording) servers(ctx context.Context, reported []ReportedServer) (map
 	return entries, nil
 }
 
-// addServer adds a discovered server with a free key. A concurrent report
-// may add the same server, or take the key, first: it then returns the
-// server that report added, or tries the next free key.
-func (r *recording) addServer(ctx context.Context, s ReportedServer) (serverEntry, bool, error) {
+// addServer adds a discovered server, with the ID given, and a free key. A
+// concurrent report may add the same server, or take the key, first: it then
+// returns the server that report added, or tries the next free key.
+func (r *recording) addServer(ctx context.Context, s ReportedServer, id uuid.UUID) (serverEntry, bool, error) {
 	base := serverSlug(s.Reference, s.Name)
 	for range maxKeyAttempts {
 		taken, err := r.q.ServerKeysFrom(ctx, keyPrefix("", base, "", maxSlug))
@@ -455,10 +459,6 @@ func (r *recording) addServer(ctx context.Context, s ReportedServer) (serverEntr
 			return serverEntry{}, false, fmt.Errorf("reading the servers' keys: %w", err)
 		}
 		key := freeKey("", base, "", maxSlug, set(taken), reservedServerKey)
-		id, err := uuid.NewV7()
-		if err != nil {
-			return serverEntry{}, false, fmt.Errorf("generating a server's ID: %w", err)
-		}
 		n, err := r.q.InsertServer(ctx, catalogdb.InsertServerParams{
 			ID: id, Key: key, Reference: s.Reference, Transport: s.Transport,
 			AnnouncedName: nonEmpty(s.Name), AnnouncedVersion: nonEmpty(s.Version), DisplayForm: nonEmpty(s.Display),
@@ -861,7 +861,11 @@ func (r *recording) models(ctx context.Context, reported []ReportedModel) error 
 			seen = append(seen, e.id)
 			continue
 		}
-		added, err := r.addModel(ctx, e, byIdentity)
+		id, err := uuid.NewV7()
+		if err != nil {
+			return fmt.Errorf("generating a model's ID: %w", err)
+		}
+		added, err := r.addModel(ctx, e, byIdentity, id)
 		if err != nil {
 			return err
 		}
@@ -901,10 +905,10 @@ func (r *recording) findModels(ctx context.Context, params catalogdb.ReportedMod
 	return nil
 }
 
-// addModel adds a discovered model with a free key. A concurrent report may
-// add the same model, or take the key, first: it then fills in the model
-// that report added, or tries the next free key.
-func (r *recording) addModel(ctx context.Context, e *modelEntry, byIdentity map[modelIdentity]*modelEntry) (bool, error) {
+// addModel adds a discovered model, with the ID given, and a free key. A
+// concurrent report may add the same model, or take the key, first: it then
+// fills in the model that report added, or tries the next free key.
+func (r *recording) addModel(ctx context.Context, e *modelEntry, byIdentity map[modelIdentity]*modelEntry, id uuid.UUID) (bool, error) {
 	first, second := modelSlugs(e.identity.provider, e.identity.endpoint, e.identity.name)
 	prefix := first + "/"
 	for range maxKeyAttempts {
@@ -913,10 +917,6 @@ func (r *recording) addModel(ctx context.Context, e *modelEntry, byIdentity map[
 			return false, fmt.Errorf("reading the models' keys: %w", err)
 		}
 		key := freeKey(prefix, second, ".", maxNameSlug, set(taken), "")
-		id, err := uuid.NewV7()
-		if err != nil {
-			return false, fmt.Errorf("generating a model's ID: %w", err)
-		}
 		n, err := r.q.InsertModel(ctx, catalogdb.InsertModelParams{
 			ID: id, Key: key, Provider: e.identity.provider, Endpoint: e.identity.endpoint, Name: e.identity.name,
 			Flags: modelFlags(e.identity.endpoint), FirstAgentID: r.agent, SeenAt: r.now,
