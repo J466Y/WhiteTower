@@ -49,10 +49,6 @@ var (
 // encoding it again would round.
 const storedDefinition = `{"inputSchema":{"properties":{"id":{"maximum":18446744073709551615,"type":"integer"}},"type":"object"},"name":"create_issue"}`
 
-// catalogAPI serves the public API, with the real authorizer, over a catalog
-// that one agent's report filled, and returns it with the stored
-// definition's hash.
-
 // registeredInstance adds an instance of an enforcement point, registered by
 // the person given, as plan P1-07 will register it, and returns its ID: the
 // catalog keeps what each instance reports.
@@ -74,6 +70,9 @@ func registeredInstance(t *testing.T, pool *db.DB, by uuid.UUID) uuid.UUID {
 	return instance
 }
 
+// catalogAPI serves the public API, with the real authorizer, over a catalog
+// that one agent's report filled, and returns it with the stored
+// definition's hash.
 func catalogAPI(t *testing.T) (*resttest.Server, string) {
 	t.Helper()
 	ctx := context.Background()

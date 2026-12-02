@@ -44,7 +44,7 @@ type Options struct {
 	Agents Agents
 	// Logger receives what the catalog tells operators, such as a report
 	// that an enforcement point did not redact as EP-14 says. It never
-	// receives reported text.
+	// receives reported text. Nil discards what the catalog logs.
 	Logger *slog.Logger
 	// ReportLimiter limits each instance's reports about one agent, and
 	// DefinitionLimiter each instance's calls of ReportDefinitions; nil
@@ -90,6 +90,9 @@ func New(opts Options) *Catalog {
 	}
 	if opts.DefinitionLimiter == nil {
 		opts.DefinitionLimiter = ratelimit.New(definitionCallsPerSecond, definitionBurst)
+	}
+	if opts.Logger == nil {
+		opts.Logger = slog.New(slog.DiscardHandler)
 	}
 	return &Catalog{
 		db: opts.DB, clk: opts.Clock, writer: opts.Writer, policies: opts.Policies, authorizer: opts.Authorizer,
