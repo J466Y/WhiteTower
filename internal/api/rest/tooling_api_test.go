@@ -334,7 +334,8 @@ func TestDeclaringAgentToolingThroughTheAPI(t *testing.T) {
 		t.Fatalf("%v %d %s", err, declared.StatusCode(), declared.Body)
 	}
 	if d := declared.JSON200; declared.HTTPResponse.Header.Get("ETag") != `"1"` || d.DeclaredBy == nil || d.DeclaredBy.Id.String() != owen.ID ||
-		d.DeclaredAt == nil || len(d.Servers) != 1 || d.Servers[0].Name == nil || *d.Servers[0].Name != "github" || d.Servers[0].DisplayForm != nil ||
+		d.DeclaredAt == nil || len(d.Servers) != 1 || d.Servers[0].Name == nil || *d.Servers[0].Name != "github" ||
+		d.Servers[0].DisplayForm == nil || *d.Servers[0].DisplayForm != "https://api.githubcopilot.com/mcp/" ||
 		len(d.Tools) != 1 || d.Tools[0].Server == nil || *d.Tools[0].Server != 0 || len(d.Models) != 1 {
 		t.Fatalf("the declaration %s, ETag %s", declared.Body, declared.HTTPResponse.Header.Get("ETag"))
 	}

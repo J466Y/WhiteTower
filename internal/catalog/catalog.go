@@ -11,6 +11,7 @@ package catalog
 import (
 	"context"
 	"fmt"
+	"log/slog"
 
 	"github.com/google/uuid"
 
@@ -39,6 +40,10 @@ type Options struct {
 	Authorizer auth.Authorizer
 	// Agents tells who owns an agent and who has a part in it.
 	Agents Agents
+	// Logger receives what the catalog tells operators, such as a report
+	// that an enforcement point did not redact as EP-14 says. It never
+	// receives reported text.
+	Logger *slog.Logger
 }
 
 // Agents is what the catalog reads of the inventory's agents (plan P1-04),
@@ -65,13 +70,14 @@ type Catalog struct {
 	policies   Policies
 	authorizer auth.Authorizer
 	agents     Agents
+	logger     *slog.Logger
 }
 
 // New returns the catalog.
 func New(opts Options) *Catalog {
 	return &Catalog{
 		db: opts.DB, clk: opts.Clock, writer: opts.Writer, policies: opts.Policies, authorizer: opts.Authorizer,
-		agents: opts.Agents,
+		agents: opts.Agents, logger: opts.Logger,
 	}
 }
 

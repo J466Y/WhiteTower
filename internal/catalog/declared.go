@@ -18,6 +18,7 @@ import (
 	"github.com/J466Y/WhiteTower/internal/inventory"
 	"github.com/J466Y/WhiteTower/internal/platform/auth"
 	"github.com/J466Y/WhiteTower/internal/platform/db"
+	"github.com/J466Y/WhiteTower/internal/tooling"
 )
 
 // Declared tooling (plan P1-16, step 3; CAT-08; RFC-0002, section 10). The
@@ -84,20 +85,21 @@ func (c *Catalog) DeclaredTooling(ctx context.Context, agent uuid.UUID) (*Declar
 // DeclareTooling replaces the tooling declared for an agent below coverage C2
 // (CAT-08), if it is still at the version the caller read, and returns the
 // new declaration. Only a person declares: the agent's owners for their
-// agents, and operators for any. What the catalog lacks becomes a discovered
-// entry, which waits for review; the change of what is declared is recorded in
-// tooling.observed events, which name the entries new to the catalog (the
-// reviewer's decision 11 of 2026-11-30). A declaration whose new entries
-// would leave more waiting for review than the agent's bound allows is
-// refused, and records nothing (DC-10). A declaration that changes nothing
-// keeps its version.
+// agents, and operators for any. The declaration is stored as the core
+// redacts it, with the deployment's redaction rules, as a report is. What the
+// catalog lacks becomes a discovered entry, which waits for review; the
+// change of what is declared is recorded in tooling.observed events, which
+// name the entries new to the catalog (the reviewer's decision 11 of
+// 2026-11-30). A declaration whose new entries would leave more waiting for
+// review than the agent's bound allows is refused, and records nothing
+// (DC-10). A declaration that changes nothing keeps its version.
 func (c *Catalog) DeclareTooling(ctx context.Context, caller auth.Principal, agent uuid.UUID, version int64, d Declaration) (*Declaration, error) {
 	actor, err := personOf(caller, "only a person declares the tooling of an agent")
 	if err != nil {
 		return nil, err
 	}
-	report := d.report(agent)
-	if err := report.validate(); err != nil {
+	unredacted := d.report(agent)
+	if err := unredacted.validate(); err != nil {
 		return nil, err
 	}
 	q := catalogdb.New(c.db)
@@ -120,7 +122,16 @@ func (c *Catalog) DeclareTooling(ctx context.Context, caller auth.Principal, age
 	if level != inventory.C0 && level != inventory.C1 {
 		return nil, refuse(Conflict, "the agent is at coverage %s: its enforcement points report its tooling, and only an agent below C2 has its tooling declared", level)
 	}
-	doc, err := json.Marshal(d.document())
+	rules, err := readRedactionRules(ctx, q, false)
+	if err != nil {
+		return nil, err
+	}
+	redacted, err := d.redact(rules.Rules)
+	if err != nil {
+		return nil, err
+	}
+	report := redacted.report(agent)
+	doc, err := json.Marshal(redacted)
 	if err != nil {
 		return nil, fmt.Errorf("encoding the declaration: %w", err)
 	}
@@ -155,6 +166,16 @@ func (c *Catalog) DeclareTooling(ctx context.Context, caller auth.Principal, age
 	err = c.db.InTx(ctx, func(ctx context.Context, tx *db.Tx) error {
 		q := catalogdb.New(tx)
 		now := c.clk.Now().UTC()
+		locked, err := readRedactionRules(ctx, q, true)
+		if err != nil {
+			return err
+		}
+		report, doc := report, doc
+		if locked.version != rules.version {
+			if report, doc, err = d.redactedWith(agent, locked.Rules); err != nil {
+				return err
+			}
+		}
 		if err := replaceDeclaration(ctx, q, agent, version, actor, doc, now); err != nil {
 			return err
 		}
@@ -187,6 +208,20 @@ func (c *Catalog) DeclareTooling(ctx context.Context, caller auth.Principal, age
 		return nil, err
 	}
 	return declarationOf(ctx, catalogdb.New(c.db), agent)
+}
+
+// redactedWith returns the declaration redacted with the rules given, as a
+// report about the agent and as the database stores it.
+func (d *Declaration) redactedWith(agent uuid.UUID, rules tooling.Rules) (Report, []byte, error) {
+	redacted, err := d.redact(rules)
+	if err != nil {
+		return Report{}, nil, err
+	}
+	doc, err := json.Marshal(redacted)
+	if err != nil {
+		return Report{}, nil, fmt.Errorf("encoding the declaration: %w", err)
+	}
+	return redacted.report(agent), doc, nil
 }
 
 // report returns the declaration as a report about the agent, which a

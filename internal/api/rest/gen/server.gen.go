@@ -1385,7 +1385,9 @@ type CatalogServer struct {
 	// Blocked Whether an active block covers the server; a block never changes its status.
 	Blocked bool `json:"blocked"`
 
-	// DisplayForm The server's URL or command line, redacted.
+	// DisplayForm The server's URL or command line, as the core derives it from the
+	// redacted reference: the URL, or the command line's arguments
+	// joined with spaces.
 	DisplayForm *string `json:"displayForm,omitempty"`
 
 	// FirstAgentId The agent whose report or declaration first brought the server.
@@ -1651,8 +1653,15 @@ type DeclaredModel struct {
 	Provider string `json:"provider"`
 }
 
-// DeclaredServer A declared MCP server, as a report carries one; the server checks the limits in UTF-8 bytes.
+// DeclaredServer A declared MCP server, as a report carries one; the server checks the
+// limits in UTF-8 bytes. The core stores it as it redacts a report:
+// its URL normalized, EP-14 and the deployment's redaction rules
+// applied, and its display form derived from the reference that
+// remains (CORE-11).
 type DeclaredServer struct {
+	// DisplayForm The core replaces it with the form it derives from the redacted
+	// reference: the URL, or the command line's arguments joined with
+	// spaces, since free text cannot be redacted reliably.
 	DisplayForm *string                 `json:"displayForm,omitempty"`
 	Name        *string                 `json:"name,omitempty"`
 	Reference   string                  `json:"reference"`

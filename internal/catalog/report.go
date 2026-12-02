@@ -130,10 +130,12 @@ type Recorded struct {
 // review, while the pinned one stays (RFC-0002, section 7.1). It never
 // approves, enables or unblocks anything (CORE-10). It refuses as a whole a
 // report about an agent outside the caller's scope, and a report that is
-// malformed or over a limit, before it reads anything. New entries go into
-// catalog.discovered events, and definitions or digests that differ from a
-// pinned one into catalog.definition_changed events: by key and by the
-// SHA-256 of their references, never by a reference in clear (NFR-20).
+// malformed or over a limit, before it reads anything. It stores the report
+// as the core redacts it, with the deployment's redaction rules (CORE-11).
+// New entries go into catalog.discovered events, and definitions or digests
+// that differ from a pinned one into catalog.definition_changed events: by
+// key and by the SHA-256 of their references, never by a reference in clear
+// (NFR-20).
 func (c *Catalog) RecordReport(ctx context.Context, caller ReportCaller, report Report) (Recorded, error) {
 	if !slices.Contains(caller.Agents, report.Agent) {
 		return Recorded{}, refuse(Forbidden, "the agent is not in the reporting instance's scope")
@@ -141,9 +143,32 @@ func (c *Catalog) RecordReport(ctx context.Context, caller ReportCaller, report 
 	if err := report.validate(); err != nil {
 		return Recorded{}, err
 	}
+	rules, err := readRedactionRules(ctx, catalogdb.New(c.db), false)
+	if err != nil {
+		return Recorded{}, err
+	}
+	redacted, nonconforming, err := report.redact(rules.Rules)
+	if err != nil {
+		return Recorded{}, err
+	}
+	if nonconforming {
+		c.logger.WarnContext(ctx, "a tooling report held what EP-14 redacts, which the core redacted before storing it",
+			"instance_id", caller.Instance.String())
+	}
 	var recorded Recorded
-	err := c.db.InTx(ctx, func(ctx context.Context, tx *db.Tx) error {
-		r, err := record(ctx, catalogdb.New(tx), report, c.clk.Now().UTC())
+	err = c.db.InTx(ctx, func(ctx context.Context, tx *db.Tx) error {
+		q := catalogdb.New(tx)
+		locked, err := readRedactionRules(ctx, q, true)
+		if err != nil {
+			return err
+		}
+		stored := redacted
+		if locked.version != rules.version {
+			if stored, _, err = report.redact(locked.Rules); err != nil {
+				return err
+			}
+		}
+		r, err := record(ctx, q, stored, c.clk.Now().UTC())
 		if err != nil {
 			return err
 		}

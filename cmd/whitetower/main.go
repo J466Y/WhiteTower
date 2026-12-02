@@ -354,7 +354,7 @@ func serve(ctx context.Context, cfg config.Config, stdout io.Writer) error {
 		// agent and who has a part in it.
 		Catalog: catalog.New(catalog.Options{
 			DB: database, Clock: clock.System, Writer: writer, Policies: catalog.NoPolicies{}, Authorizer: authorizer,
-			Agents: inv,
+			Agents: inv, Logger: logger,
 		}),
 	})
 	drain := server.NewDrain()

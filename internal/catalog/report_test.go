@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -41,6 +42,26 @@ type fixture struct {
 	other    uuid.UUID
 	caller   catalog.ReportCaller
 	adam     auth.Principal
+	// logs holds what the catalog logs, as JSON lines.
+	logs *syncBuffer
+}
+
+// syncBuffer is a buffer that a logger writes to while a test may read it.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 func setup(t *testing.T) *fixture {
@@ -52,11 +73,13 @@ func setup(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	clk := clocktest.New(epoch)
+	logs := &syncBuffer{}
 	opts := catalog.Options{
 		DB: pool, Clock: clk, Writer: audit.NewWriter(eventCatalog, clk), Policies: catalog.NoPolicies{}, Authorizer: authz.NewAuthorizer(),
 		Agents: inventory.New(inventory.Options{DB: pool, Clock: clk, HaltCoverage: inventory.NoHaltCoverage{}}),
+		Logger: slog.New(slog.NewJSONHandler(logs, nil)),
 	}
-	f := &fixture{database: database, pool: pool, clk: clk, opts: opts, cat: catalog.New(opts)}
+	f := &fixture{database: database, pool: pool, clk: clk, opts: opts, cat: catalog.New(opts), logs: logs}
 	f.agent, f.other = addAgent(t, pool, "invoice-triage"), addAgent(t, pool, "support-bot")
 	f.caller = catalog.ReportCaller{Instance: uuid.New(), Agents: []uuid.UUID{f.agent, f.other}}
 	f.adam = f.person(t, "Adam Advisory", "advisory")
