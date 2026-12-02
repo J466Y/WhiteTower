@@ -41,6 +41,25 @@ func (q *Queries) AddRoleBinding(ctx context.Context, arg AddRoleBindingParams) 
 	return err
 }
 
+const addRoleGrantNotice = `-- name: AddRoleGrantNotice :exec
+INSERT INTO whitetower.inbox_items (id, role, kind, subject_type, subject_id, created_at)
+VALUES ($1, 'steering', 'role_granted', 'audit_event', $2, $3)
+`
+
+type AddRoleGrantNoticeParams struct {
+	ID        uuid.UUID
+	EventID   uuid.UUID
+	CreatedAt time.Time
+}
+
+// Puts a notice in the steering committee's inbox of a grant of the steering,
+// advisory or operator role, about the audit event that records the grant
+// (threat model, DC-4).
+func (q *Queries) AddRoleGrantNotice(ctx context.Context, arg AddRoleGrantNoticeParams) error {
+	_, err := q.db.Exec(ctx, addRoleGrantNotice, arg.ID, arg.EventID, arg.CreatedAt)
+	return err
+}
+
 const adoptHumanPrincipal = `-- name: AdoptHumanPrincipal :one
 UPDATE whitetower.principals
 SET issuer = $2,
