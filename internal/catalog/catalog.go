@@ -12,6 +12,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/J466Y/WhiteTower/internal/platform/auth"
 	"github.com/J466Y/WhiteTower/internal/platform/clock"
 	"github.com/J466Y/WhiteTower/internal/platform/db"
+	"github.com/J466Y/WhiteTower/internal/platform/ratelimit"
 )
 
 // Options are what the catalog needs from the rest of the core.
@@ -44,6 +46,9 @@ type Options struct {
 	// that an enforcement point did not redact as EP-14 says. It never
 	// receives reported text.
 	Logger *slog.Logger
+	// ReportLimiter limits each instance's reports about one agent; nil
+	// takes the limit of the contracts, which the tests loosen.
+	ReportLimiter *ratelimit.Limiter
 }
 
 // Agents is what the catalog reads of the inventory's agents (plan P1-04),
@@ -71,13 +76,18 @@ type Catalog struct {
 	authorizer auth.Authorizer
 	agents     Agents
 	logger     *slog.Logger
+	// reports limits, on this replica, how often each instance reports.
+	reports *ratelimit.Limiter
 }
 
 // New returns the catalog.
 func New(opts Options) *Catalog {
+	if opts.ReportLimiter == nil {
+		opts.ReportLimiter = ratelimit.New(reportsPerSecond, reportBurst)
+	}
 	return &Catalog{
 		db: opts.DB, clk: opts.Clock, writer: opts.Writer, policies: opts.Policies, authorizer: opts.Authorizer,
-		agents: opts.Agents, logger: opts.Logger,
+		agents: opts.Agents, logger: opts.Logger, reports: opts.ReportLimiter,
 	}
 }
 
@@ -99,6 +109,9 @@ const (
 	// Stale is a change of an entry that is no longer at the version the
 	// caller read.
 	Stale
+	// Exhausted is a call beyond its rate limit, which the caller may make
+	// again after its retry delay (contracts, sections 4.6 and 4.7).
+	Exhausted
 )
 
 // Refusal is a request that the catalog refuses. Its detail tells the caller
@@ -106,6 +119,9 @@ const (
 type Refusal struct {
 	Kind   RefusalKind
 	Detail string
+	// RetryAfter is how long an Exhausted caller waits before it calls
+	// again.
+	RetryAfter time.Duration
 }
 
 func (r *Refusal) Error() string { return r.Detail }

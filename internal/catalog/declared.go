@@ -92,7 +92,9 @@ func (c *Catalog) DeclaredTooling(ctx context.Context, agent uuid.UUID) (*Declar
 // name the entries new to the catalog (the reviewer's decision 11 of
 // 2026-11-30). A declaration whose new entries would leave more waiting for
 // review than the agent's bound allows is refused, and records nothing
-// (DC-10). A declaration that changes nothing keeps its version.
+// (DC-10). A declaration that changes nothing keeps its version. Its
+// transaction follows the order of the catalog's writers that
+// lockAgentWrites describes.
 func (c *Catalog) DeclareTooling(ctx context.Context, caller auth.Principal, agent uuid.UUID, version int64, d Declaration) (*Declaration, error) {
 	actor, err := personOf(caller, "only a person declares the tooling of an agent")
 	if err != nil {
@@ -176,6 +178,9 @@ func (c *Catalog) DeclareTooling(ctx context.Context, caller auth.Principal, age
 				return err
 			}
 		}
+		if err := lockAgentWrites(ctx, q, agent); err != nil {
+			return err
+		}
 		if err := replaceDeclaration(ctx, q, agent, version, actor, doc, now); err != nil {
 			return err
 		}
@@ -183,7 +188,7 @@ func (c *Catalog) DeclareTooling(ctx context.Context, caller auth.Principal, age
 		if err != nil {
 			return fmt.Errorf("reading the agent's declared entries: %w", err)
 		}
-		r, err := record(ctx, q, report, now)
+		r, err := record(ctx, q, report, now, nil)
 		if err != nil {
 			return err
 		}

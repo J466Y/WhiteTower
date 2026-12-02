@@ -26,6 +26,7 @@ import (
 	"github.com/J466Y/WhiteTower/internal/platform/clock/clocktest"
 	"github.com/J466Y/WhiteTower/internal/platform/db"
 	"github.com/J466Y/WhiteTower/internal/platform/db/dbtest"
+	"github.com/J466Y/WhiteTower/internal/platform/ratelimit"
 )
 
 var epoch = time.Date(2026, 11, 18, 9, 0, 0, 0, time.UTC)
@@ -78,6 +79,9 @@ func setup(t *testing.T) *fixture {
 		DB: pool, Clock: clk, Writer: audit.NewWriter(eventCatalog, clk), Policies: catalog.NoPolicies{}, Authorizer: authz.NewAuthorizer(),
 		Agents: inventory.New(inventory.Options{DB: pool, Clock: clk, HaltCoverage: inventory.NoHaltCoverage{}}),
 		Logger: slog.New(slog.NewJSONHandler(logs, nil)),
+		// The tests record reports one after another: the rate limit has
+		// tests of its own.
+		ReportLimiter: ratelimit.New(1e6, 1e6),
 	}
 	f := &fixture{database: database, pool: pool, clk: clk, opts: opts, cat: catalog.New(opts), logs: logs}
 	f.agent, f.other = addAgent(t, pool, "invoice-triage"), addAgent(t, pool, "support-bot")
@@ -131,8 +135,16 @@ func addAgent(t *testing.T, pool *db.DB, slug string) uuid.UUID {
 	return agent
 }
 
-// record records a report about the agent, which must succeed.
+// record records a report about the agent, which must succeed, and returns
+// what it brought that the catalog did not have.
 func (f *fixture) record(t *testing.T, agent uuid.UUID, r catalog.Report) catalog.Recorded {
+	t.Helper()
+	return f.report(t, agent, r).Recorded
+}
+
+// report records a report about the agent, which must succeed, and returns
+// the core's answer.
+func (f *fixture) report(t *testing.T, agent uuid.UUID, r catalog.Report) catalog.ReportOutcome {
 	t.Helper()
 	r.Agent = agent
 	got, err := f.cat.RecordReport(context.Background(), f.caller, r)

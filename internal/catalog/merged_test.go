@@ -2,7 +2,6 @@ package catalog_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"github.com/google/uuid"
@@ -17,13 +16,6 @@ func (f *fixture) merge(t *testing.T, table, column, from, into string) error {
 	t.Helper()
 	return f.exec(t, `UPDATE whitetower.`+table+` m SET merged_into = i.id, merged_at = $3, `+column+` = i.`+column+`
 		FROM whitetower.`+table+` i WHERE m.key = $1 AND i.key = $2`, from, into, epoch)
-}
-
-// isConflict reports whether err is a refusal of the catalog because of the
-// state of what it names.
-func isConflict(err error) bool {
-	var r *catalog.Refusal
-	return errors.As(err, &r) && r.Kind == catalog.Conflict
 }
 
 // The database keeps a merged entry merged: it is never approved, declined,
@@ -65,9 +57,8 @@ func TestTheDatabaseKeepsMergedEntriesMerged(t *testing.T) {
 	// The approval of a request made before the merge is refused, and the
 	// database refuses to enable a tool of a merged server, even from an
 	// approved request.
-	if _, err := f.cat.ApproveToolingRequest(ctx, f.adam, f.agent, request.ID, ""); !isConflict(err) {
-		t.Fatalf("approving a request for a tool of a merged server: %v", err)
-	}
+	_, err = f.cat.ApproveToolingRequest(ctx, f.adam, f.agent, request.ID, "")
+	refused(t, err, catalog.Conflict)
 	if err := f.exec(t, `UPDATE whitetower.tooling_requests SET status = 'approved', decided_by = $2, decided_at = now() WHERE id = $1`,
 		request.ID, uuid.MustParse(f.adam.ID)); err != nil {
 		t.Fatal(err)
@@ -95,36 +86,40 @@ func TestAMergedEntryIsNeitherListedNorDecidedNorRequested(t *testing.T) {
 	if err != nil || len(servers) != 1 || servers[0].Key != "acme-files" {
 		t.Fatalf("servers %+v %v", servers, err)
 	}
-	if _, err := f.cat.GetServer(ctx, gh); !isRefusal(err, catalog.NotFound) {
-		t.Errorf("reading a merged server: %v", err)
-	}
+	_, err = f.cat.GetServer(ctx, gh)
+	refused(t, err, catalog.NotFound)
 	models, _, err := f.cat.ListModels(ctx, catalog.ModelFilter{}, "", 50)
 	if err != nil || len(models) != 1 || models[0].Key != "gpu-01/llama3.1-8b" {
 		t.Fatalf("models %+v %v", models, err)
 	}
 
 	// Decisions and requests on what is merged are refused.
-	if _, err := f.cat.ApproveServer(ctx, f.adam, gh, 2, nil); !isConflict(err) {
-		t.Errorf("approving a merged server: %v", err)
-	}
-	if _, err := f.cat.DeclineServer(ctx, f.adam, gh, 2, "No."); !isConflict(err) {
-		t.Errorf("declining a merged server: %v", err)
-	}
-	if _, err := f.cat.ApproveTool(ctx, f.adam, issue.ID, issue.Version, catalog.ToolApproval{Definition: issue.Definition}); !isConflict(err) {
-		t.Errorf("approving a tool of a merged server: %v", err)
-	}
-	if _, err := f.cat.RequestTooling(ctx, f.adam, f.agent, toolOf(issue), "Needed."); !isConflict(err) {
-		t.Errorf("requesting a tool of a merged server: %v", err)
-	}
-	if _, err := f.cat.RequestTooling(ctx, f.adam, f.agent, catalog.EntrySelector{Type: "server", ID: gh}, "Needed."); !isConflict(err) {
-		t.Errorf("requesting a merged server: %v", err)
-	}
 	gpt := f.modelRow(t, "openai/gpt-4o")
-	if _, err := f.cat.RequestTooling(ctx, f.adam, f.agent, catalog.EntrySelector{Type: "model", ID: gpt}, "Needed."); !isConflict(err) {
-		t.Errorf("requesting a merged model: %v", err)
-	}
-	if _, err := f.cat.ApproveModel(ctx, f.adam, gpt, 2, ""); !isConflict(err) {
-		t.Errorf("approving a merged model: %v", err)
+	for _, tt := range []struct {
+		name string
+		call func() error
+	}{
+		{"approving a merged server", func() error { _, err := f.cat.ApproveServer(ctx, f.adam, gh, 2, nil); return err }},
+		{"declining a merged server", func() error { _, err := f.cat.DeclineServer(ctx, f.adam, gh, 2, "No."); return err }},
+		{"approving a tool of a merged server", func() error {
+			_, err := f.cat.ApproveTool(ctx, f.adam, issue.ID, issue.Version, catalog.ToolApproval{Definition: issue.Definition})
+			return err
+		}},
+		{"requesting a tool of a merged server", func() error {
+			_, err := f.cat.RequestTooling(ctx, f.adam, f.agent, toolOf(issue), "Needed.")
+			return err
+		}},
+		{"requesting a merged server", func() error {
+			_, err := f.cat.RequestTooling(ctx, f.adam, f.agent, catalog.EntrySelector{Type: "server", ID: gh}, "Needed.")
+			return err
+		}},
+		{"requesting a merged model", func() error {
+			_, err := f.cat.RequestTooling(ctx, f.adam, f.agent, catalog.EntrySelector{Type: "model", ID: gpt}, "Needed.")
+			return err
+		}},
+		{"approving a merged model", func() error { _, err := f.cat.ApproveModel(ctx, f.adam, gpt, 2, ""); return err }},
+	} {
+		t.Run(tt.name, func(t *testing.T) { refused(t, tt.call(), catalog.Conflict) })
 	}
 
 	// What waits for review of the merged entries no longer counts.
@@ -141,12 +136,6 @@ func (f *fixture) modelRow(t *testing.T, key string) uuid.UUID {
 		t.Fatal(err)
 	}
 	return id
-}
-
-// isRefusal reports whether err is a refusal of the catalog of the kind given.
-func isRefusal(err error, kind catalog.RefusalKind) bool {
-	var r *catalog.Refusal
-	return errors.As(err, &r) && r.Kind == kind
 }
 
 // A reference is no key column, since only a partial unique index covers it:

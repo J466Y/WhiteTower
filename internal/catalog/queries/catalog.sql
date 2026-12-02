@@ -2,7 +2,7 @@
 
 -- name: ServersByReference :many
 -- The servers that are not merged with these references.
-SELECT id, key, reference FROM whitetower.catalog_servers
+SELECT id, key, reference, last_seen_at FROM whitetower.catalog_servers
 WHERE reference = ANY(sqlc.arg(refs)::text[]) AND merged_into IS NULL;
 
 -- name: ServerKeysFrom :many
@@ -39,22 +39,12 @@ WHERE s.id = l.id;
 -- The tools that are not merged that a report may name: those of its
 -- servers, the agent's own and the built-in ones, by name, provider and type.
 -- The caller keeps those it names.
-SELECT id, key, kind, name, server_id, agent_id, provider, type, status, definition_sha256
+SELECT id, key, kind, name, server_id, agent_id, provider, type, status, definition_sha256, last_seen_at
 FROM whitetower.catalog_tools
 WHERE merged_into IS NULL
   AND ((server_id = ANY(sqlc.arg(server_ids)::uuid[]) AND name = ANY(sqlc.arg(server_tool_names)::text[]))
     OR (agent_id = sqlc.arg(agent_id) AND name = ANY(sqlc.arg(agent_tool_names)::text[]))
     OR (kind = 'builtin' AND provider = ANY(sqlc.arg(providers)::text[]) AND type = ANY(sqlc.arg(types)::text[])));
-
--- name: InsertTool :execrows
--- A discovered tool, unless the catalog has it or its key already. It names
--- no status and pins no definition.
-INSERT INTO whitetower.catalog_tools (
-  id, key, kind, name, server_id, agent_id, provider, type, first_agent_id, first_seen_at, last_seen_at
-) VALUES (
-  sqlc.arg(id), sqlc.arg(key), sqlc.arg(kind), sqlc.arg(name), sqlc.narg(server_id), sqlc.narg(agent_id),
-  sqlc.narg(provider), sqlc.narg(type), sqlc.arg(first_agent_id), sqlc.arg(seen_at), sqlc.arg(seen_at)
-) ON CONFLICT DO NOTHING;
 
 -- name: InsertTools :many
 -- Discovered tools, in the order given, except those that the catalog has, or
@@ -113,7 +103,7 @@ ORDER BY d.definition_sha256;
 -- name: ReportedModels :many
 -- The models that are not merged with these endpoints and names. The caller
 -- keeps those whose provider, endpoint and name a report names together.
-SELECT id, key, provider, endpoint, name, status, digest
+SELECT id, key, provider, endpoint, name, status, digest, last_seen_at
 FROM whitetower.catalog_models
 WHERE endpoint = ANY(sqlc.arg(endpoints)::text[]) AND name = ANY(sqlc.arg(names)::text[]) AND merged_into IS NULL;
 

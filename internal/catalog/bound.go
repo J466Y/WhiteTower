@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 
 	"github.com/google/uuid"
 
@@ -17,8 +18,46 @@ import (
 // catalog.pending_entries_per_agent, so that nobody makes the catalog, or the
 // reviewers' queue, grow faster than people decide. A declaration that would
 // go beyond it is refused, so that the person who declares is told (the
-// reviewer's decision of 2026-12-01); pull request 3 leaves out of a report
-// what is beyond it.
+// reviewer's decision of 2026-12-01); a report is still recorded, but what is
+// new of a member that would go beyond it is left out, all of it (the
+// reviewer's decision 3 of 2026-12-02).
+
+// agentLockClass marks the transaction-level advisory locks that serialize,
+// for one agent, what writes its entries waiting for review and its
+// observations: "WTct" in ASCII. Like the jobs' locks ("WTjb",
+// internal/platform/jobs), they take the two-key form, whose second key here
+// is a hash of the agent's ID; the migrations' lock (internal/platform/db)
+// and the selector halts' lock (internal/govstate) take the one-key form,
+// which never overlaps with it. Nothing on the halt path takes it.
+const agentLockClass int32 = 0x57546374
+
+// lockAgentWrites takes the agent's advisory lock, which two reports of the
+// agent, or a report and a declaration, take in turn: each counts what waits
+// for review once the other has committed, so that together they never go
+// beyond the agent's bound, and each replaces the agent's observations whole.
+//
+// Every writer of the catalog's entries, of what waits for review and of
+// observations follows one order, so that none waits for another in a
+// cycle, and a refused request takes no lock (the design of the halt path,
+// section 2; the reviewer's decision 3 of 2026-12-02):
+//
+//  1. every check that can refuse the caller, without a lock;
+//  2. the setting catalog.redaction_rules, read FOR SHARE;
+//  3. the agent's advisory lock;
+//  4. the rows of entries, servers before tools before models, each in the
+//     order of their IDs, FOR NO KEY UPDATE or by an update that takes it.
+//
+// None of them takes the governance version counter, or a row of what the
+// halt path versions.
+func lockAgentWrites(ctx context.Context, q *catalogdb.Queries, agent uuid.UUID) error {
+	h := fnv.New32a()
+	_, _ = h.Write(agent[:])
+	key := int32(h.Sum32()) //nolint:gosec // G115: a hash, wrapped on purpose
+	if err := q.LockAgentWrites(ctx, catalogdb.LockAgentWritesParams{Class: agentLockClass, Key: key}); err != nil {
+		return fmt.Errorf("locking the agent's entries waiting for review: %w", err)
+	}
+	return nil
+}
 
 // pending counts what waits for review, member by member of the setting.
 type pending struct {
@@ -89,6 +128,14 @@ func beyond(bound, total, adding pending) error {
 		}
 	}
 	return nil
+}
+
+// minus returns what remains of p once o is taken, never below none.
+func (p pending) minus(o pending) pending {
+	return pending{
+		servers: max(0, p.servers-o.servers), tools: max(0, p.tools-o.tools), models: max(0, p.models-o.models),
+		definitions: max(0, p.definitions-o.definitions), digests: max(0, p.digests-o.digests),
+	}
 }
 
 // plus returns the sum of two counts.

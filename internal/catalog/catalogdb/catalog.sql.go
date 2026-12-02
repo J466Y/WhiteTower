@@ -693,49 +693,6 @@ func (q *Queries) InsertServer(ctx context.Context, arg InsertServerParams) (int
 	return result.RowsAffected(), nil
 }
 
-const insertTool = `-- name: InsertTool :execrows
-INSERT INTO whitetower.catalog_tools (
-  id, key, kind, name, server_id, agent_id, provider, type, first_agent_id, first_seen_at, last_seen_at
-) VALUES (
-  $1, $2, $3, $4, $5, $6,
-  $7, $8, $9, $10, $10
-) ON CONFLICT DO NOTHING
-`
-
-type InsertToolParams struct {
-	ID           uuid.UUID
-	Key          string
-	Kind         string
-	Name         string
-	ServerID     *uuid.UUID
-	AgentID      *uuid.UUID
-	Provider     *string
-	Type         *string
-	FirstAgentID uuid.UUID
-	SeenAt       time.Time
-}
-
-// A discovered tool, unless the catalog has it or its key already. It names
-// no status and pins no definition.
-func (q *Queries) InsertTool(ctx context.Context, arg InsertToolParams) (int64, error) {
-	result, err := q.db.Exec(ctx, insertTool,
-		arg.ID,
-		arg.Key,
-		arg.Kind,
-		arg.Name,
-		arg.ServerID,
-		arg.AgentID,
-		arg.Provider,
-		arg.Type,
-		arg.FirstAgentID,
-		arg.SeenAt,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const insertToolArguments = `-- name: InsertToolArguments :exec
 INSERT INTO whitetower.catalog_tool_arguments (tool_id, name, path, transform, type)
 SELECT unnest($1::uuid[]), unnest($2::text[]),
@@ -2058,7 +2015,7 @@ func (q *Queries) RecordReportedDigests(ctx context.Context, arg RecordReportedD
 }
 
 const reportedModels = `-- name: ReportedModels :many
-SELECT id, key, provider, endpoint, name, status, digest
+SELECT id, key, provider, endpoint, name, status, digest, last_seen_at
 FROM whitetower.catalog_models
 WHERE endpoint = ANY($1::text[]) AND name = ANY($2::text[]) AND merged_into IS NULL
 `
@@ -2069,13 +2026,14 @@ type ReportedModelsParams struct {
 }
 
 type ReportedModelsRow struct {
-	ID       uuid.UUID
-	Key      string
-	Provider string
-	Endpoint string
-	Name     string
-	Status   string
-	Digest   *string
+	ID         uuid.UUID
+	Key        string
+	Provider   string
+	Endpoint   string
+	Name       string
+	Status     string
+	Digest     *string
+	LastSeenAt time.Time
 }
 
 // The models that are not merged with these endpoints and names. The caller
@@ -2097,6 +2055,7 @@ func (q *Queries) ReportedModels(ctx context.Context, arg ReportedModelsParams) 
 			&i.Name,
 			&i.Status,
 			&i.Digest,
+			&i.LastSeenAt,
 		); err != nil {
 			return nil, err
 		}
@@ -2109,7 +2068,7 @@ func (q *Queries) ReportedModels(ctx context.Context, arg ReportedModelsParams) 
 }
 
 const reportedTools = `-- name: ReportedTools :many
-SELECT id, key, kind, name, server_id, agent_id, provider, type, status, definition_sha256
+SELECT id, key, kind, name, server_id, agent_id, provider, type, status, definition_sha256, last_seen_at
 FROM whitetower.catalog_tools
 WHERE merged_into IS NULL
   AND ((server_id = ANY($1::uuid[]) AND name = ANY($2::text[]))
@@ -2137,6 +2096,7 @@ type ReportedToolsRow struct {
 	Type             *string
 	Status           string
 	DefinitionSha256 []byte
+	LastSeenAt       time.Time
 }
 
 // The tools that are not merged that a report may name: those of its
@@ -2169,6 +2129,7 @@ func (q *Queries) ReportedTools(ctx context.Context, arg ReportedToolsParams) ([
 			&i.Type,
 			&i.Status,
 			&i.DefinitionSha256,
+			&i.LastSeenAt,
 		); err != nil {
 			return nil, err
 		}
@@ -2419,14 +2380,15 @@ func (q *Queries) ServerReferences(ctx context.Context, ids []uuid.UUID) ([]Serv
 
 const serversByReference = `-- name: ServersByReference :many
 
-SELECT id, key, reference FROM whitetower.catalog_servers
+SELECT id, key, reference, last_seen_at FROM whitetower.catalog_servers
 WHERE reference = ANY($1::text[]) AND merged_into IS NULL
 `
 
 type ServersByReferenceRow struct {
-	ID        uuid.UUID
-	Key       string
-	Reference string
+	ID         uuid.UUID
+	Key        string
+	Reference  string
+	LastSeenAt time.Time
 }
 
 // What tooling reports bring --------------------------------------------------
@@ -2440,7 +2402,12 @@ func (q *Queries) ServersByReference(ctx context.Context, refs []string) ([]Serv
 	var items []ServersByReferenceRow
 	for rows.Next() {
 		var i ServersByReferenceRow
-		if err := rows.Scan(&i.ID, &i.Key, &i.Reference); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Key,
+			&i.Reference,
+			&i.LastSeenAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
