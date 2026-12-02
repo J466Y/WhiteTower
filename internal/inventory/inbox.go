@@ -58,6 +58,38 @@ func dismissible(kind string) bool {
 	}
 }
 
+// ownerNotice returns the kind of the notice that tells an agent's primary
+// owner of the advisory committee's decision on its proposal (T4 to T6), or
+// the empty string for any other action.
+func ownerNotice(action string) string {
+	switch action {
+	case "request_changes":
+		return "agent_changes_requested"
+	case "reject":
+		return "agent_rejected"
+	case "validate":
+		return "agent_validated"
+	default:
+		return ""
+	}
+}
+
+// addNotice puts a notice about the agent in the inbox of the principal, or
+// of everyone who holds the role, given: one of the two.
+func addNotice(ctx context.Context, q *inventorydb.Queries, kind string, principal *uuid.UUID, role *string, agentID uuid.UUID, now time.Time) error {
+	id, err := uuid.NewV7()
+	if err != nil {
+		return fmt.Errorf("generating the inbox item's ID: %w", err)
+	}
+	if err := q.AddInboxItem(ctx, inventorydb.AddInboxItemParams{
+		ID: id, PrincipalID: principal, Role: role, Kind: kind, SubjectType: "agent", SubjectID: agentID, AgentID: agentID,
+		CreatedAt: now,
+	}); err != nil {
+		return fmt.Errorf("adding the notice %s about the agent to the inbox: %w", kind, err)
+	}
+	return nil
+}
+
 // Inbox returns a page of the open items in the caller's inbox, newest first,
 // after the position given, and whether more follow. It lists the items
 // addressed to the caller, and those addressed to one of the roles that the

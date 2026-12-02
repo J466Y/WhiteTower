@@ -538,6 +538,18 @@ UPDATE whitetower.inbox_items SET resolved_at = sqlc.arg(resolved_at)
 WHERE kind = sqlc.arg(kind) AND subject_type = sqlc.arg(subject_type) AND subject_id = sqlc.arg(subject_id)
   AND resolved_at IS NULL;
 
+-- name: ResolveAgentInboxItems :exec
+-- Takes the open items of one kind about an agent out of every inbox.
+UPDATE whitetower.inbox_items SET resolved_at = sqlc.arg(resolved_at)
+WHERE agent_id = sqlc.arg(agent_id)::uuid AND kind = sqlc.arg(kind) AND resolved_at IS NULL;
+
+-- name: MoveReviewReminders :exec
+-- Gives the open reminders of the agent's reviews that one principal holds
+-- to another.
+UPDATE whitetower.inbox_items SET principal_id = sqlc.arg(to_principal)::uuid
+WHERE agent_id = sqlc.arg(agent_id)::uuid AND kind = 'review_due' AND principal_id = sqlc.arg(from_principal)::uuid
+  AND resolved_at IS NULL;
+
 -- name: InboxItems :many
 -- The open items in a reader's inbox, newest first: those addressed to them,
 -- and those addressed to one of the roles given. With an item's ID, only

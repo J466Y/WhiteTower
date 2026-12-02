@@ -592,7 +592,7 @@ func (inv *Inventory) apply(ctx context.Context, tx *db.Tx, caller auth.Principa
 			return fmt.Errorf("recording the decision on the use case: %w", err)
 		}
 	}
-	if err := affectInbox(ctx, q, t.action, a.ID, now); err != nil {
+	if err := affectInbox(ctx, q, t.action, a, now); err != nil {
 		return err
 	}
 	// A rejected or retired agent no longer changes, so its pending ownership
@@ -738,11 +738,23 @@ func (inv *Inventory) SystemTransition(ctx context.Context, tx *db.Tx, agentID u
 	if err != nil || len(t.unmet(f)) > 0 {
 		return false, err
 	}
+	now := inv.clk.Now().UTC()
+	// An automatic suspension tells the advisory committee and the operators
+	// (T11), before the version: no inbox write holds the version counter
+	// (P1-04's progress notes of 2026-12-02). Its only caller, the lifecycle
+	// guard, holds no version before it calls this.
+	if t.action == "auto_suspend" {
+		for _, role := range []authz.Role{authz.RoleAdvisory, authz.RoleOperator} {
+			to := string(role)
+			if err := addNotice(ctx, q, "agent_suspended", nil, &to, agentID, now); err != nil {
+				return false, err
+			}
+		}
+	}
 	version, err := inv.versions.Next(ctx, tx)
 	if err != nil {
 		return false, err
 	}
-	now := inv.clk.Now().UTC()
 	a := Agent{ID: row.ID, LifecycleState: row.LifecycleState, ActivatedAt: row.ActivatedAt, RetiredAt: row.RetiredAt, Version: row.Version}
 	moved := t.move(a, reason, now)
 	n, err := q.SetLifecycleState(ctx, lifecycleParams(moved, now))
@@ -841,8 +853,26 @@ func affectUseCase(ctx context.Context, q *inventorydb.Queries, action string, u
 }
 
 // affectInbox puts a submitted proposal in the advisory committee's inbox,
-// and takes it out once it is withdrawn, decided on or retired.
-func affectInbox(ctx context.Context, q *inventorydb.Queries, action string, agentID uuid.UUID, now time.Time) error {
+// and takes it out once it is withdrawn, decided on or retired. A decision
+// on the proposal tells the agent's primary owner, with a notice (T4 to T6).
+// A rejection or a retirement takes the agent's requests to enable tooling
+// out of the advisory committee's inbox: the agent no longer changes, so
+// none of them can be approved; the requests stay pending. It runs before
+// the transition takes its version, as every write of the inbox does: none
+// holds the version counter (P1-04's progress notes of 2026-12-02).
+func affectInbox(ctx context.Context, q *inventorydb.Queries, action string, a *Agent, now time.Time) error {
+	if notice := ownerNotice(action); notice != "" {
+		if err := addNotice(ctx, q, notice, &a.PrimaryOwner.ID, nil, a.ID, now); err != nil {
+			return err
+		}
+	}
+	if action == "reject" || action == "retire" {
+		if err := q.ResolveAgentInboxItems(ctx, inventorydb.ResolveAgentInboxItemsParams{
+			ResolvedAt: &now, AgentID: a.ID, Kind: "tooling_request",
+		}); err != nil {
+			return fmt.Errorf("taking the agent's requests to enable tooling out of the inbox: %w", err)
+		}
+	}
 	const kind, subject = "use_case_validation", "agent"
 	switch action {
 	case "submit":
@@ -852,13 +882,13 @@ func affectInbox(ctx context.Context, q *inventorydb.Queries, action string, age
 		}
 		advisory := string(authz.RoleAdvisory)
 		if err := q.AddInboxItem(ctx, inventorydb.AddInboxItemParams{
-			ID: id, Role: &advisory, Kind: kind, SubjectType: subject, SubjectID: agentID, AgentID: agentID, CreatedAt: now,
+			ID: id, Role: &advisory, Kind: kind, SubjectType: subject, SubjectID: a.ID, AgentID: a.ID, CreatedAt: now,
 		}); err != nil {
 			return fmt.Errorf("adding the proposal to the advisory committee's inbox: %w", err)
 		}
 	case "withdraw", "request_changes", "reject", "validate", "retire":
 		if err := q.ResolveInboxItems(ctx, inventorydb.ResolveInboxItemsParams{
-			ResolvedAt: &now, Kind: kind, SubjectType: subject, SubjectID: agentID,
+			ResolvedAt: &now, Kind: kind, SubjectType: subject, SubjectID: a.ID,
 		}); err != nil {
 			return fmt.Errorf("taking the proposal out of the inbox: %w", err)
 		}

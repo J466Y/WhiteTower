@@ -632,6 +632,16 @@ func makePrimary(ctx context.Context, q *inventorydb.Queries, agentID, newOwner,
 	}); err != nil {
 		return fmt.Errorf("assigning the primary owner: %w", err)
 	}
+	// The former primary owner's reminders of the agent's review go to the
+	// new one, who now completes it. Its callers have not taken a version:
+	// no inbox write holds the version counter.
+	if primary.PrincipalID != uuid.Nil {
+		if err := q.MoveReviewReminders(ctx, inventorydb.MoveReviewRemindersParams{
+			ToPrincipal: newOwner, AgentID: agentID, FromPrincipal: primary.PrincipalID,
+		}); err != nil {
+			return fmt.Errorf("giving the former primary owner's reminders to the new one: %w", err)
+		}
+	}
 	return nil
 }
 

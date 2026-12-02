@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -113,7 +114,7 @@ func TestEachPendingItemIsInTheRightInboxesUntilHandled(t *testing.T) {
 		var got []held
 		for _, i := range f.inbox(t, p) {
 			if i.Dismissible {
-				t.Errorf("%s's %s item is dismissible", name, i.Kind)
+				continue // a notice, such as the owner's of a validation
 			}
 			h := held{kind: i.Kind, subject: i.SubjectID, role: i.Role}
 			if i.AgentID != nil {
@@ -406,5 +407,202 @@ func TestAnInboxReadThatRunsOutOfTimeIsRefused(t *testing.T) {
 	refused(t, err, inventory.TimedOut)
 	if took := time.Since(start); took < time.Second || took > 10*time.Second {
 		t.Errorf("the read ran for %s, want about the statement timeout of 1s", took)
+	}
+}
+
+// countedAtNext counts, each time a transaction takes its version, what a
+// query reads in that transaction: a test sees from it what a writer wrote
+// before it took the version counter.
+type countedAtNext struct {
+	inventory.StateVersions
+	query  string
+	mu     sync.Mutex
+	counts []int
+}
+
+func (v *countedAtNext) Next(ctx context.Context, tx *db.Tx) (int64, error) {
+	var n int
+	if err := tx.QueryRow(ctx, v.query).Scan(&n); err != nil {
+		return 0, err
+	}
+	v.mu.Lock()
+	v.counts = append(v.counts, n)
+	v.mu.Unlock()
+	return v.StateVersions.Next(ctx, tx)
+}
+
+// seen returns what the query read, once for each version taken.
+func (v *countedAtNext) seen() []int {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return slices.Clone(v.counts)
+}
+
+// counting returns an inventory whose transactions count, as they take their
+// version, what the query reads.
+func (f *fixture) counting(query string) (*inventory.Inventory, *countedAtNext) {
+	versions := &countedAtNext{StateVersions: f.opts.Versions, query: query}
+	opts := f.opts
+	opts.Versions = versions
+	return inventory.New(opts), versions
+}
+
+// notices counts the notices about agents in the inbox.
+const notices = `SELECT count(*) FROM whitetower.inbox_items
+	WHERE kind IN ('agent_changes_requested', 'agent_rejected', 'agent_validated', 'agent_suspended')`
+
+// The advisory committee's decision on a proposal tells the agent's primary
+// owner, with a notice in their inbox alone, which they may dismiss (T4 to
+// T6). Each decision writes its notice before it takes its version.
+func TestADecisionOnAProposalTellsItsPrimaryOwner(t *testing.T) {
+	f := setup(t)
+	inv, versions := f.counting(notices)
+	decisions := []struct {
+		agent          *inventory.Agent
+		action, notice string
+	}{
+		{f.submitted(t, "changes"), "request_changes", "agent_changes_requested"},
+		{f.submitted(t, "rejected"), "reject", "agent_rejected"},
+		{f.submitted(t, "validated"), "validate", "agent_validated"},
+	}
+	for _, d := range decisions {
+		if _, err := inv.Transition(context.Background(), f.alex, d.agent.ID, d.agent.Version, d.action, "Decided."); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := versions.seen(); !slices.Equal(got, []int{1, 2, 3}) {
+		t.Errorf("the decisions saw %v notices as they took their versions, want 1, 2 and 3", got)
+	}
+	items := f.inbox(t, f.olivia)
+	for _, d := range decisions {
+		i := slices.IndexFunc(items, func(i inventory.InboxItem) bool { return i.Kind == d.notice })
+		if i < 0 || items[i].SubjectType != "agent" || items[i].SubjectID != d.agent.ID || items[i].AgentID == nil ||
+			*items[i].AgentID != d.agent.ID || items[i].Role != "" || !items[i].Dismissible || !items[i].CreatedAt.Equal(epoch) {
+			t.Errorf("the primary owner's inbox holds %+v, want the notice %s about %s", items, d.notice, d.agent.ID)
+		}
+	}
+	for _, p := range []auth.Principal{f.otto, f.alex, f.omar} {
+		if items := f.inbox(t, p); slices.ContainsFunc(items, func(i inventory.InboxItem) bool { return i.Dismissible }) {
+			t.Errorf("%s's inbox holds the owner's notices: %+v", p.Name, items)
+		}
+	}
+}
+
+// White Tower's suspension of an agent tells the advisory committee and the
+// operators, each person with their own copy, which they may dismiss (T11).
+// The suspension writes its notices before it takes its version; one that
+// does not happen writes none.
+func TestAnAutomaticSuspensionTellsTheCommitteeAndTheOperators(t *testing.T) {
+	f := setup(t)
+	inv, versions := f.counting(`SELECT count(*) FROM whitetower.inbox_items WHERE kind = 'agent_suspended'`)
+	a := f.inState(t, "invoice-triage", "active")
+	f.setStatus(t, f.olivia, "inactive")
+	suspend := func() bool {
+		t.Helper()
+		var moved bool
+		if err := f.pool.InTx(context.Background(), func(ctx context.Context, tx *db.Tx) error {
+			var err error
+			moved, err = inv.SystemTransition(ctx, tx, a.ID, inventory.Cause{Action: "auto_suspend", Reason: "owner_inactive"})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return moved
+	}
+	if !suspend() {
+		t.Fatal("the agent was not suspended")
+	}
+	if got := versions.seen(); !slices.Equal(got, []int{2}) {
+		t.Errorf("the suspension saw %v notices as it took its version, want 2", got)
+	}
+	both := f.member(t, "Bo Both", "advisory", "operator")
+	for _, tt := range []struct {
+		reader auth.Principal
+		roles  []string
+	}{
+		{f.alex, []string{"advisory"}},
+		{f.omar, []string{"operator"}},
+		{both, []string{"advisory", "operator"}},
+		{f.otto, nil},
+		{f.uma, nil},
+	} {
+		var roles []string
+		for _, i := range f.inbox(t, tt.reader) {
+			if i.Kind == "agent_suspended" && i.SubjectID == a.ID && i.Dismissible {
+				roles = append(roles, i.Role)
+			}
+		}
+		slices.Sort(roles)
+		if !slices.Equal(roles, tt.roles) {
+			t.Errorf("%s holds the suspension for the roles %v, want %v", tt.reader.Name, roles, tt.roles)
+		}
+	}
+	if suspend() {
+		t.Fatal("a suspended agent was suspended again")
+	}
+	if n := scalar[int](t, f, `SELECT count(*) FROM whitetower.inbox_items WHERE kind = 'agent_suspended'`); n != 2 {
+		t.Errorf("%d notices of suspension, want 2", n)
+	}
+}
+
+// A rejection and a retirement take the agent's requests to enable tooling
+// out of the advisory committee's inbox, since the agent no longer changes;
+// the requests stay pending, and other agents' requests stay in the inbox.
+func TestARejectionOrARetirementTakesTheRequestsToEnableToolingOutOfTheInbox(t *testing.T) {
+	f := setup(t)
+	proposed := f.submitted(t, "proposed")
+	retired := f.inState(t, "retired", "active")
+	other := f.inState(t, "other", "active")
+	requests := []uuid.UUID{
+		f.toolingRequest(t, proposed.ID, f.olivia), f.toolingRequest(t, retired.ID, f.olivia), f.toolingRequest(t, other.ID, f.olivia),
+	}
+	if _, err := f.act(f.alex, proposed, "reject", "Not justified."); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.act(f.olivia, f.get(t, retired.ID), "retire", "No longer needed."); err != nil {
+		t.Fatal(err)
+	}
+	items := f.inbox(t, f.alex)
+	if holds(items, "tooling_request", requests[0]) || holds(items, "tooling_request", requests[1]) ||
+		!holds(items, "tooling_request", requests[2]) {
+		t.Errorf("the advisory committee's inbox holds %+v, want the other agent's request alone", items)
+	}
+	if n := scalar[int](t, f, `SELECT count(*) FROM whitetower.tooling_requests WHERE status = 'pending'`); n != 3 {
+		t.Errorf("%d requests pending, want 3", n)
+	}
+}
+
+// A new primary owner, by a reassignment or an accepted transfer, takes over
+// the former owner's reminder of the agent's review, before the change takes
+// its version.
+func TestANewPrimaryOwnerTakesOverTheReviewsReminder(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	a := f.inState(t, "invoice-triage", "active")
+	r := f.openReview(t, a.ID)
+	f.clk.Advance(r.DueAt.Add(-30 * day).Sub(f.clk.Now()))
+	if err := f.runGuard(t); err != nil {
+		t.Fatal(err)
+	}
+	inv, versions := f.counting(fmt.Sprintf(`SELECT count(*) FROM whitetower.inbox_items
+		WHERE kind = 'review_due' AND principal_id = '%s' AND resolved_at IS NULL`, f.otto.ID))
+	if _, err := inv.Reassign(ctx, f.omar, a.ID, f.get(t, a.ID).Version, uuid.MustParse(f.otto.ID), "Reorganization."); err != nil {
+		t.Fatal(err)
+	}
+	if got := versions.seen(); !slices.Equal(got, []int{1}) {
+		t.Errorf("the reassignment saw %v reminders of the new owner as it took its version, want 1", got)
+	}
+	if !holds(f.inbox(t, f.otto), "review_due", r.ID) || holds(f.inbox(t, f.olivia), "review_due", r.ID) {
+		t.Error("the reminder did not go to the new primary owner")
+	}
+	transfer, err := f.inv.RequestTransfer(ctx, f.otto, a.ID, uuid.MustParse(f.olivia.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.inv.AcceptTransfer(ctx, f.olivia, a.ID, transfer.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !holds(f.inbox(t, f.olivia), "review_due", r.ID) || holds(f.inbox(t, f.otto), "review_due", r.ID) {
+		t.Error("the reminder did not go to the owner who accepted the transfer")
 	}
 }

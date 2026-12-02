@@ -1530,6 +1530,25 @@ func (q *Queries) LockUseCase(ctx context.Context, id uuid.UUID) (WhitetowerUseC
 	return i, err
 }
 
+const moveReviewReminders = `-- name: MoveReviewReminders :exec
+UPDATE whitetower.inbox_items SET principal_id = $1::uuid
+WHERE agent_id = $2::uuid AND kind = 'review_due' AND principal_id = $3::uuid
+  AND resolved_at IS NULL
+`
+
+type MoveReviewRemindersParams struct {
+	ToPrincipal   uuid.UUID
+	AgentID       uuid.UUID
+	FromPrincipal uuid.UUID
+}
+
+// Gives the open reminders of the agent's reviews that one principal holds
+// to another.
+func (q *Queries) MoveReviewReminders(ctx context.Context, arg MoveReviewRemindersParams) error {
+	_, err := q.db.Exec(ctx, moveReviewReminders, arg.ToPrincipal, arg.AgentID, arg.FromPrincipal)
+	return err
+}
+
 const pendingTransfers = `-- name: PendingTransfers :many
 SELECT id, agent_id, from_principal_id, to_principal_id, requested_by, requested_at, status, decided_at FROM whitetower.ownership_transfers
 WHERE agent_id = ANY($1::uuid[]) AND status = 'pending'
@@ -1788,6 +1807,23 @@ func (q *Queries) RecordTransition(ctx context.Context, arg RecordTransitionPara
 		arg.StateVersion,
 		arg.OccurredAt,
 	)
+	return err
+}
+
+const resolveAgentInboxItems = `-- name: ResolveAgentInboxItems :exec
+UPDATE whitetower.inbox_items SET resolved_at = $1
+WHERE agent_id = $2::uuid AND kind = $3 AND resolved_at IS NULL
+`
+
+type ResolveAgentInboxItemsParams struct {
+	ResolvedAt *time.Time
+	AgentID    uuid.UUID
+	Kind       string
+}
+
+// Takes the open items of one kind about an agent out of every inbox.
+func (q *Queries) ResolveAgentInboxItems(ctx context.Context, arg ResolveAgentInboxItemsParams) error {
+	_, err := q.db.Exec(ctx, resolveAgentInboxItems, arg.ResolvedAt, arg.AgentID, arg.Kind)
 	return err
 }
 
