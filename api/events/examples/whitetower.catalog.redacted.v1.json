@@ -1,0 +1,35 @@
+{
+  "specversion": "1.0",
+  "id": "0192f1d0-3c5a-7e21-8a4b-000000000039",
+  "source": "/core",
+  "type": "whitetower.catalog.redacted.v1",
+  "time": "2026-12-02T10:15:04.512Z",
+  "datacontenttype": "application/json",
+  "data": {
+    "rules_version": 2,
+    "entries": [
+      {
+        "type": "server",
+        "key": "zapier",
+        "reference_sha256": "3b1f7a0d4f1ec0b2a6c1d0a9e5f4c3b2a19087f6e5d4c3b2a1908f7e6d5c4b3a",
+        "previous_reference_sha256": "9e8d7c6b5a49382716051f2e3d4c5b6a79880f1e2d3c4b5a6978f0e1d2c3b4a5"
+      },
+      {
+        "type": "server",
+        "key": "zapier-2",
+        "reference_sha256": "3b1f7a0d4f1ec0b2a6c1d0a9e5f4c3b2a19087f6e5d4c3b2a1908f7e6d5c4b3a",
+        "previous_reference_sha256": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+        "merged_into": "zapier"
+      },
+      {
+        "type": "model",
+        "key": "gateway-2/gpt-4o",
+        "reference_sha256": "552ee0c1121a25da5906e043255dfd351d0660140642ebf0faf7b5ad579dcac5",
+        "discovered": true
+      }
+    ],
+    "actor": {
+      "type": "system"
+    }
+  }
+}
