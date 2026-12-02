@@ -21,9 +21,9 @@ import (
 	"github.com/cedar-policy/cedar-go/x/exp/schema/validate"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
-	"github.com/J466Y/WhiteTower/test/conformance/canonical"
+	"github.com/J466Y/WhiteTower/internal/platform/canonical"
+	"github.com/J466Y/WhiteTower/internal/tooling"
 	"github.com/J466Y/WhiteTower/test/conformance/profile"
-	"github.com/J466Y/WhiteTower/test/conformance/tooling"
 )
 
 // policyVector is a policy of a vector.

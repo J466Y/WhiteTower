@@ -16,7 +16,7 @@ import (
 	"slices"
 	"unicode/utf16"
 
-	"github.com/J466Y/WhiteTower/test/conformance/canonical"
+	"github.com/J466Y/WhiteTower/internal/platform/canonical"
 )
 
 // Definition is a tool's definition as section 4.10 hashes it.

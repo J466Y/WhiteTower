@@ -4,8 +4,8 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/J466Y/WhiteTower/internal/tooling"
 	"github.com/J466Y/WhiteTower/test/conformance/profile"
-	"github.com/J466Y/WhiteTower/test/conformance/tooling"
 )
 
 // FuzzGenerateRules checks that the generator either refuses a policy's rules

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/J466Y/WhiteTower/test/conformance/canonical"
-	"github.com/J466Y/WhiteTower/test/conformance/tooling"
+	"github.com/J466Y/WhiteTower/internal/platform/canonical"
+	"github.com/J466Y/WhiteTower/internal/tooling"
 )
 
 func TestMCPDefinitionsRefusesWhatIsNotAToolsListResponse(t *testing.T) {

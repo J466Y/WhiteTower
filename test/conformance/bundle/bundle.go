@@ -26,8 +26,8 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	"github.com/J466Y/WhiteTower/api/policy"
-	"github.com/J466Y/WhiteTower/test/conformance/canonical"
-	"github.com/J466Y/WhiteTower/test/conformance/tooling"
+	"github.com/J466Y/WhiteTower/internal/platform/canonical"
+	"github.com/J466Y/WhiteTower/internal/tooling"
 )
 
 // Format constants of whitetower.bundle.v1.
