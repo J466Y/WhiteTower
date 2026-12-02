@@ -19,7 +19,8 @@ flowchart LR
 | `internal/api/moduleapi` | The module API of the module contracts, on ConnectRPC | Domain packages, the platform |
 | `internal/webui` | The embedded console | The platform |
 | `internal/<domain>` | The domain, from plan P1-02 on: the audit log, identities, the inventory, the catalog of MCP servers, tools and models, policies, the module registry, the kill switch | The platform, the embedded contract files of `api/` |
-| `internal/platform/...` | What every part shares: configuration, logging, metrics, tracing, the database, background jobs, notifications across replicas, the clock, the authentication hooks, rate limits, health, the TLS of the listeners (`servertls`) and of the core's clients (`tlsclient`) | Other platform packages, `internal/version` |
+| `internal/tooling` | What enforcement points report of an agent's tooling, as sections 4.10 and 6.11 of the module contracts define it: definition hashes, URLs as `url_host` reads and normalizes them, references and their string forms, EP-14's redaction, the transforms, a tool's record of `context.args` and the catalog file. No database: the catalog and the conformance kit both import it | The platform |
+| `internal/platform/...` | What every part shares: configuration, logging, metrics, tracing, the database, background jobs, notifications across replicas, the clock, the authentication hooks, rate limits, health, the TLS of the listeners (`servertls`) and of the core's clients (`tlsclient`), and the canonical JSON of section 4.10 of the module contracts (`canonical`) | Other platform packages, `internal/version` |
 | `internal/cli` | `wtctl` | The generated API client, the platform |
 | `pkg/apiclient`, `pkg/moduleapi` | Generated code, public: the API client and the module API's types | |
 | `pkg/auditverify` | Public: the verification library of the audit log, for `wtctl`, the API and auditors | Nothing of White Tower |
@@ -56,6 +57,10 @@ Package-level values that never change are fine: constants, lookup tables, compi
 ### The audit log's verifier shares no code with the core
 
 **Enforced** (`depguard`, rule `verifier`). `pkg/auditverify` imports nothing of White Tower: it implements the formats the core writes (RFC 6962 trees, C2SP checkpoints) on its own, from their standards, so that a fault in the core is not repeated in what checks it, and auditors can trust it apart from White Tower. The core's side is `audit.Log`, which reads the log for it; `test/tamper` checks the two against each other. A domain package does not import `pkg/`, so the two meet only in tests, the APIs and the CLI.
+
+### The core reuses the kit's reference implementations
+
+For review. Where the core needs what the conformance kit implements as its reference, such as the canonical JSON of section 4.10 or the redaction of EP-14, the code moves from `test/conformance` to a package under `internal/` that both import, rather than being written twice: `internal/platform/canonical` and `internal/tooling` (plan P1-16, pull request 3; the maintainer's decision of 2026-12-02). The vectors keep checking it, in Go and in Python, so the core computes exactly what enforcement points compute. Plan P1-06 follows this rule for the bundle verifier and the generator of usage rules. The audit log's verifier is the exception above, since it must not share the core's faults.
 
 ### Test helpers stay out of the server
 

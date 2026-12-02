@@ -10,12 +10,14 @@ Checks that a module implements the module contracts ([specification, section 9]
 | [`profile/`](profile/) | Reference implementation of the decision profile on `cedar-go`: the check of requests against the profile, request mapping, combining algorithm, gate, and the catalog check with blocks, which decides a tool or model action in the order of section 6.6. Also the generator of usage rules, the check of generated text, and the rules that a decision names |
 | [`bundle/`](bundle/) | Reference implementation of the bundle format: canonical manifests, signatures, verification, with the I-JSON in its own canonical form that manifests and catalog files must be, and catalog files checked against their schema and section 7.7's rules on keys, references, servers and argument names |
 | [`manifest/`](manifest/) | Reference reader of module manifests written in YAML: MAN-1's refusals, I-JSON, canonical JSON |
-| [`canonical/`](canonical/) | Reference reader and writer of the canonical JSON of section 4.10, which writes integers exactly, whatever their size, and refuses repeated member names, lone surrogates and numbers beyond a double where it writes them |
-| [`tooling/`](tooling/) | Reference implementation of what an enforcement point reports of an agent's tooling (section 4.10): definition hashes; references and their string forms, with the URLs that `url_host` reads (section 6.11) and normalizes; and the redaction of EP-14, with the deployment's rules. Also a tool's record of `context.args`, with the transforms of section 6.11 (EP-19), and the catalog file that the bundle verifier and the catalog check read (section 7.7) |
+| [`internal/platform/canonical`](../../internal/platform/canonical/) | Reference reader and writer of the canonical JSON of section 4.10, which writes integers exactly, whatever their size, and refuses repeated member names, lone surrogates and numbers beyond a double where it writes them. The core uses it too |
+| [`internal/tooling`](../../internal/tooling/) | Reference implementation of what an enforcement point reports of an agent's tooling (section 4.10): definition hashes; references and their string forms, with the URLs that `url_host` reads (section 6.11) and normalizes; and the redaction of EP-14, with the deployment's rules. Also a tool's record of `context.args`, with the transforms of section 6.11 (EP-19), and the catalog file that the bundle verifier and the catalog check read (section 7.7). The core uses it too, for the reports it receives (plan P1-16, step 4) |
 | [`kit/`](kit/) | The kit: a fake core that speaks the module API, the driver client, and the scenarios |
 | [`stubep/`](stubep/) | A minimal enforcement point in Go, enough to run the scenarios end to end. Not a product |
 | [`python/check_vectors.py`](python/check_vectors.py) | The vectors checked with Python: `cedarpy`, `cryptography`, PyYAML, `jsonschema` and `idna` |
 | [`driver-protocol.md`](driver-protocol.md) | How the kit tells a module under test what to do |
+
+The canonical JSON and the tooling code were the kit's own until plan P1-16 moved them into `internal/`, so that the core reuses them rather than keeping a second copy ([internals](../../docs/development/internals.md#the-core-reuses-the-kits-reference-implementations)). Their vectors still check them, on both stacks.
 
 ## How the kit works
 
@@ -28,7 +30,7 @@ Scenarios S-01, "start closed", and S-17, "stale renewals", run today against th
 ## Running it
 
 ```sh
-go test ./test/conformance/...                 # vectors (Go, cedar-go, yaml.v3, gowebpki/jcs, the kit's canonical JSON, x/net/idna), the stub's own tests, and scenarios S-01 and S-17 against the stub
+go test ./test/conformance/... ./internal/platform/canonical ./internal/tooling  # vectors (Go, cedar-go, yaml.v3, gowebpki/jcs, the canonical JSON, x/net/idna), the reference implementations' own tests, the stub's, and scenarios S-01 and S-17 against the stub
 python test/conformance/python/check_vectors.py  # the same vectors with cedarpy, cryptography, PyYAML, jsonschema and idna
 ```
 
