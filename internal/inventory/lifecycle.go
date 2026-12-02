@@ -852,7 +852,7 @@ func affectInbox(ctx context.Context, q *inventorydb.Queries, action string, age
 		}
 		advisory := string(authz.RoleAdvisory)
 		if err := q.AddInboxItem(ctx, inventorydb.AddInboxItemParams{
-			ID: id, Role: &advisory, Kind: kind, SubjectType: subject, SubjectID: agentID, CreatedAt: now,
+			ID: id, Role: &advisory, Kind: kind, SubjectType: subject, SubjectID: agentID, AgentID: agentID, CreatedAt: now,
 		}); err != nil {
 			return fmt.Errorf("adding the proposal to the advisory committee's inbox: %w", err)
 		}

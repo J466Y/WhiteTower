@@ -13,9 +13,9 @@ import (
 )
 
 const addInboxItem = `-- name: AddInboxItem :exec
-INSERT INTO whitetower.inbox_items (id, principal_id, role, kind, subject_type, subject_id, created_at)
+INSERT INTO whitetower.inbox_items (id, principal_id, role, kind, subject_type, subject_id, agent_id, created_at)
 VALUES ($1, $2, $3, $4, $5,
-  $6, $7)
+  $6, $7::uuid, $8)
 `
 
 type AddInboxItemParams struct {
@@ -25,11 +25,12 @@ type AddInboxItemParams struct {
 	Kind        string
 	SubjectType string
 	SubjectID   uuid.UUID
+	AgentID     uuid.UUID
 	CreatedAt   time.Time
 }
 
-// Adds an item to the inbox of one principal, or of everyone who holds one
-// role.
+// Adds an item about an agent to the inbox of one principal, or of everyone
+// who holds one role.
 func (q *Queries) AddInboxItem(ctx context.Context, arg AddInboxItemParams) error {
 	_, err := q.db.Exec(ctx, addInboxItem,
 		arg.ID,
@@ -38,6 +39,7 @@ func (q *Queries) AddInboxItem(ctx context.Context, arg AddInboxItemParams) erro
 		arg.Kind,
 		arg.SubjectType,
 		arg.SubjectID,
+		arg.AgentID,
 		arg.CreatedAt,
 	)
 	return err

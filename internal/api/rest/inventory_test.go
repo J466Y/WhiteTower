@@ -109,7 +109,7 @@ func ifMatch(etag string) http.Header { return http.Header{"If-Match": []string{
 // unbuilt lists the operations of plans P1-04 and P1-16 whose server side is
 // not built yet. The pull request that builds one removes it from here.
 var unbuilt = []string{
-	"listInboxItems",
+	"listInboxItems", "dismissInboxItem",
 	// P1-16: the catalog's blocks and usage rules.
 	"listCatalogBlocks", "issueCatalogBlock", "getCatalogBlock",
 	"requestCatalogUnblock", "approveCatalogUnblock", "declineCatalogUnblock", "compileUsageRules",

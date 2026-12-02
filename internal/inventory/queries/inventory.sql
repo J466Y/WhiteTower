@@ -526,11 +526,11 @@ WHERE agent_id = sqlc.arg(agent_id) AND status = 'pending'
 RETURNING id;
 
 -- name: AddInboxItem :exec
--- Adds an item to the inbox of one principal, or of everyone who holds one
--- role.
-INSERT INTO whitetower.inbox_items (id, principal_id, role, kind, subject_type, subject_id, created_at)
+-- Adds an item about an agent to the inbox of one principal, or of everyone
+-- who holds one role.
+INSERT INTO whitetower.inbox_items (id, principal_id, role, kind, subject_type, subject_id, agent_id, created_at)
 VALUES (sqlc.arg(id), sqlc.narg(principal_id), sqlc.narg(role), sqlc.arg(kind), sqlc.arg(subject_type),
-  sqlc.arg(subject_id), sqlc.arg(created_at));
+  sqlc.arg(subject_id), sqlc.arg(agent_id)::uuid, sqlc.arg(created_at));
 
 -- name: ResolveInboxItems :exec
 -- Takes the items of one kind about a subject out of every inbox.

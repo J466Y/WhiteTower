@@ -828,6 +828,12 @@ func (Server) ListInboxItems(context.Context, gen.ListInboxItemsRequestObject) (
 	return nil, notBuilt()
 }
 
+// DismissInboxItem takes a notice out of the caller's own inbox (P1-04,
+// step 10).
+func (Server) DismissInboxItem(context.Context, gen.DismissInboxItemRequestObject) (gen.DismissInboxItemResponseObject, error) {
+	return nil, notBuilt()
+}
+
 // beforeOf reads the position of a cursor of a list that goes newest first.
 func beforeOf(cursor *gen.Cursor) (*uuid.UUID, error) {
 	if cursor == nil {

@@ -135,6 +135,29 @@ SELECT pg_temp.must_fail('a review signed off before anyone completed it',
 UPDATE whitetower.reviews SET status = 'completed', signed_off_by = '00000000-0000-7000-8000-000000000002', signed_off_at = now()
   WHERE id = '00000000-0000-7000-8000-000000000060';
 
+-- Each person dismisses their own copy of a notice, and nothing else (plan
+-- P1-04, pull request 7).
+INSERT INTO whitetower.inbox_items (id, principal_id, kind, subject_type, subject_id, agent_id) VALUES
+  ('00000000-0000-7000-8000-000000000070', '00000000-0000-7000-8000-000000000001', 'agent_validated', 'agent',
+   '00000000-0000-7000-8000-000000000020', '00000000-0000-7000-8000-000000000020');
+INSERT INTO whitetower.inbox_items (id, role, kind, subject_type, subject_id, agent_id) VALUES
+  ('00000000-0000-7000-8000-000000000071', 'advisory', 'use_case_validation', 'agent',
+   '00000000-0000-7000-8000-000000000020', '00000000-0000-7000-8000-000000000020');
+SELECT pg_temp.must_fail('someone dismisses another person''s copy of a notice',
+  $$INSERT INTO whitetower.inbox_dismissals (item_id, principal_id, dismissed_at)
+    VALUES ('00000000-0000-7000-8000-000000000070', '00000000-0000-7000-8000-000000000002', now())$$, '42501');
+SELECT pg_temp.must_fail('a work item is dismissed',
+  $$INSERT INTO whitetower.inbox_dismissals (item_id, principal_id, dismissed_at)
+    VALUES ('00000000-0000-7000-8000-000000000071', '00000000-0000-7000-8000-000000000002', now())$$, '23000');
+INSERT INTO whitetower.inbox_dismissals (item_id, principal_id, dismissed_at)
+  VALUES ('00000000-0000-7000-8000-000000000070', '00000000-0000-7000-8000-000000000001', now());
+SELECT pg_temp.must_fail('runtime role takes a dismissal back',
+  $$DELETE FROM whitetower.inbox_dismissals$$, '42501');
+RESET ROLE;
+SELECT pg_temp.must_fail('owner takes a dismissal back',
+  $$DELETE FROM whitetower.inbox_dismissals$$, '42501');
+SET ROLE wt_app;
+
 -- 4. Structural invariants.
 SELECT pg_temp.must_fail('a second primary owner',
   $$INSERT INTO whitetower.agent_owners (id, agent_id, principal_id, role, assigned_by)

@@ -319,7 +319,8 @@ func (inv *Inventory) RequestTransfer(ctx context.Context, caller auth.Principal
 			return fmt.Errorf("generating the inbox item's ID: %w", err)
 		}
 		if err := q.AddInboxItem(ctx, inventorydb.AddInboxItemParams{
-			ID: item, PrincipalID: &to, Kind: "ownership_transfer", SubjectType: "ownership_transfer", SubjectID: id, CreatedAt: now,
+			ID: item, PrincipalID: &to, Kind: "ownership_transfer", SubjectType: "ownership_transfer", SubjectID: id, AgentID: agentID,
+			CreatedAt: now,
 		}); err != nil {
 			return fmt.Errorf("adding the transfer to its recipient's inbox: %w", err)
 		}
