@@ -1809,28 +1809,44 @@ type Harness struct {
 	Description string `json:"description"`
 }
 
-// InboxItem Work that waits for the caller, addressed to them or to one of their roles.
+// InboxItem Work or a notice for the caller, addressed to them or to one of their roles.
 type InboxItem struct {
 	// AgentId The agent the item is about, when there is one.
 	AgentId   *openapi_types.UUID `json:"agentId,omitempty"`
 	CreatedAt time.Time           `json:"createdAt"`
-	Id        openapi_types.UUID  `json:"id"`
 
-	// Kind What waits: `use_case_validation`, `policy_approval`,
+	// Dismissible Whether the item is a notice, which asks for no action and which
+	// the caller dismisses from their own inbox (`dismissInboxItem`).
+	// Work leaves the inbox once someone handles it.
+	Dismissible *bool              `json:"dismissible,omitempty"`
+	Id          openapi_types.UUID `json:"id"`
+
+	// Kind What the item is. Work, which leaves every inbox once someone
+	// handles it: `use_case_validation`, `policy_approval`,
 	// `review_due`, `review_signoff`, `halt_release`,
 	// `ownership_transfer`, `module_approval`, `catalog_review` (an
 	// entry, a definition or a digest of the catalog that waits for
 	// review), `tooling_request` (a request to enable tooling for an
-	// agent) or `unblock_request` (a request to lift a block). Later
-	// plans add kinds, and a client shows a kind it does not know
-	// generically.
+	// agent) or `unblock_request` (a request to lift a block). A
+	// notice, which each person dismisses from their own inbox:
+	// `agent_changes_requested`, `agent_rejected` and `agent_validated`
+	// (the advisory committee's decision on a proposal, to its primary
+	// owner), `agent_suspended` (White Tower suspended an agent whose
+	// owner left or whose review lapsed, to the advisory committee and
+	// the operators) or `role_granted` (someone created a service
+	// account with the steering, advisory or operator role, to the
+	// steering committee). Later plans add kinds, and a client shows a
+	// kind it does not know generically.
 	Kind string `json:"kind"`
 
 	// Role The caller's role that the item is addressed to; absent when it is addressed to the caller.
 	Role      *InboxItemRole     `json:"role,omitempty"`
 	SubjectId openapi_types.UUID `json:"subjectId"`
 
-	// SubjectType The kind of resource the item is about, such as `agent`, `review` or `ownership_transfer`.
+	// SubjectType The kind of resource the item is about: `agent`, `review`,
+	// `ownership_transfer`, `tooling_request`, `catalog_server`,
+	// `catalog_tool`, `catalog_model` or `audit_event`. Later plans add
+	// kinds of resources.
 	SubjectType string `json:"subjectType"`
 }
 
@@ -2566,6 +2582,9 @@ type DelegateId = openapi_types.UUID
 // IfMatch defines model for IfMatch.
 type IfMatch = string
 
+// InboxItemId defines model for InboxItemId.
+type InboxItemId = openapi_types.UUID
+
 // Limit defines model for Limit.
 type Limit = int
 
@@ -3278,6 +3297,9 @@ type ServerInterface interface {
 	// ListInboxItems List the caller's pending work
 	// (GET /inbox)
 	ListInboxItems(w http.ResponseWriter, r *http.Request, params ListInboxItemsParams)
+	// DismissInboxItem Dismiss a notice from the caller's inbox
+	// (POST /inbox/{id}/dismissal)
+	DismissInboxItem(w http.ResponseWriter, r *http.Request, id InboxItemId)
 	// GetMe Get the calling principal
 	// (GET /me)
 	GetMe(w http.ResponseWriter, r *http.Request)
@@ -5882,6 +5904,32 @@ func (siw *ServerInterfaceWrapper) ListInboxItems(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// DismissInboxItem operation middleware
+func (siw *ServerInterfaceWrapper) DismissInboxItem(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id InboxItemId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DismissInboxItem(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetMe operation middleware
 func (siw *ServerInterfaceWrapper) GetMe(w http.ResponseWriter, r *http.Request) {
 
@@ -6618,6 +6666,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/reviews/{id}/sign-off", wrapper.SignOffReview)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/data-categories", wrapper.ListDataCategories)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/inbox", wrapper.ListInboxItems)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/inbox/{id}/dismissal", wrapper.DismissInboxItem)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/catalog/servers", wrapper.ListCatalogServers)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/catalog/servers/{id}", wrapper.GetCatalogServer)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/catalog/servers/{id}/approve", wrapper.ApproveCatalogServer)
@@ -8984,6 +9033,39 @@ func (response ListInboxItemsdefaultApplicationProblemPlusJSONResponse) VisitLis
 	return err
 }
 
+type DismissInboxItemRequestObject struct {
+	Id InboxItemId `json:"id"`
+}
+
+type DismissInboxItemResponseObject interface {
+	VisitDismissInboxItemResponse(w http.ResponseWriter) error
+}
+
+type DismissInboxItem204Response struct {
+}
+
+func (response DismissInboxItem204Response) VisitDismissInboxItemResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DismissInboxItemdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response DismissInboxItemdefaultApplicationProblemPlusJSONResponse) VisitDismissInboxItemResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetMeRequestObject struct {
 }
 
@@ -9857,6 +9939,9 @@ type StrictServerInterface interface {
 	// ListInboxItems List the caller's pending work
 	// (GET /inbox)
 	ListInboxItems(ctx context.Context, request ListInboxItemsRequestObject) (ListInboxItemsResponseObject, error)
+	// DismissInboxItem Dismiss a notice from the caller's inbox
+	// (POST /inbox/{id}/dismissal)
+	DismissInboxItem(ctx context.Context, request DismissInboxItemRequestObject) (DismissInboxItemResponseObject, error)
 	// GetMe Get the calling principal
 	// (GET /me)
 	GetMe(ctx context.Context, request GetMeRequestObject) (GetMeResponseObject, error)
@@ -11529,6 +11614,32 @@ func (sh *strictHandler) ListInboxItems(w http.ResponseWriter, r *http.Request, 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListInboxItemsResponseObject); ok {
 		if err := validResponse.VisitListInboxItemsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DismissInboxItem operation middleware
+func (sh *strictHandler) DismissInboxItem(w http.ResponseWriter, r *http.Request, id InboxItemId) {
+	var request DismissInboxItemRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DismissInboxItem(ctx, request.(DismissInboxItemRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DismissInboxItem")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DismissInboxItemResponseObject); ok {
+		if err := validResponse.VisitDismissInboxItemResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

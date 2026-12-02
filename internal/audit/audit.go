@@ -79,16 +79,25 @@ func NewWriter(catalog *Catalog, clk clock.Clock) *Writer {
 // fails when e is not a valid event of the core, or cannot be stored: the
 // caller returns the error, and InTx rolls the whole change back.
 func (w *Writer) Record(ctx context.Context, tx *db.Tx, e Event) error {
+	_, err := w.RecordID(ctx, tx, e)
+	return err
+}
+
+// RecordID records e as Record does, and returns the ID of the event it
+// recorded, so that its caller can name the event: an inbox item whose
+// subject is the event does (plan P1-04, pull request 7; plan P1-17, step
+// 4). Record calls it, so that the two never record an event differently.
+func (w *Writer) RecordID(ctx context.Context, tx *db.Tx, e Event) (uuid.UUID, error) {
 	if t, ok := w.catalog.types[e.Type]; ok && !slices.Contains(t.emitters, "core") {
-		return fmt.Errorf("audit: %s: the core does not emit this type", e.Type)
+		return uuid.Nil, fmt.Errorf("audit: %s: the core does not emit this type", e.Type)
 	}
 	id, err := uuid.NewV7()
 	if err != nil {
-		return err
+		return uuid.Nil, err
 	}
 	data, err := json.Marshal(e.Data)
 	if err != nil {
-		return fmt.Errorf("audit: %s: encoding the data: %w", e.Type, err)
+		return uuid.Nil, fmt.Errorf("audit: %s: encoding the data: %w", e.Type, err)
 	}
 	at := w.clock.Now().UTC().Truncate(time.Millisecond)
 	env := envelope{
@@ -101,15 +110,15 @@ func (w *Writer) Record(ctx context.Context, tx *db.Tx, e Event) error {
 	}
 	canonical, decoded, err := canonicalize(env)
 	if err != nil {
-		return fmt.Errorf("audit: %s: %w", e.Type, err)
+		return uuid.Nil, fmt.Errorf("audit: %s: %w", e.Type, err)
 	}
 	t, err := w.catalog.check(decoded)
 	if err != nil {
-		return fmt.Errorf("audit: %w", err)
+		return uuid.Nil, fmt.Errorf("audit: %w", err)
 	}
 	f, err := factsOf(t, decoded)
 	if err != nil {
-		return fmt.Errorf("audit: %s: %w", e.Type, err)
+		return uuid.Nil, fmt.Errorf("audit: %s: %w", e.Type, err)
 	}
 	params := auditdb.RecordEventParams{
 		ID: id, Source: env.Source, EventID: env.ID, Type: e.Type, EventTime: at, Canonical: canonical,
@@ -119,7 +128,7 @@ func (w *Writer) Record(ctx context.Context, tx *db.Tx, e Event) error {
 	if e.Subject != "" {
 		subject, err := uuid.Parse(e.Subject)
 		if err != nil {
-			return fmt.Errorf("audit: %s: the subject: %w", e.Type, err)
+			return uuid.Nil, fmt.Errorf("audit: %s: the subject: %w", e.Type, err)
 		}
 		params.SubjectAgentID = &subject
 	}
@@ -128,9 +137,9 @@ func (w *Writer) Record(ctx context.Context, tx *db.Tx, e Event) error {
 		params.TraceID = &traceID
 	}
 	if err := auditdb.New(tx).RecordEvent(ctx, params); err != nil {
-		return fmt.Errorf("audit: %s: storing the event: %w", e.Type, err)
+		return uuid.Nil, fmt.Errorf("audit: %s: storing the event: %w", e.Type, err)
 	}
-	return nil
+	return id, nil
 }
 
 // canonicalize returns an event's canonical JSON (RFC 8785), and the event

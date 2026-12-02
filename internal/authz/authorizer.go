@@ -107,6 +107,9 @@ func (az *Authorizer) registerDefaults() {
 	az.operations["completeReview"] = PermissionAgentReview
 	az.operations["signOffReview"] = PermissionAgentReview
 	az.operations["listInboxItems"] = PermissionIdentityMeRead
+	// Dismissing a notice changes only the caller's own inbox, so it needs
+	// no permission beyond reading it.
+	az.operations["dismissInboxItem"] = PermissionIdentityMeRead
 
 	// The catalog of MCP servers, tools and models, and agents' tooling (plan
 	// P1-16). The handlers of the agents' tooling check the scope of each
@@ -210,7 +213,8 @@ func (az *Authorizer) Authorize(ctx context.Context, p *auth.Principal, operatio
 		case PermissionHaltAgentIssue, PermissionHaltFleetIssue, PermissionInventoryView, PermissionAuditEventsRead, PermissionAuditVerify, PermissionAuditExport, PermissionIdentityMeRead:
 			// These change state, although the permission they map to only reads.
 			switch operation {
-			case "createToken", "revokeToken", "createServiceAccount", "transitionAgent", "declineOwnershipTransfer":
+			case "createToken", "revokeToken", "createServiceAccount", "transitionAgent", "declineOwnershipTransfer",
+				"dismissInboxItem":
 				return auth.ErrDenied
 			}
 		default:

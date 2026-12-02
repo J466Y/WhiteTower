@@ -911,3 +911,60 @@ func TestAServiceAccountsCreationIsRecordedWithItsRoles(t *testing.T) {
 		t.Errorf("%d creations of service accounts recorded, want 1", n)
 	}
 }
+
+// A service account created with the steering, advisory or operator role is
+// a grant that reaches the steering committee's inbox, in the creation's
+// transaction: a notice about the audit event that records the creation,
+// which each member of the committee dismisses (threat model, DC-4). A
+// service account created with other roles reaches no inbox.
+func TestAGrantOfAnApprovalRoleReachesTheSteeringCommittee(t *testing.T) {
+	ctx := context.Background()
+	clk := clocktest.New(testEpoch)
+	_, principalStore, _, database := setupAuthn(t, clk)
+	lena, err := principalStore.SignIn(ctx, "oidc", authn.Identity{Issuer: "https://idp.example.com", Subject: "sub-lena", ExternalID: "sub-lena", DisplayName: "Lena Canary"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	responsible := auth.Principal{ID: lena.ID.String(), Kind: auth.Human, Roles: []string{"steering", "advisory", "operator", "owner", "auditor"}}
+	for _, tt := range []struct {
+		roles  []string
+		notice bool
+	}{
+		{[]string{"owner", "auditor"}, false},
+		{[]string{"steering"}, true},
+		{[]string{"owner", "advisory"}, true},
+		{[]string{"operator"}, true},
+	} {
+		sa, err := principalStore.CreateServiceAccount(ctx, "Bot", nil, tt.roles, responsible)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, err := database.Query(ctx, `SELECT coalesce(i.role, ''), i.principal_id IS NULL, i.agent_id IS NULL, i.created_at
+			FROM whitetower.inbox_items i JOIN whitetower.audit_events e ON e.id = i.subject_id
+			WHERE i.kind = 'role_granted' AND i.subject_type = 'audit_event' AND i.resolved_at IS NULL
+			  AND e.type = 'whitetower.service_account.created.v1' AND e.subject_agent_id = $1`, sa.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		notices := 0
+		for rows.Next() {
+			var role string
+			var toRole, noAgent bool
+			var at time.Time
+			if err := rows.Scan(&role, &toRole, &noAgent, &at); err != nil {
+				t.Fatal(err)
+			}
+			if role != "steering" || !toRole || !noAgent || !at.Equal(clk.Now()) {
+				t.Errorf("roles %v: a notice to %q (to a role: %t, without an agent: %t) at %s", tt.roles, role, toRole, noAgent, at)
+			}
+			notices++
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		rows.Close()
+		if want := map[bool]int{false: 0, true: 1}[tt.notice]; notices != want {
+			t.Errorf("roles %v: %d notices in the steering committee's inbox, want %d", tt.roles, notices, want)
+		}
+	}
+}

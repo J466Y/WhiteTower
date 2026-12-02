@@ -319,7 +319,8 @@ func (inv *Inventory) RequestTransfer(ctx context.Context, caller auth.Principal
 			return fmt.Errorf("generating the inbox item's ID: %w", err)
 		}
 		if err := q.AddInboxItem(ctx, inventorydb.AddInboxItemParams{
-			ID: item, PrincipalID: &to, Kind: "ownership_transfer", SubjectType: "ownership_transfer", SubjectID: id, CreatedAt: now,
+			ID: item, PrincipalID: &to, Kind: "ownership_transfer", SubjectType: "ownership_transfer", SubjectID: id, AgentID: agentID,
+			CreatedAt: now,
 		}); err != nil {
 			return fmt.Errorf("adding the transfer to its recipient's inbox: %w", err)
 		}
@@ -630,6 +631,16 @@ func makePrimary(ctx context.Context, q *inventorydb.Queries, agentID, newOwner,
 		ID: id, AgentID: agentID, PrincipalID: newOwner, Role: "primary", AssignedBy: by, AssignedAt: now,
 	}); err != nil {
 		return fmt.Errorf("assigning the primary owner: %w", err)
+	}
+	// The former primary owner's reminders of the agent's review go to the
+	// new one, who now completes it. Its callers have not taken a version:
+	// no inbox write holds the version counter.
+	if primary.PrincipalID != uuid.Nil {
+		if err := q.MoveReviewReminders(ctx, inventorydb.MoveReviewRemindersParams{
+			ToPrincipal: newOwner, AgentID: agentID, FromPrincipal: primary.PrincipalID,
+		}); err != nil {
+			return fmt.Errorf("giving the former primary owner's reminders to the new one: %w", err)
+		}
 	}
 	return nil
 }

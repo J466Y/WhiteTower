@@ -304,7 +304,7 @@ func (inv *Inventory) CompleteReview(ctx context.Context, caller auth.Principal,
 			}
 			advisory := string(authz.RoleAdvisory)
 			if err := q.AddInboxItem(ctx, inventorydb.AddInboxItemParams{
-				ID: item, Role: &advisory, Kind: "review_signoff", SubjectType: "review", SubjectID: id, CreatedAt: now,
+				ID: item, Role: &advisory, Kind: "review_signoff", SubjectType: "review", SubjectID: id, AgentID: a.ID, CreatedAt: now,
 			}); err != nil {
 				return fmt.Errorf("adding the review to the advisory committee's inbox: %w", err)
 			}

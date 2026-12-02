@@ -178,7 +178,8 @@ A fleet halt changes one row (`fleet_state`), not one row per agent, and blocks 
 | `settings` | Configurable defaults (section 5), versioned. Plan [P1-17](../plans/phase-1/P1-17-settings.md) serves them and changes them: the domain that owns a key validates each change, and each change is audited |
 | `outbox` | Events to publish after commit (notifications, webhooks), and the effects of setting changes (plan P1-17) |
 | `job_state` | Last run of each background job, for health and metrics, and, for a job that reads a sequence such as the audit log's leaves, how far it read (`read_up_to`) |
-| `inbox_items` | Pending work per person or per role (UI-09): validations, approvals, reviews, releases, and the catalog's reviews and requests (section 3.9) |
+| `inbox_items` | Pending work and notices per person or per role (UI-09): validations, approvals, reviews, releases, and the catalog's reviews and requests (section 3.9), which leave every inbox once handled; and notices that ask for no action, such as decisions on proposals, automatic suspensions and grants of approval roles. Each item names the agent it is about, when there is one (`agent_id`, plan P1-04, migration `00017`) |
+| `inbox_dismissals` | Who dismissed their own copy of a notice, and when: append-only, and only a person's own copy of a notice that nobody handled (DB). The audit log records each dismissal |
 
 ### 3.9 MCP servers, tools and models
 

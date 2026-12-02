@@ -381,6 +381,13 @@ The reviews of P0-03 step 12's parts left these to P1-16. Each keeps what the co
   - P1-04 pull request 7 lists the catalog's inbox items: `catalog_review` about an entry, and `tooling_request` about a request.
   - P1-17 registers `lifecycle.review_unused_tooling_days` and `catalog.pending_entries_per_agent` with the rules of 2026-10-22.
 
+### 2026-12-02: what P1-04 pull request 7 changed here
+
+- **The inbox lists the catalog's items** ([P1-04's progress notes](P1-04-inventory-and-lifecycle.md#progress-notes) of 2026-12-02). `listInboxItems` lists a `catalog_review` item to whoever holds the role it names and `catalog.view`, and a `tooling_request` item only to whoever also sees the agent and has no part in it: not the requester, nor anyone who is or ever was its primary owner or one of its delegates, nor the creator of the agent or of its use case, as ST-81's rule for approvals. The catalog's inserts now set each item's agent, `inbox_items.agent_id` (migration `00017`): the request's agent, and the agent of an agent's own tool.
+- **T5 and T14** take the agent's open `tooling_request` items out of the advisory committee's inbox, before the version; the requests stay pending, and the catalog refuses to approve them. That settles the follow-up of 2026-12-01 for the inbox.
+- **No inbox write holds the version head** (the review's decision of 2026-12-02): the writers of later pull requests, the requests to unblock among them, write their items before their transaction takes its version, or from a job off the head.
+- **Follow-up:** a job of this plan that declines, in batches and off the agent's locks, the pending requests to enable tooling of agents that were rejected or retired.
+
 ### 2026-12-02: observations and definitions (pull request 3)
 
 - **One pull request** for all of step 4, committed by area, each commit built and tested before the next (the maintainer's decision 12 of 2026-12-02). It has about 4,800 changed lines without generated code, of which about 2,300 are tests; the move of the first commit counts as renames.

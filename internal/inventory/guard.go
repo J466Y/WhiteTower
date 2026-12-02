@@ -178,7 +178,9 @@ func (inv *Inventory) remindReview(ctx context.Context, r inventorydb.ReviewsToR
 		if err != nil {
 			return fmt.Errorf("generating the inbox item's ID: %w", err)
 		}
-		item := inventorydb.AddInboxItemParams{ID: id, Kind: "review_due", SubjectType: "review", SubjectID: r.ID, CreatedAt: now}
+		item := inventorydb.AddInboxItemParams{
+			ID: id, Kind: "review_due", SubjectType: "review", SubjectID: r.ID, AgentID: r.AgentID, CreatedAt: now,
+		}
 		var reminder map[string]any
 		if r.DaysBeforeDue > 0 {
 			if err := q.ResolveInboxItems(ctx, inventorydb.ResolveInboxItemsParams{

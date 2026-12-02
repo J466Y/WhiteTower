@@ -37,7 +37,7 @@ The codes are defined in `internal/api/rest/problem`; a test keeps this table in
 | `rate_limited` | 429 | The caller sent too many requests, or a search or an export beside another of theirs, or beside as many as the server runs at once; `Retry-After` says when to try again. |
 | `internal` | 500 | The server failed. The details are in its logs, under the request ID. |
 | `not_implemented` | 501 | The operation is in the API, but its server side is not built yet: a plan agrees on its operations before it builds them (pre-alpha). |
-| `unavailable` | 503 | A service that the operation depends on cannot be used yet: the token exchange answers it until the server has reached the identity provider, which it keeps trying after it starts. A list of the inventory answers it when the database did not finish it within the time the server allows: narrow it, then retry. `Retry-After` says when to try again. |
+| `unavailable` | 503 | A service that the operation depends on cannot be used yet: the token exchange answers it until the server has reached the identity provider, which it keeps trying after it starts. A list of the inventory or of the inbox answers it when the database did not finish it within the time the server allows: narrow it if it takes filters, then retry. `Retry-After` says when to try again. |
 
 ## Conventions that go with them
 

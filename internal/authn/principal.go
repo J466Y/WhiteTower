@@ -740,7 +740,9 @@ func fromDBModel(r authndb.WhitetowerPrincipal) *Principal {
 // responsible principal, never with more (plan P1-03, step 6), and nobody
 // gets a role through it that they do not hold (HUM-02, DC-4). In the same
 // transaction it records whitetower.service_account.created.v1, with the
-// roles bound (AUD-01).
+// roles bound (AUD-01), and, when they include the steering, advisory or
+// operator role, puts a notice about that event in the steering committee's
+// inbox (DC-4).
 func (ps *PrincipalStore) CreateServiceAccount(
 	ctx context.Context,
 	displayName string,
@@ -826,7 +828,7 @@ func (ps *PrincipalStore) CreateServiceAccount(
 		// has refused a role given twice.
 		bound := append([]string{}, roles...)
 		slices.Sort(bound)
-		if err := ps.writer.Record(ctx, tx, audit.Event{
+		event, err := ps.writer.RecordID(ctx, tx, audit.Event{
 			Type:    "whitetower.service_account.created.v1",
 			Subject: newID.String(),
 			Data: map[string]any{
@@ -835,8 +837,21 @@ func (ps *PrincipalStore) CreateServiceAccount(
 				"responsible_principal_id": responsiblePrincipalID.String(),
 				"roles":                    bound,
 			},
-		}); err != nil {
+		})
+		if err != nil {
 			return fmt.Errorf("recording the service account's creation: %w", err)
+		}
+		// A grant of the steering, advisory or operator role reaches the
+		// steering committee's inbox, about the event that records it
+		// (threat model, DC-4): a notice that each member dismisses.
+		if slices.ContainsFunc(bound, approvalRole) {
+			noticeID, err := uuid.NewV7()
+			if err != nil {
+				return fmt.Errorf("generating the inbox item's ID: %w", err)
+			}
+			if err := q.AddRoleGrantNotice(ctx, authndb.AddRoleGrantNoticeParams{ID: noticeID, EventID: event, CreatedAt: now}); err != nil {
+				return fmt.Errorf("telling the steering committee of the grant: %w", err)
+			}
 		}
 
 		created = fromDBModel(row)
@@ -847,6 +862,18 @@ func (ps *PrincipalStore) CreateServiceAccount(
 	}
 
 	return created, nil
+}
+
+// approvalRole reports whether a grant of the role reaches the steering
+// committee's inbox (threat model, DC-4): the steering, advisory and
+// operator roles.
+func approvalRole(role string) bool {
+	switch authz.Role(role) {
+	case authz.RoleSteering, authz.RoleAdvisory, authz.RoleOperator:
+		return true
+	default:
+		return false
+	}
 }
 
 // ListServiceAccounts returns service accounts, optionally filtered by responsiblePrincipalID.

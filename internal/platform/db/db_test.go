@@ -221,6 +221,105 @@ func TestMigration00016StartsTheLastUseJobAtTheNewestLeaf(t *testing.T) {
 	}
 }
 
+// Migration 00017 gives each inbox item written before it the agent that it
+// is about: the agent itself, or the agent of its review, its ownership
+// transfer, its request to enable tooling or its own tool of the catalog. An
+// item about an entry of the catalog that belongs to no agent has none (plan
+// P1-04, pull request 7).
+func TestMigration00017GivesEachInboxItemItsAgent(t *testing.T) {
+	ctx := context.Background()
+	d := dbtest.Empty(t)
+	cc, err := pgx.ParseConfig(d.Config.Migration.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	password, err := os.ReadFile(d.Config.Migration.PasswordFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cc.Password = strings.TrimRight(string(password), "\r\n")
+	provider, err := goose.NewProvider(goose.DialectPostgres, stdlib.OpenDB(*cc), os.DirFS("migrations"), goose.WithDisableGlobalRegistry(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer provider.Close()
+	if _, err := provider.UpTo(ctx, 16); err != nil {
+		t.Fatal(err)
+	}
+	conn := d.Superuser(t)
+	const (
+		olivia   = "00000000-0000-7000-8000-000000000001"
+		otto     = "00000000-0000-7000-8000-000000000002"
+		agent    = "00000000-0000-7000-8000-000000000020"
+		review   = "00000000-0000-7000-8000-000000000030"
+		transfer = "00000000-0000-7000-8000-000000000040"
+		request  = "00000000-0000-7000-8000-000000000050"
+		ownTool  = "00000000-0000-7000-8000-000000000060"
+		model    = "00000000-0000-7000-8000-000000000070"
+	)
+	for _, stmt := range []string{
+		`INSERT INTO whitetower.principals (id, kind, issuer, subject, display_name) VALUES
+		   ('` + olivia + `', 'human', 'https://idp.example.com', 'olivia', 'Olivia Owner'),
+		   ('` + otto + `', 'human', 'https://idp.example.com', 'otto', 'Otto Owner')`,
+		`INSERT INTO whitetower.use_cases (id, title, description, business_justification, created_by) VALUES
+		   ('00000000-0000-7000-8000-000000000010', 'Invoice triage', 'Sorts invoices', 'Saves time', '` + olivia + `')`,
+		`INSERT INTO whitetower.agents (id, slug, name, description, kind, risk_tier, use_case_id, created_by) VALUES
+		   ('` + agent + `', 'invoice-triage', 'Invoice triage', 'Sorts invoices', 'in_house', 'high',
+		    '00000000-0000-7000-8000-000000000010', '` + olivia + `')`,
+		`INSERT INTO whitetower.reviews (id, agent_id, due_at, grace_ends_at, signoff_required) VALUES
+		   ('` + review + `', '` + agent + `', now(), now(), false)`,
+		`INSERT INTO whitetower.ownership_transfers (id, agent_id, from_principal_id, to_principal_id, requested_by) VALUES
+		   ('` + transfer + `', '` + agent + `', '` + olivia + `', '` + otto + `', '` + olivia + `')`,
+		`INSERT INTO whitetower.catalog_tools (id, key, kind, name, agent_id, first_agent_id, first_seen_at, last_seen_at) VALUES
+		   ('` + ownTool + `', 'agent/lookup', 'function', 'lookup', '` + agent + `', '` + agent + `', now(), now())`,
+		`INSERT INTO whitetower.catalog_models (id, key, provider, endpoint, name, first_agent_id, first_seen_at, last_seen_at) VALUES
+		   ('` + model + `', 'openai/gpt-5', 'openai', 'https://api.openai.com', 'gpt-5', '` + agent + `', now(), now())`,
+		`INSERT INTO whitetower.tooling_requests (id, agent_id, model_id, reason, requested_by, requested_at, status) VALUES
+		   ('` + request + `', '` + agent + `', '` + model + `', 'Triage needs it.', '` + olivia + `', now(), 'pending')`,
+		`INSERT INTO whitetower.inbox_items (id, principal_id, role, kind, subject_type, subject_id) VALUES
+		   (gen_random_uuid(), NULL, 'advisory', 'use_case_validation', 'agent', '` + agent + `'),
+		   (gen_random_uuid(), NULL, 'advisory', 'review_signoff', 'review', '` + review + `'),
+		   (gen_random_uuid(), '` + otto + `', NULL, 'ownership_transfer', 'ownership_transfer', '` + transfer + `'),
+		   (gen_random_uuid(), NULL, 'advisory', 'tooling_request', 'tooling_request', '` + request + `'),
+		   (gen_random_uuid(), NULL, 'advisory', 'catalog_review', 'catalog_tool', '` + ownTool + `'),
+		   (gen_random_uuid(), NULL, 'advisory', 'catalog_review', 'catalog_model', '` + model + `')`,
+	} {
+		if _, err := conn.Exec(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := provider.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := conn.Query(ctx, `SELECT subject_type, coalesce(agent_id::text, '') FROM whitetower.inbox_items ORDER BY subject_type`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for rows.Next() {
+		var subject, agentID string
+		if err := rows.Scan(&subject, &agentID); err != nil {
+			t.Fatal(err)
+		}
+		got[subject] = agentID
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"agent": agent, "review": agent, "ownership_transfer": agent, "tooling_request": agent, "catalog_tool": agent,
+		"catalog_model": "",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got the items %v, want %v", got, want)
+	}
+	for subject, agentID := range want {
+		if got[subject] != agentID {
+			t.Errorf("the item about a %s has the agent %q, want %q", subject, got[subject], agentID)
+		}
+	}
+}
+
 // The runtime role cannot change the schema, so a compromised server cannot
 // drop the append-only triggers or rewrite the schema's history (threat
 // model, T-54 and DC-3).

@@ -1,0 +1,20 @@
+{
+  "specversion": "1.0",
+  "id": "0192f1d0-3c5a-7e21-8a4b-000000000040",
+  "source": "/core",
+  "type": "whitetower.inbox.item_dismissed.v1",
+  "time": "2027-03-14T08:12:44.051Z",
+  "subject": "0192f1c2-7a3b-7c4d-8e5f-000000000001",
+  "datacontenttype": "application/json",
+  "data": {
+    "item_id": "0192f1c2-7a3b-7c4d-8e5f-0000000000f1",
+    "kind": "agent_suspended",
+    "subject_type": "agent",
+    "subject_id": "0192f1c2-7a3b-7c4d-8e5f-000000000001",
+    "role": "advisory",
+    "actor": {
+      "type": "human",
+      "id": "0192f1c2-7a3b-7c4d-8e5f-0000000000a3"
+    }
+  }
+}

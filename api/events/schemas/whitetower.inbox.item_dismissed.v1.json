@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Inbox notice dismissed",
+  "description": "A person dismissed their own copy of a notice from their inbox (UI-09; plan P1-04, step 10; plan P1-17, step 4): an item that asks for no action, such as the advisory committee's decision on a proposal, an automatic suspension or the grant of an approval role. Everyone else that the notice reaches keeps their own copy until they dismiss it. It names the notice, its subject and the person by ID only, never by name or email address (NFR-20). The event's subject is the agent that the notice is about, when there is one.",
+  "type": "object",
+  "required": [
+    "item_id",
+    "kind",
+    "subject_type",
+    "subject_id",
+    "actor"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "item_id": {
+      "description": "The inbox item.",
+      "$ref": "common.schema.json#/$defs/uuid"
+    },
+    "kind": {
+      "description": "The kind of the notice, such as agent_validated, agent_suspended or role_granted. Later plans add kinds.",
+      "type": "string",
+      "pattern": "^[a-z]+(_[a-z]+)*$",
+      "maxLength": 63
+    },
+    "subject_type": {
+      "description": "The kind of resource that the notice is about, such as agent or audit_event.",
+      "type": "string",
+      "pattern": "^[a-z]+(_[a-z]+)*$",
+      "maxLength": 63
+    },
+    "subject_id": {
+      "description": "The resource that the notice is about.",
+      "$ref": "common.schema.json#/$defs/uuid"
+    },
+    "role": {
+      "description": "The role that the notice is addressed to, through which it reached the person; absent when it is addressed to the person.",
+      "enum": [
+        "steering",
+        "advisory",
+        "owner",
+        "user",
+        "operator",
+        "auditor",
+        "admin"
+      ]
+    },
+    "actor": {
+      "description": "The person who dismissed their copy: only a person dismisses a notice.",
+      "$ref": "common.schema.json#/$defs/actor",
+      "properties": {
+        "type": {
+          "const": "human"
+        }
+      }
+    }
+  }
+}

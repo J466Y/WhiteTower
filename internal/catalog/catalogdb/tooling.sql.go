@@ -14,8 +14,9 @@ import (
 
 const addInboxItem = `-- name: AddInboxItem :exec
 
-INSERT INTO whitetower.inbox_items (id, role, kind, subject_type, subject_id, created_at)
-VALUES ($1, $2, $3, $4, $5, $6)
+INSERT INTO whitetower.inbox_items (id, role, kind, subject_type, subject_id, agent_id, created_at)
+VALUES ($1, $2, $3, $4, $5,
+  $6::uuid, $7)
 `
 
 type AddInboxItemParams struct {
@@ -24,11 +25,13 @@ type AddInboxItemParams struct {
 	Kind        string
 	SubjectType string
 	SubjectID   uuid.UUID
+	AgentID     uuid.UUID
 	CreatedAt   time.Time
 }
 
 // The inbox ----------------------------------------------------------------------
-// Adds an item to the inbox of everyone who holds a role (P1-04, step 10).
+// Adds an item about an agent to the inbox of everyone who holds a role
+// (P1-04, step 10).
 func (q *Queries) AddInboxItem(ctx context.Context, arg AddInboxItemParams) error {
 	_, err := q.db.Exec(ctx, addInboxItem,
 		arg.ID,
@@ -36,6 +39,7 @@ func (q *Queries) AddInboxItem(ctx context.Context, arg AddInboxItemParams) erro
 		arg.Kind,
 		arg.SubjectType,
 		arg.SubjectID,
+		arg.AgentID,
 		arg.CreatedAt,
 	)
 	return err
@@ -43,28 +47,32 @@ func (q *Queries) AddInboxItem(ctx context.Context, arg AddInboxItemParams) erro
 
 const addReviewItems = `-- name: AddReviewItems :exec
 
-INSERT INTO whitetower.inbox_items (id, role, kind, subject_type, subject_id, created_at)
-SELECT unnest($1::uuid[]), 'advisory', 'catalog_review', unnest($2::text[]),
-  unnest($3::uuid[]), $4::timestamptz
+INSERT INTO whitetower.inbox_items (id, role, kind, subject_type, subject_id, agent_id, created_at)
+SELECT e.id, 'advisory', 'catalog_review', e.subject_type, e.subject_id,
+  (SELECT t.agent_id FROM whitetower.catalog_tools t WHERE e.subject_type = 'catalog_tool' AND t.id = e.subject_id),
+  $1::timestamptz
+FROM (SELECT unnest($2::uuid[]) AS id, unnest($3::text[]) AS subject_type,
+  unnest($4::uuid[]) AS subject_id) e
 ON CONFLICT (subject_type, subject_id) WHERE kind = 'catalog_review' AND resolved_at IS NULL DO NOTHING
 `
 
 type AddReviewItemsParams struct {
+	CreatedAt    time.Time
 	Ids          []uuid.UUID
 	SubjectTypes []string
 	SubjectIds   []uuid.UUID
-	CreatedAt    time.Time
 }
 
 // The catalog's review in the inbox ------------------------------------------------
 // Puts an item of kind catalog_review in the advisory committee's inbox for
-// each of these entries that has none open.
+// each of these entries that has none open, with the agent of an agent's own
+// tool.
 func (q *Queries) AddReviewItems(ctx context.Context, arg AddReviewItemsParams) error {
 	_, err := q.db.Exec(ctx, addReviewItems,
+		arg.CreatedAt,
 		arg.Ids,
 		arg.SubjectTypes,
 		arg.SubjectIds,
-		arg.CreatedAt,
 	)
 	return err
 }

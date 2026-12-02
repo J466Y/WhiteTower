@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | **Phase** | 1 Core MVP |
-| **Status** | In progress (10 of 12 pull requests) |
+| **Status** | In progress (11 of 12 pull requests) |
 | **Size** | L |
 | **Depends on** | P1-03 (and the P1-02 writer); the first pull request of P1-07.1 for pull requests 4 to 8 |
 | **Unblocks** | P1-05, P1-06, P1-08, P1-10.2, P1-16 (steps 1 to 4) |
@@ -138,7 +138,7 @@ A YAML format for agents (with references to use cases and owners by email), a d
 - A third-party agent can be registered at coverage C0 and appears in the inventory.
 - The OpenAPI document is updated, the generated clients compile, and the console side has agreed to the API.
 - A review lists the enabled tooling that the agent has not used within `lifecycle.review_unused_tooling_days`, through the interface P1-16 implements (CAT-09).
-- The security tests assigned to this plan in the [security test catalog](../../security/security-tests.md#p1-04-inventory-and-lifecycle) pass: ST-23 and ST-24.
+- The security tests assigned to this plan in the [security test catalog](../../security/security-tests.md#p1-04-inventory-and-lifecycle) pass: ST-23, ST-24 and ST-90.
 
 ## Risks and open questions
 
@@ -172,7 +172,7 @@ The plan lands in ten pull requests, the fourth in three parts (the maintainer's
 | 5b. The lifecycle guard job | 7, one agent per transaction; the reminders and their inbox items, in the owner's inbox and, past the due date, the advisory committee's | Done |
 | 6a. Coverage and instances | 8, through P1-08's interface for C3, stubbed: no agent reaches C3; `listAgentInstances`; the setting `inventory.coverage_period_days` and the table `instance_agent_decisions` (migration `00014`) | Done |
 | 6b. Search and export | 9; ST-24, with cells that start after a `;`, with a tab or a carriage return, or after spaces; the filters of `listUseCases`; the bounds of searches and exports; the audit event of an export, `whitetower.inventory.exported.v1` (the maintainer's decision of 2026-12-01) | Done |
-| 7. Inbox and notifications | 10; the dismissal of items that ask for no action, each member their own copy (P1-17 step 4, DC-4) | Not started |
+| 7. Inbox and notifications | 10; the dismissal of items that ask for no action, each member their own copy (P1-17 step 4, DC-4); the notices of T4 to T6 and T11; DC-4's notice of a grant of an approval role; ST-90; `inbox_items.agent_id` and `inbox_dismissals` (migration `00017`) | Done |
 | 8. Bulk import | 11, with its operation; at most 100 agents per transaction, one import at a time, each transaction taking the shared form of the selector halts' advisory lock first | Not started |
 
 ### 2026-10-19: API (PR 1)
@@ -653,3 +653,73 @@ A person who keeps only the user role after they were offered a transfer of an a
 - The gates are per replica, in memory: two replicas run twice as many searches and exports.
 - A trigram index (`pg_trgm`, an extension) would make searches cheaper at scale, if P1-13's measurements ask for it; it needs the maintainer's agreement.
 - The threat model's T-09 and ST-24 named the first four characters only; the export also neutralizes tabs, carriage returns, leading spaces and the parts after a `;`. Since the review of 2026-12-01 they say so (threat model v0.1.9), and the framework mapping names `inventory.exported` among the evidence of GDPR article 32.
+
+### 2026-12-02: inbox and notifications (PR 7)
+
+**Decisions of 2026-12-02.** The agent of pull request 7 proposed a design before writing code, and the maintainer and the review decided:
+
+| Question | Decided by | Decision |
+| --- | --- | --- |
+| How many pull requests | The maintainer | One, in commits by area, each built and tested |
+| Email and webhooks (API-05, Could) | The maintainer | Neither: each is a new path out of the deployment, which needs entries in the threat model first. Both are follow-ups |
+| Who sees an item addressed to a role | The review | Whoever holds the role now, as the Authorizer reads it from their session or token: one row per item, never a copy per member written when it is created |
+| Service accounts and break-glass sessions | The review | Items addressed to a role reach people only. A service account sees only the items addressed to it, and a break-glass session only those addressed to its own principal; the Authorizer refuses it the dismissal by name (ST-20) |
+| What an item may reveal | The review | Nothing its reader may not see: an item about an agent hidden from them, about a subject that their roles or their token's scopes do not let them read, or that asks for a decision that separation of duties keeps from them is not listed. The Authorizer decides the permissions in Go, so that a token's scopes apply, and the one SQL query takes them as parameters. An item names its subject and its agent by ID only |
+| The owner's reminder after a change of owner | The review | A reassignment or an accepted transfer gives the former owner's open `review_due` item to the new owner, before the version |
+| Where an item's agent comes from | The review | A column of its own, `inbox_items.agent_id`, filled in by the migration from each item's subject, which every insert sets |
+| Kinds, notices and the halt path | The review | The notices of T4 to T6 go to the primary owner, written in `apply` before `publishState`; those of T11 to the advisory committee and the operators, in `SystemTransition` after the guard check and before `Next`. The advisory committee's overdue `review_due` is work. The notices of T7 and T8 wait for P1-06, which builds the path that fires them |
+| How a dismissal is recorded | The review | An append-only table, `inbox_dismissals`, and a new core event type, `whitetower.inbox.item_dismissed.v1`; a second dismissal answers 204 and records nothing |
+| DC-4's notices of grants | The review | In this part, for the one way a role is granted inside White Tower: a service account created with the steering, advisory or operator role |
+| T14's pending tooling requests | The review | T5 and T14 take the agent's open `tooling_request` items out of the inbox; the requests stay pending, and a job of P1-16 declines them later |
+| A security test of the inbox | The review | ST-90, in the security test catalog |
+| The operation, its member and its order | The review | `POST /inbox/{id}/dismissal`, answering 204; `dismissible`, an optional member of `InboxItem`; newest first, by the time of creation and the ID |
+
+**The rule of the inbox on the halt path** (the review's decision of 2026-12-02): no inbox write runs while its transaction holds the version head. A notice that a holder of the head would cause is written before the head is taken, or by a job off the head. Every writer of this plan and of P1-16 already wrote the inbox before its version, so `inbox_items` is not a table that a writer under the head uses. A notice addressed to a person takes a key-share lock on their `principals` row, which a sign-in's `FOR UPDATE` can make wait: that happens before the head, as an `ownership_transfer` item's already did.
+
+**What pull request 7 builds:**
+
+- **The contracts.** The OpenAPI operation `dismissInboxItem`, the kinds of notices among the inbox's kinds, the optional member `dismissible`, and what `listInboxItems` shows and hides. `dismissInboxItem` maps to `identity.me.read`, and the Authorizer refuses it to break-glass sessions by name. Migration `00017` adds the kinds of notices to the check on `inbox_items.kind`; `inbox_items.agent_id`, filled in from each item's subject, with an index on open items by agent; and `inbox_dismissals`, append-only, whose trigger refuses the dismissal of work, of an item that someone handled, of a copy addressed to someone else, and by anyone but a person. `hack/db/schema_checks.sql` checks it.
+- **The read** (`listInboxItems`, `Inventory.Inbox`): the open items addressed to the caller, and to the roles that their session or token holds now, that they did not dismiss, newest first, a page at a time. One query decides, inside a `CASE` that rejects first what the reader may not see, as `ListAgents` does:
+
+  | Item | Listed only when |
+  | --- | --- |
+  | About an agent | The reader sees the agent: every agent with `inventory.view` on all, only the active ones with the user role's grant |
+  | About an agent, a review or an ownership transfer | It has its agent |
+  | A request to enable tooling | It has its agent, and the reader holds `catalog.view` |
+  | About a catalog entry | The reader holds `catalog.view` |
+  | About an audit event | The reader holds `audit.events.read` on every event, which the owner role's own grant is not |
+  | About any other kind of subject | Never, until a plan adds its rule |
+  | A proposal to validate, a review to sign off, a request to enable tooling | The reader is not, and never was, the agent's primary owner or one of its delegates, and created neither the agent nor its use case; for a sign-off, the reader did not complete the review; for a request, the reader did not make it (HUM-04) |
+
+  The permissions come from the Authorizer, so a token's scopes and a break-glass session's limits apply, and the caller needs `identity.me.read`. The read runs under part 6b's statement timeout of 1 second, and a read that runs out of time answers `unavailable`.
+- **The notices.** The advisory committee's decision on a proposal puts a notice in its primary owner's inbox: `agent_changes_requested`, `agent_rejected` or `agent_validated` (T4 to T6). White Tower's automatic suspension puts `agent_suspended` in the inboxes of the advisory committee and of the operators, one item for each role (T11): a person who holds both sees both. A rejection or a retirement takes the agent's open `tooling_request` items out of the inbox, by agent.
+- **The owner's reminder.** A reassignment or an accepted transfer gives the former primary owner's open `review_due` item to the new one, in `makePrimary`, before the version. The advisory committee's item past the due date stays.
+- **Dismissals** (`dismissInboxItem`, `Inventory.Dismiss`). A person takes a notice out of their own inbox; everyone else it reaches keeps their copy. The dismissal reads the item with the inbox's own query, so whoever may not list an item is refused word for word as for one that does not exist (`not_found`). Work is refused (`conflict`), and so are a break-glass session and a token without `identity.me.read` (`forbidden`). Its one write inserts the dismissal, with the time from the application's clock, and records `whitetower.inbox.item_dismissed.v1`, with the person as its actor and the notice's agent as its subject. A notice dismissed already records nothing again. The dismissal takes no lock but the row it inserts.
+- **DC-4's notice of a grant.** Creating a service account with the steering, advisory or operator role puts a `role_granted` notice in the steering committee's inbox, in the creation's transaction, about the `whitetower.service_account.created.v1` event that records it, which steering reads (`getAuditEvent`). The audit writer gains `RecordID`, which returns the ID of the event it records; `Record` calls it.
+- **One event type of the core,** `whitetower.inbox.item_dismissed.v1`, with its schema, example, catalog entry, facts rule and line of the golden file.
+- **ST-90**, in the security test catalog: an inbox lists no item its reader may not see, and nobody reads or dismisses another person's copy, dismisses work, or dismisses anything from a break-glass session.
+
+**Tests:**
+
+- Each kind that P1-04 and P1-16 write is in the inbox of the principal or the role it names, and in no other, and leaves it once handled: a proposal, an ownership transfer, a sign-off, a reminder, a catalog entry and a request to enable tooling.
+- ST-90: a user who sees only active agents; tokens with and without `inventory.view`, `catalog.view` and `audit.events.read`; a delegate, a former delegate and the creator of the use case of a proposal; a delegate, and whoever completed a review, asked to sign it off; the requester and a delegate of a request to enable tooling; a reader whose session lost the role; a service account and a break-glass session that hold the role; and an item about a kind of subject that no rule knows. With each rule of the query broken on purpose, the test failed.
+- Pages newest first, ties by ID; a read behind a lock of the whole table, refused as having run out of time.
+- The notices of T4 to T6 and T11, counted by a test double of `StateVersions` as their transaction takes its version, so that a notice written after the version fails the test; a suspension that does not happen writes none; a rejection and a retirement take the agent's requests out of the inbox and leave them pending; the reminder follows a reassignment and an accepted transfer, before the version.
+- Dismissals: each person's own copy, the event and its time from the clock, and a second dismissal that records nothing; each refusal, recording nothing, with the words of a missing item for whoever may not see one (ST-90); and the database's refusals, with the kinds that the inventory shows as dismissible being those that the database lets a person dismiss (ST-90).
+- DC-4: a notice for each service account created with the steering, advisory or operator role, and none for others; `RecordID` returns the ID that the log stores.
+- Migration `00017` gives the items written before it their agent.
+- Through the API: the members of `InboxItem`, pages and a bad cursor, the dismissal and its repetition, and the problems of work, someone else's item, a break-glass session and a token without `identity.me.read`.
+
+**Differences from the plan:**
+
+- Step 10 names email (Could) and outgoing webhooks (API-05, Could): neither is built (the maintainer's decision of 2026-12-02).
+- The notices of T7 and T8, which part 4c left to this pull request, wait for P1-06: nothing fires them until then, and on the paths that would, the edit and T6 or T13, the transaction already holds the version head (the review's decision of 2026-12-02).
+- The kind `setting_changed`, which the row's mention of P1-17 implies, comes with P1-17 pull request 3, as its step 4 says.
+
+**Follow-ups:**
+
+- Email through SMTP, and outgoing webhooks (API-05): each a new path out of the deployment, which needs entries in the threat model first.
+- A retention of notices: a notice stays until each person it reaches dismisses it, so someone who gains a role sees every notice of that role that nobody dismissed for them.
+- P1-16: a job that declines, in batches and off the agent's locks, the pending requests to enable tooling of agents that were rejected or retired.
+- P1-06: the notices of T7 and T8 to the primary owner, written before the version head is taken, or by a job off the head.
+- P1-17 pull request 3: the kind `setting_changed`, in a migration that also gives it to the trigger `check_inbox_dismissal`, and in the inventory's `dismissible`; and `audit.Writer.RecordID`, to name the change's event.
