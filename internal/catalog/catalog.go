@@ -46,9 +46,11 @@ type Options struct {
 	// that an enforcement point did not redact as EP-14 says. It never
 	// receives reported text.
 	Logger *slog.Logger
-	// ReportLimiter limits each instance's reports about one agent; nil
-	// takes the limit of the contracts, which the tests loosen.
-	ReportLimiter *ratelimit.Limiter
+	// ReportLimiter limits each instance's reports about one agent, and
+	// DefinitionLimiter each instance's calls of ReportDefinitions; nil
+	// takes the limits of RecordReport and RecordDefinitions, which the
+	// tests loosen.
+	ReportLimiter, DefinitionLimiter *ratelimit.Limiter
 }
 
 // Agents is what the catalog reads of the inventory's agents (plan P1-04),
@@ -76,8 +78,9 @@ type Catalog struct {
 	authorizer auth.Authorizer
 	agents     Agents
 	logger     *slog.Logger
-	// reports limits, on this replica, how often each instance reports.
-	reports *ratelimit.Limiter
+	// reports and definitions limit, on this replica, how often each
+	// instance reports and sends definitions.
+	reports, definitions *ratelimit.Limiter
 }
 
 // New returns the catalog.
@@ -85,9 +88,12 @@ func New(opts Options) *Catalog {
 	if opts.ReportLimiter == nil {
 		opts.ReportLimiter = ratelimit.New(reportsPerSecond, reportBurst)
 	}
+	if opts.DefinitionLimiter == nil {
+		opts.DefinitionLimiter = ratelimit.New(definitionCallsPerSecond, definitionBurst)
+	}
 	return &Catalog{
 		db: opts.DB, clk: opts.Clock, writer: opts.Writer, policies: opts.Policies, authorizer: opts.Authorizer,
-		agents: opts.Agents, logger: opts.Logger, reports: opts.ReportLimiter,
+		agents: opts.Agents, logger: opts.Logger, reports: opts.ReportLimiter, definitions: opts.DefinitionLimiter,
 	}
 }
 

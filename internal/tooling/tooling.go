@@ -105,6 +105,41 @@ func FunctionDefinition(name string, inputSchema []byte) (*Definition, error) {
 	return hash(members)
 }
 
+// ReportedDefinition returns the definition of a tool given as the members
+// that its hash covers, as RegistryService.ReportDefinitions carries them
+// (section 4.10): its name; an MCP tool's title and description, nil when
+// the tool has none or they are null; and, as JSON text, the input schema,
+// an MCP tool's output schema and its annotations, empty when the tool has
+// none, and left out when they are null. The core recomputes the hash of
+// every definition it receives from them (CORE-11). Text that is not JSON
+// returns the parser's error; a definition without a hash returns an error
+// that wraps canonical.ErrNoCanonicalJSON.
+func ReportedDefinition(name string, title, description *string, inputSchema, outputSchema, annotations []byte) (*Definition, error) {
+	members := canonical.Object{{Name: text("name"), Value: text(name)}}
+	for _, m := range []struct {
+		name  string
+		value *string
+	}{{"title", title}, {"description", description}} {
+		if m.value != nil {
+			members = append(members, canonical.Member{Name: text(m.name), Value: text(*m.value)})
+		}
+	}
+	for _, m := range []struct {
+		name string
+		json []byte
+	}{{"inputSchema", inputSchema}, {"outputSchema", outputSchema}, {"annotations", annotations}} {
+		if len(m.json) == 0 {
+			continue
+		}
+		v, err := canonical.Parse(m.json)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", m.name, err)
+		}
+		members = append(members, canonical.Member{Name: text(m.name), Value: v})
+	}
+	return hash(members)
+}
+
 // hash returns the definition of the members given, those that are null left
 // out. A name that repeats among them leaves the definition without a hash,
 // even when one of its values is null, as one that repeats deeper does.
