@@ -747,6 +747,123 @@ func (q *Queries) HasOpenReview(ctx context.Context, agentID uuid.UUID) (bool, e
 	return exists, err
 }
 
+const inboxItems = `-- name: InboxItems :many
+SELECT i.id, i.kind, i.subject_type, i.subject_id, i.agent_id, i.role, i.created_at,
+  EXISTS (
+    SELECT 1 FROM whitetower.inbox_dismissals d WHERE d.item_id = i.id AND d.principal_id = $1::uuid
+  ) AS dismissed
+FROM whitetower.inbox_items i
+LEFT JOIN whitetower.agents a ON a.id = i.agent_id
+WHERE i.resolved_at IS NULL
+  AND (i.principal_id = $1::uuid OR i.role = ANY($2::text[]))
+  AND ($3::uuid IS NULL OR i.id = $3::uuid)
+  AND ($3::uuid IS NOT NULL OR NOT EXISTS (
+    SELECT 1 FROM whitetower.inbox_dismissals d WHERE d.item_id = i.id AND d.principal_id = $1::uuid))
+  AND ($4::timestamptz IS NULL
+       OR (i.created_at, i.id) < ($4::timestamptz, $5::uuid))
+  AND CASE
+    WHEN i.agent_id IS NOT NULL AND NOT ($6::boolean
+      OR ($7::boolean AND a.lifecycle_state = 'active')) THEN false
+    WHEN i.subject_type IN ('agent', 'review', 'ownership_transfer') THEN i.agent_id IS NOT NULL
+      AND (i.kind NOT IN ('use_case_validation', 'review_signoff') OR NOT (
+        a.created_by = $1::uuid
+        OR EXISTS (SELECT 1 FROM whitetower.agent_owners o
+                   WHERE o.agent_id = i.agent_id AND o.principal_id = $1::uuid)
+        OR EXISTS (SELECT 1 FROM whitetower.use_cases u
+                   WHERE u.id = a.use_case_id AND u.created_by = $1::uuid)
+        OR EXISTS (SELECT 1 FROM whitetower.reviews r
+                   WHERE i.kind = 'review_signoff' AND r.id = i.subject_id AND r.completed_by = $1::uuid)))
+    WHEN i.subject_type = 'tooling_request' THEN i.agent_id IS NOT NULL AND $8::boolean
+      AND NOT (
+        a.created_by = $1::uuid
+        OR EXISTS (SELECT 1 FROM whitetower.agent_owners o
+                   WHERE o.agent_id = i.agent_id AND o.principal_id = $1::uuid)
+        OR EXISTS (SELECT 1 FROM whitetower.use_cases u
+                   WHERE u.id = a.use_case_id AND u.created_by = $1::uuid)
+        OR EXISTS (SELECT 1 FROM whitetower.tooling_requests q
+                   WHERE q.id = i.subject_id AND q.requested_by = $1::uuid))
+    WHEN i.subject_type IN ('catalog_server', 'catalog_tool', 'catalog_model') THEN $8::boolean
+    WHEN i.subject_type = 'audit_event' THEN $9::boolean
+    ELSE false
+  END
+ORDER BY i.created_at DESC, i.id DESC
+LIMIT $10
+`
+
+type InboxItemsParams struct {
+	Reader           uuid.UUID
+	Roles            []string
+	ItemID           *uuid.UUID
+	BeforeAt         *time.Time
+	BeforeID         *uuid.UUID
+	SeesAllAgents    bool
+	SeesActiveAgents bool
+	SeesCatalog      bool
+	SeesAuditEvents  bool
+	PageLimit        int32
+}
+
+type InboxItemsRow struct {
+	ID          uuid.UUID
+	Kind        string
+	SubjectType string
+	SubjectID   uuid.UUID
+	AgentID     *uuid.UUID
+	Role        *string
+	CreatedAt   time.Time
+	Dismissed   bool
+}
+
+// The open items in a reader's inbox, newest first: those addressed to them,
+// and those addressed to one of the roles given. With an item's ID, only
+// that item, dismissed or not; without one, a page of the items that the
+// reader did not dismiss, after the position given. The rules of what the
+// reader may see run inside a CASE that rejects first the items they may not
+// see, as ListAgents does: an item about an agent hidden from them, about a
+// subject that their roles or their token's scopes do not let them read, or
+// about a kind of subject that no rule knows; and one that asks for a
+// decision that separation of duties keeps from them (HUM-04), as T4 to T6,
+// a review's sign-off and the approval of a request to enable tooling do.
+func (q *Queries) InboxItems(ctx context.Context, arg InboxItemsParams) ([]InboxItemsRow, error) {
+	rows, err := q.db.Query(ctx, inboxItems,
+		arg.Reader,
+		arg.Roles,
+		arg.ItemID,
+		arg.BeforeAt,
+		arg.BeforeID,
+		arg.SeesAllAgents,
+		arg.SeesActiveAgents,
+		arg.SeesCatalog,
+		arg.SeesAuditEvents,
+		arg.PageLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []InboxItemsRow
+	for rows.Next() {
+		var i InboxItemsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.SubjectType,
+			&i.SubjectID,
+			&i.AgentID,
+			&i.Role,
+			&i.CreatedAt,
+			&i.Dismissed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const isOwner = `-- name: IsOwner :one
 SELECT EXISTS (
   SELECT 1 FROM whitetower.agent_owners
