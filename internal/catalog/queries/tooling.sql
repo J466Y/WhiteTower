@@ -411,7 +411,7 @@ SELECT pg_advisory_xact_lock(sqlc.arg(class)::int, sqlc.arg(key)::int);
 -- name: ReportedObservations :many
 -- What the instance's latest report holds for the agent: its current
 -- observations.
-SELECT coalesce(server_id, tool_id, model_id)::uuid AS entry_id, origin, definition_sha256, digest, last_seen_at
+SELECT server_id, tool_id, model_id, origin, definition_sha256, digest, last_seen_at
 FROM whitetower.tooling_observations
 WHERE agent_id = sqlc.arg(agent_id) AND instance_id = sqlc.arg(instance_id) AND ended_at IS NULL;
 

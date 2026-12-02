@@ -1178,7 +1178,7 @@ func (q *Queries) ReadUpTo(ctx context.Context, name string) (int64, error) {
 
 const reportedObservations = `-- name: ReportedObservations :many
 
-SELECT coalesce(server_id, tool_id, model_id)::uuid AS entry_id, origin, definition_sha256, digest, last_seen_at
+SELECT server_id, tool_id, model_id, origin, definition_sha256, digest, last_seen_at
 FROM whitetower.tooling_observations
 WHERE agent_id = $1 AND instance_id = $2 AND ended_at IS NULL
 `
@@ -1189,7 +1189,9 @@ type ReportedObservationsParams struct {
 }
 
 type ReportedObservationsRow struct {
-	EntryID          uuid.UUID
+	ServerID         *uuid.UUID
+	ToolID           *uuid.UUID
+	ModelID          *uuid.UUID
 	Origin           *string
 	DefinitionSha256 []byte
 	Digest           *string
@@ -1209,7 +1211,9 @@ func (q *Queries) ReportedObservations(ctx context.Context, arg ReportedObservat
 	for rows.Next() {
 		var i ReportedObservationsRow
 		if err := rows.Scan(
-			&i.EntryID,
+			&i.ServerID,
+			&i.ToolID,
+			&i.ModelID,
 			&i.Origin,
 			&i.DefinitionSha256,
 			&i.Digest,

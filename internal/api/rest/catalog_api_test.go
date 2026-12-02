@@ -20,6 +20,7 @@ import (
 	"github.com/J466Y/WhiteTower/internal/catalog"
 	"github.com/J466Y/WhiteTower/internal/platform/auth"
 	"github.com/J466Y/WhiteTower/internal/platform/clock/clocktest"
+	"github.com/J466Y/WhiteTower/internal/platform/db"
 	"github.com/J466Y/WhiteTower/internal/platform/db/dbtest"
 	"github.com/J466Y/WhiteTower/pkg/apiclient"
 )
@@ -51,6 +52,28 @@ const storedDefinition = `{"inputSchema":{"properties":{"id":{"maximum":18446744
 // catalogAPI serves the public API, with the real authorizer, over a catalog
 // that one agent's report filled, and returns it with the stored
 // definition's hash.
+
+// registeredInstance adds an instance of an enforcement point, registered by
+// the person given, as plan P1-07 will register it, and returns its ID: the
+// catalog keeps what each instance reports.
+func registeredInstance(t *testing.T, pool *db.DB, by uuid.UUID) uuid.UUID {
+	t.Helper()
+	ctx := context.Background()
+	module, instance := uuid.New(), uuid.New()
+	if _, err := pool.Exec(ctx, `INSERT INTO whitetower.modules (id, slug, name, vendor, module_version, manifest, manifest_sha256,
+		capabilities, contract_versions, status, registered_by)
+		VALUES ($1, $3, 'EP', 'Acme', '1.0.0', '{}', sha256('{}'), '{enforcement-point}', '{v1alpha1}', 'approved', $2)`,
+		module, by, "ep-"+module.String()[:8]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO whitetower.module_instances (id, module_id, instance_key, identity_kind, module_version,
+		contract_version, status, lease_ttl_seconds, connected_at, last_seen_at)
+		VALUES ($1, $2, 'ep-1', 'module', '1.0.0', 'v1alpha1', 'connected', 60, now(), now())`, instance, module); err != nil {
+		t.Fatal(err)
+	}
+	return instance
+}
+
 func catalogAPI(t *testing.T) (*resttest.Server, string) {
 	t.Helper()
 	ctx := context.Background()
@@ -85,7 +108,7 @@ func catalogAPI(t *testing.T) (*resttest.Server, string) {
 		DB: pool, Clock: clk, Writer: audit.NewWriter(eventCatalog, clk), Policies: catalog.NoPolicies{}, Authorizer: authz.NewAuthorizer(),
 	})
 	server := 0
-	if _, err := cat.RecordReport(ctx, catalog.ReportCaller{Instance: uuid.New(), Agents: []uuid.UUID{agent}}, catalog.Report{
+	if _, err := cat.RecordReport(ctx, catalog.ReportCaller{Instance: registeredInstance(t, pool, person), Agents: []uuid.UUID{agent}}, catalog.Report{
 		Agent: agent,
 		Servers: []catalog.ReportedServer{
 			{Reference: "https://api.githubcopilot.com/mcp/", Transport: "http", Origin: "agent"},

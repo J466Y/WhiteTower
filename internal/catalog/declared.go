@@ -188,7 +188,7 @@ func (c *Catalog) DeclareTooling(ctx context.Context, caller auth.Principal, age
 		if err != nil {
 			return fmt.Errorf("reading the agent's declared entries: %w", err)
 		}
-		r, err := record(ctx, q, report, now, nil)
+		r, err := record(ctx, q, report, now, nil, false)
 		if err != nil {
 			return err
 		}
@@ -203,11 +203,20 @@ func (c *Catalog) DeclareTooling(ctx context.Context, caller auth.Principal, age
 		if err := observeDeclared(ctx, q, agent, actor, r.named, now); err != nil {
 			return err
 		}
-		changes, err := declaredChanges(ctx, q, previous, r.named)
+		held := make([]heldEntry, len(previous))
+		for i, p := range previous {
+			held[i] = heldEntry{p.ServerID, p.ToolID, p.ModelID}
+		}
+		changes, err := changesOf(ctx, q, held, r.named)
 		if err != nil {
 			return err
 		}
-		return c.recordObserved(ctx, tx, agent, version+1, caller, changes)
+		// A declaration that changes only its text records one event with
+		// both lists empty, since it changes state.
+		if len(changes) == 0 {
+			changes = []change{}
+		}
+		return c.recordObserved(ctx, tx, agent, map[string]any{"declaration_version": version + 1, "actor": toolingActor(caller)}, changes)
 	})
 	if err != nil {
 		return nil, err
@@ -350,12 +359,12 @@ type change struct {
 	removed bool
 }
 
-// declaredChanges returns what the new declaration adds to what was declared
-// before, in its order, and what it removes, by kind and key.
-func declaredChanges(ctx context.Context, q *catalogdb.Queries, previous []catalogdb.DeclaredEntriesRow, named []namedEntry) ([]change, error) {
+// changesOf returns what a source's new report or declaration adds to what it
+// held before, in its order, and what it removes, by kind and key.
+func changesOf(ctx context.Context, q *catalogdb.Queries, previous []heldEntry, named []namedEntry) ([]change, error) {
 	before := map[uuid.UUID]bool{}
 	for _, p := range previous {
-		before[*firstID(p.ServerID, p.ToolID, p.ModelID)] = true
+		before[p.id()] = true
 	}
 	now := map[uuid.UUID]bool{}
 	var changes []change
@@ -368,13 +377,13 @@ func declaredChanges(ctx context.Context, q *catalogdb.Queries, previous []catal
 	var servers, tools, models []uuid.UUID
 	for _, p := range previous {
 		switch {
-		case now[*firstID(p.ServerID, p.ToolID, p.ModelID)]:
-		case p.ServerID != nil:
-			servers = append(servers, *p.ServerID)
-		case p.ToolID != nil:
-			tools = append(tools, *p.ToolID)
+		case now[p.id()]:
+		case p.server != nil:
+			servers = append(servers, *p.server)
+		case p.tool != nil:
+			tools = append(tools, *p.tool)
 		default:
-			models = append(models, *p.ModelID)
+			models = append(models, *p.model)
 		}
 	}
 	if len(servers) > 0 {
@@ -396,16 +405,18 @@ func declaredChanges(ctx context.Context, q *catalogdb.Queries, previous []catal
 	return changes, nil
 }
 
-// recordObserved records a new version of the agent's declaration, by the
-// person who declared it, with the entries that it adds and removes, in as
-// many tooling.observed events as eventChunks makes; one event when it
-// changes no entry.
-func (c *Catalog) recordObserved(ctx context.Context, tx *db.Tx, agent uuid.UUID, version int64, caller auth.Principal, changes []change) error {
+// recordObserved records a change of what a source holds for the agent, with
+// the entries that it adds and removes, in as many tooling.observed events as
+// eventChunks makes, each with the members of its source given: the
+// reporting instance and the system, or the declaration's version and the
+// person who declared it. Changes that are empty but not nil record one
+// event with both lists empty.
+func (c *Catalog) recordObserved(ctx context.Context, tx *db.Tx, agent uuid.UUID, source map[string]any, changes []change) error {
 	chunks, err := eventChunks(changes)
 	if err != nil {
 		return err
 	}
-	if len(chunks) == 0 {
+	if len(chunks) == 0 && changes != nil {
 		chunks = [][]change{nil}
 	}
 	for _, chunk := range chunks {
@@ -417,10 +428,12 @@ func (c *Catalog) recordObserved(ctx context.Context, tx *db.Tx, agent uuid.UUID
 				added = append(added, ch.observedEntry)
 			}
 		}
-		if err := c.writer.Record(ctx, tx, audit.Event{Type: "whitetower.tooling.observed.v1", Subject: agent.String(), Data: map[string]any{
-			"declaration_version": version, "added": added, "removed": removed, "actor": toolingActor(caller),
-		}}); err != nil {
-			return fmt.Errorf("recording the declared tooling: %w", err)
+		data := map[string]any{"added": added, "removed": removed}
+		for k, v := range source {
+			data[k] = v
+		}
+		if err := c.writer.Record(ctx, tx, audit.Event{Type: "whitetower.tooling.observed.v1", Subject: agent.String(), Data: data}); err != nil {
+			return fmt.Errorf("recording the tooling observed: %w", err)
 		}
 	}
 	return nil

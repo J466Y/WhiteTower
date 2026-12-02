@@ -85,8 +85,8 @@ func setup(t *testing.T) *fixture {
 	}
 	f := &fixture{database: database, pool: pool, clk: clk, opts: opts, cat: catalog.New(opts), logs: logs}
 	f.agent, f.other = addAgent(t, pool, "invoice-triage"), addAgent(t, pool, "support-bot")
-	f.caller = catalog.ReportCaller{Instance: uuid.New(), Agents: []uuid.UUID{f.agent, f.other}}
 	f.adam = f.person(t, "Adam Advisory", "advisory")
+	f.caller = catalog.ReportCaller{Instance: f.instance(t), Agents: []uuid.UUID{f.agent, f.other}}
 	return f
 }
 

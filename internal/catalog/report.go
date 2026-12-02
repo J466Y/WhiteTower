@@ -168,10 +168,15 @@ const (
 // (CORE-13). Its transaction follows the order of the catalog's writers that
 // lockAgentWrites describes.
 //
+// The report replaces its instance's observations of the agent. A report
+// that would change nothing, as unchanged says, is answered from a read that
+// takes no lock, and writes nothing.
+//
 // New entries go into catalog.discovered events, and definitions or digests
 // that differ from a pinned one into catalog.definition_changed events: by
 // key and by the SHA-256 of their references, never by a reference in clear
-// (NFR-20).
+// (NFR-20). A change of the entries observed goes into tooling.observed
+// events, with the agent as their subject.
 func (c *Catalog) RecordReport(ctx context.Context, caller ReportCaller, report Report) (ReportOutcome, error) {
 	if !slices.Contains(caller.Agents, report.Agent) {
 		return ReportOutcome{}, refuse(Forbidden, "the agent is not in the reporting instance's scope")
@@ -198,6 +203,9 @@ func (c *Catalog) RecordReport(ctx context.Context, caller ReportCaller, report 
 		c.logger.WarnContext(ctx, "a tooling report held what EP-14 redacts, which the core redacted before storing it",
 			"instance_id", caller.Instance.String())
 	}
+	if same, missing, err := unchanged(ctx, q, caller.Instance, redacted, c.clk.Now().UTC()); err != nil || same {
+		return ReportOutcome{MissingDefinitions: missing}, err
+	}
 	bound, err := pendingBound(ctx, q)
 	if err != nil {
 		return ReportOutcome{}, err
@@ -223,7 +231,8 @@ func (c *Catalog) RecordReport(ctx context.Context, caller ReportCaller, report 
 			return err
 		}
 		room := bound.minus(waiting)
-		r, err := record(ctx, q, stored, c.clk.Now().UTC(), &room)
+		now := c.clk.Now().UTC()
+		r, err := record(ctx, q, stored, now, &room, false)
 		if err != nil {
 			return err
 		}
@@ -232,7 +241,14 @@ func (c *Catalog) RecordReport(ctx context.Context, caller ReportCaller, report 
 			return err
 		}
 		outcome = ReportOutcome{Recorded: r.recorded, LeftOut: r.leftOut, MissingDefinitions: missing}
-		return c.recordEvents(ctx, tx, caller.Instance, report.Agent, r)
+		changes, err := observeReported(ctx, q, caller.Instance, report.Agent, r.named, now)
+		if err != nil {
+			return err
+		}
+		if err := c.recordEvents(ctx, tx, caller.Instance, report.Agent, r); err != nil {
+			return err
+		}
+		return c.recordObserved(ctx, tx, report.Agent, map[string]any{"instance_id": caller.Instance.String(), "actor": map[string]any{"type": "system"}}, changes)
 	})
 	if err != nil {
 		return ReportOutcome{}, err
@@ -250,21 +266,24 @@ func (c *Catalog) RecordReport(ctx context.Context, caller ReportCaller, report 
 // discovered entries, and the definitions and digests it names. With room, it
 // leaves out what is new of a member that would take more than its room. It
 // puts the entries that it made wait for review in the advisory committee's
-// inbox.
-func record(ctx context.Context, q *catalogdb.Queries, report Report, now time.Time, room *pending) (*recording, error) {
-	r := &recording{q: q, agent: report.Agent, now: now, staleBefore: now.Add(-seenEvery), waiting: reviewItems{}, room: room}
+// inbox. A dry recording writes nothing: it reads what the report names, and
+// stops at the first write it would make, which writes then tells.
+func record(ctx context.Context, q *catalogdb.Queries, report Report, now time.Time, room *pending, dry bool) (*recording, error) {
+	r := &recording{q: q, agent: report.Agent, now: now, staleBefore: now.Add(-seenEvery), waiting: reviewItems{}, room: room, dry: dry}
 	servers, err := r.servers(ctx, report.Servers)
-	if err != nil {
-		return nil, err
+	if err != nil || r.writes {
+		return r, err
 	}
-	if err := r.tools(ctx, report, servers); err != nil {
-		return nil, err
+	if err := r.tools(ctx, report, servers); err != nil || r.writes {
+		return r, err
 	}
-	if err := r.models(ctx, report.Models); err != nil {
-		return nil, err
+	if err := r.models(ctx, report.Models); err != nil || r.writes {
+		return r, err
 	}
-	if err := r.waiting.put(ctx, q, now); err != nil {
-		return nil, err
+	if !dry {
+		if err := r.waiting.put(ctx, q, now); err != nil {
+			return nil, err
+		}
 	}
 	return r, nil
 }
@@ -278,11 +297,14 @@ type recording struct {
 	staleBefore time.Time
 	// room is what may still wait for review of each member, nil for no
 	// bound.
-	room       *pending
-	recorded   Recorded
-	leftOut    Recorded
-	discovered []eventEntry
-	changed    []changedEntry
+	room *pending
+	// dry is a recording that writes nothing, and writes whether it would
+	// have written something.
+	dry, writes bool
+	recorded    Recorded
+	leftOut     Recorded
+	discovered  []eventEntry
+	changed     []changedEntry
 	// waiting are the entries that the report made wait for review: new
 	// entries, and entries with a new definition or digest that waits.
 	waiting reviewItems
@@ -381,6 +403,14 @@ func (r *recording) servers(ctx context.Context, reported []ReportedServer) (map
 		entries[row.Reference] = serverEntry{id: row.ID, key: row.Key, reference: row.Reference}
 		seen = append(seen, row.ID)
 	}
+	if r.dry {
+		r.writes = len(rows) < len(refs) || slices.ContainsFunc(rows, func(row catalogdb.ServersByReferenceRow) bool {
+			return row.LastSeenAt.Before(r.staleBefore)
+		})
+		if r.writes {
+			return entries, nil
+		}
+	}
 	leaveOut := r.beyond(len(refs)-len(rows), func(p *pending) *int64 { return &p.servers })
 	for _, ref := range refs {
 		if e, ok := entries[ref]; ok {
@@ -404,6 +434,9 @@ func (r *recording) servers(ctx context.Context, reported []ReportedServer) (map
 		r.recorded.Servers++
 		r.waiting.add(subjectServer, e.id)
 		r.discovered = append(r.discovered, eventEntry{Type: "server", Key: e.key, ReferenceSHA256: sha256Hex(ref)})
+	}
+	if r.dry {
+		return entries, nil
 	}
 	if err := r.q.SeeServers(ctx, catalogdb.SeeServersParams{SeenAt: r.now, Ids: seen, StaleBefore: r.staleBefore}); err != nil {
 		return nil, fmt.Errorf("recording when the servers were seen: %w", err)
@@ -472,6 +505,7 @@ type toolEntry struct {
 	definition string
 	id         uuid.UUID
 	pinned     []byte
+	lastSeen   time.Time
 }
 
 // tools finds or adds the report's tools, and records their definitions. New
@@ -520,6 +554,12 @@ func (r *recording) tools(ctx context.Context, report Report, servers map[string
 			missing = append(missing, e)
 		}
 	}
+	if r.dry {
+		r.writes = len(missing) > 0 || slices.ContainsFunc(order, func(e *toolEntry) bool { return e.lastSeen.Before(r.staleBefore) })
+		if r.writes {
+			return nil
+		}
+	}
 	added := map[*toolEntry]bool{}
 	if r.beyond(len(missing), func(p *pending) *int64 { return &p.tools }) {
 		r.leftOut.Tools += len(missing)
@@ -542,8 +582,10 @@ func (r *recording) tools(ctx context.Context, report Report, servers map[string
 		r.waiting.add(subjectTool, e.id)
 		r.discovered = append(r.discovered, eventEntry{Type: "tool", Key: e.key, ReferenceSHA256: sha256Hex(e.reference)})
 	}
-	if err := r.q.SeeTools(ctx, catalogdb.SeeToolsParams{SeenAt: r.now, Ids: seen, StaleBefore: r.staleBefore}); err != nil {
-		return fmt.Errorf("recording when the tools were seen: %w", err)
+	if !r.dry {
+		if err := r.q.SeeTools(ctx, catalogdb.SeeToolsParams{SeenAt: r.now, Ids: seen, StaleBefore: r.staleBefore}); err != nil {
+			return fmt.Errorf("recording when the tools were seen: %w", err)
+		}
 	}
 	return r.recordDefinitions(ctx, order)
 }
@@ -607,7 +649,7 @@ func (r *recording) findTools(ctx context.Context, tools []*toolEntry, byIdentit
 	}
 	for _, row := range rows {
 		if e, ok := byIdentity[identityOf(row)]; ok {
-			e.id, e.pinned = row.ID, row.DefinitionSha256
+			e.id, e.pinned, e.lastSeen = row.ID, row.DefinitionSha256, row.LastSeenAt
 		}
 	}
 	return nil
@@ -698,6 +740,10 @@ func (r *recording) recordDefinitions(ctx context.Context, tools []*toolEntry) e
 	if len(params.ToolIds) == 0 {
 		return nil
 	}
+	if r.dry {
+		r.writes = true
+		return nil
+	}
 	if r.beyond(len(params.ToolIds), func(p *pending) *int64 { return &p.definitions }) {
 		r.leftOut.Definitions += len(params.ToolIds)
 		return nil
@@ -750,10 +796,11 @@ type modelEntry struct {
 	identity modelIdentity
 	// digest is the lowest of the digests that the report's mentions of the
 	// model name, which the observation keeps.
-	digest string
-	id     uuid.UUID
-	key    string
-	pinned *string
+	digest   string
+	id       uuid.UUID
+	key      string
+	pinned   *string
+	lastSeen time.Time
 }
 
 // models finds or adds the report's models, and records their digests. New
@@ -793,6 +840,12 @@ func (r *recording) models(ctx context.Context, reported []ReportedModel) error 
 			missing++
 		}
 	}
+	if r.dry {
+		r.writes = missing > 0 || slices.ContainsFunc(order, func(e *modelEntry) bool { return e.lastSeen.Before(r.staleBefore) })
+		if r.writes {
+			return nil
+		}
+	}
 	if r.beyond(missing, func(p *pending) *int64 { return &p.models }) {
 		r.leftOut.Models += missing
 		order = slices.DeleteFunc(order, func(e *modelEntry) bool { return e.id == uuid.Nil })
@@ -821,8 +874,10 @@ func (r *recording) models(ctx context.Context, reported []ReportedModel) error 
 		r.waiting.add(subjectModel, e.id)
 		r.discovered = append(r.discovered, eventEntry{Type: "model", Key: e.key, ReferenceSHA256: sha256Hex(ref)})
 	}
-	if err := r.q.SeeModels(ctx, catalogdb.SeeModelsParams{SeenAt: r.now, Ids: seen, StaleBefore: r.staleBefore}); err != nil {
-		return fmt.Errorf("recording when the models were seen: %w", err)
+	if !r.dry {
+		if err := r.q.SeeModels(ctx, catalogdb.SeeModelsParams{SeenAt: r.now, Ids: seen, StaleBefore: r.staleBefore}); err != nil {
+			return fmt.Errorf("recording when the models were seen: %w", err)
+		}
 	}
 	return r.recordDigests(ctx, order)
 }
@@ -840,7 +895,7 @@ func (r *recording) findModels(ctx context.Context, params catalogdb.ReportedMod
 	}
 	for _, row := range rows {
 		if e, ok := byIdentity[modelIdentity{provider: row.Provider, endpoint: row.Endpoint, name: row.Name}]; ok {
-			e.id, e.key, e.pinned = row.ID, row.Key, row.Digest
+			e.id, e.key, e.pinned, e.lastSeen = row.ID, row.Key, row.Digest, row.LastSeenAt
 		}
 	}
 	return nil
@@ -925,6 +980,10 @@ func (r *recording) recordDigests(ctx context.Context, models []*modelEntry) err
 		}
 	}
 	if len(params.ModelIds) == 0 {
+		return nil
+	}
+	if r.dry {
+		r.writes = true
 		return nil
 	}
 	if r.beyond(len(params.ModelIds), func(p *pending) *int64 { return &p.digests }) {

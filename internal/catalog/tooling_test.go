@@ -17,8 +17,8 @@ func (f *fixture) instance(t *testing.T) uuid.UUID {
 	module, instance := uuid.New(), uuid.New()
 	if err := f.exec(t, `INSERT INTO whitetower.modules (id, slug, name, vendor, module_version, manifest, manifest_sha256, capabilities,
 		contract_versions, status, registered_by)
-		VALUES ($1, 'ep', 'EP', 'Acme', '1.0.0', '{}', sha256('{}'), '{enforcement-point}', '{v1alpha1}', 'approved', $2)`,
-		module, uuid.MustParse(f.adam.ID)); err != nil {
+		VALUES ($1, $3, 'EP', 'Acme', '1.0.0', '{}', sha256('{}'), '{enforcement-point}', '{v1alpha1}', 'approved', $2)`,
+		module, uuid.MustParse(f.adam.ID), "ep-"+module.String()[:8]); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.exec(t, `INSERT INTO whitetower.module_instances (id, module_id, instance_key, identity_kind, module_version,
@@ -66,27 +66,28 @@ func TestAnAgentsToolingShowsWhatIsEnabledReportedAndDeclared(t *testing.T) {
 	gpt := f.model(t, "openai/gpt-4o")
 	f.enable(t, olivia, f.agent, toolOf(issue))
 	f.enable(t, olivia, f.agent, catalog.EntrySelector{Type: "model", ID: gpt.ID})
-	// Olivia declares the built-in tool and the model; an enforcement point
-	// reports the tool it found, with its origin and definition.
+	// Olivia declares the built-in tool and the model; the enforcement point
+	// that reported fullReport now reports only the server and its tool, with
+	// the tool's origin and definition.
 	if _, err := f.cat.DeclareTooling(ctx, olivia, f.agent, 0, catalog.Declaration{
 		Tools:  []catalog.DeclaredTool{{Kind: "builtin", Name: "web_search", Provider: "openai", Type: "web_search"}},
 		Models: []catalog.DeclaredModel{{Provider: "openai", Endpoint: "https://api.openai.com/v1", Name: "gpt-4o"}},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	instance := f.instance(t)
-	if err := f.exec(t, `INSERT INTO whitetower.tooling_observations (id, agent_id, tool_id, instance_id, origin, definition_sha256, first_seen_at, last_seen_at)
-		VALUES ($1, $2, $3, $4, 'agent', sha256('{"name":"create_issue"}'), $5, $5)`, uuid.New(), f.agent, issue.ID, instance, epoch); err != nil {
-		t.Fatal(err)
-	}
+	instance := f.caller.Instance
+	r := fullReport()
+	r.Servers, r.Tools, r.Models = r.Servers[:1], r.Tools[:1], nil
+	f.record(t, f.agent, r)
 
 	all := f.listed(t, f.agent, "", nil, 2)
 	if got, want := refsOf(all), []string{"server githubcopilot", "tool githubcopilot/create_issue", "tool provider.openai/web_search", "model openai/gpt-4o"}; !slices.Equal(got, want) {
 		t.Fatalf("the agent's tooling %v, want %v", got, want)
 	}
 	server, tool, builtin, model := all[0], all[1], all[2], all[3]
-	if !server.Enabled || server.EnabledAt != nil || server.Request != nil || server.Declared || len(server.Observations) != 0 {
-		t.Errorf("the server, enabled through its tool: %+v", server)
+	if !server.Enabled || server.EnabledAt != nil || server.Request != nil || server.Declared ||
+		len(server.Observations) != 1 || !server.Observations[0].Current || server.Observations[0].Origin != "" {
+		t.Errorf("the server, reported, and enabled through its tool: %+v", server)
 	}
 	if !tool.Enabled || tool.EnabledAt == nil || tool.Request == nil || tool.Declared || len(tool.Observations) != 1 {
 		t.Fatalf("the tool %+v", tool)
@@ -95,10 +96,13 @@ func TestAnAgentsToolingShowsWhatIsEnabledReportedAndDeclared(t *testing.T) {
 		o.Definition != sha(`{"name":"create_issue"}`) || o.DeclaredBy != nil || !o.Current {
 		t.Errorf("the tool's report %+v", o)
 	}
-	if builtin.Enabled || !builtin.Declared || builtin.Status != "approved" || len(builtin.Observations) != 1 {
+	// fullReport's observation of the built-in tool ended with the report
+	// that replaced it.
+	if builtin.Enabled || !builtin.Declared || builtin.Status != "approved" || len(builtin.Observations) != 2 ||
+		builtin.Observations[0].Source != "report" || builtin.Observations[0].Current {
 		t.Fatalf("the declared tool %+v", builtin)
 	}
-	if o := builtin.Observations[0]; o.Source != "declaration" || o.DeclaredBy == nil || o.DeclaredBy.ID != uuid.MustParse(olivia.ID) ||
+	if o := builtin.Observations[1]; o.Source != "declaration" || o.DeclaredBy == nil || o.DeclaredBy.ID != uuid.MustParse(olivia.ID) ||
 		o.Instance != nil || o.Origin != "" || !o.Current {
 		t.Errorf("the tool's declaration %+v", o)
 	}
@@ -120,8 +124,8 @@ func TestAnAgentsToolingShowsWhatIsEnabledReportedAndDeclared(t *testing.T) {
 	if got := refsOf(all); !slices.Equal(got, []string{"server githubcopilot", "tool githubcopilot/create_issue", "model openai/gpt-4o"}) {
 		t.Fatalf("after the empty declaration %v", got)
 	}
-	if m := all[2]; m.Declared || len(m.Observations) != 1 || m.Observations[0].Current {
-		t.Errorf("the model no longer declared %+v", m)
+	if m := all[2]; m.Declared || len(m.Observations) != 2 || slices.ContainsFunc(m.Observations, func(o catalog.Observation) bool { return o.Current }) {
+		t.Errorf("the model no longer reported nor declared %+v", m)
 	}
 	if _, err := f.cat.DisableTooling(ctx, olivia, f.agent, []catalog.EntrySelector{{Type: "model", ID: gpt.ID}}, "Unused."); err != nil {
 		t.Fatal(err)

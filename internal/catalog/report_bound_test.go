@@ -48,7 +48,7 @@ func TestReportsBeyondTheRateLimitAreRefused(t *testing.T) {
 	if err := report(f.caller, f.other, tools); err != nil {
 		t.Errorf("a report about another agent: %v", err)
 	}
-	other := catalog.ReportCaller{Instance: uuid.New(), Agents: f.caller.Agents}
+	other := catalog.ReportCaller{Instance: f.instance(t), Agents: f.caller.Agents}
 	if err := report(other, f.agent, tools); err != nil {
 		t.Errorf("a report of another instance: %v", err)
 	}
@@ -161,10 +161,10 @@ func TestConcurrentReportsOfOneAgentStayWithinTheBound(t *testing.T) {
 	errs := make([]error, 2)
 	start := make(chan struct{})
 	for i, ref := range []string{`stdio:["files"]`, `stdio:["search"]`} {
+		caller := catalog.ReportCaller{Instance: f.instance(t), Agents: []uuid.UUID{f.agent}}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			caller := catalog.ReportCaller{Instance: uuid.New(), Agents: []uuid.UUID{f.agent}}
 			<-start
 			outcomes[i], errs[i] = f.cat.RecordReport(ctx, caller, catalog.Report{
 				Agent: f.agent, Servers: []catalog.ReportedServer{{Reference: ref, Transport: "stdio", Origin: "agent"}},
