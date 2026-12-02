@@ -213,6 +213,13 @@ INSERT INTO whitetower.role_bindings (
     $1, $2, $3, $4, $5, $6
 );
 
+-- name: AddRoleGrantNotice :exec
+-- Puts a notice in the steering committee's inbox of a grant of the steering,
+-- advisory or operator role, about the audit event that records the grant
+-- (threat model, DC-4).
+INSERT INTO whitetower.inbox_items (id, role, kind, subject_type, subject_id, created_at)
+VALUES (sqlc.arg(id), 'steering', 'role_granted', 'audit_event', sqlc.arg(event_id), sqlc.arg(created_at));
+
 -- name: GetHumanPrincipalByEmail :one
 SELECT * FROM whitetower.principals
 WHERE kind = 'human' AND email = $1;

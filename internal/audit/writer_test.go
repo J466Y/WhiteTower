@@ -187,6 +187,36 @@ func TestRecordRefusesWhatTheCoreDoesNotEmit(t *testing.T) {
 	}
 }
 
+// RecordID returns the ID of the event it recorded, by which the log names
+// it, so that its caller can name the event too; an event it refuses has no
+// ID.
+func TestRecordIDReturnsTheIDOfTheEventItRecorded(t *testing.T) {
+	d, pool, w := setup(t)
+	ctx := context.Background()
+	var id uuid.UUID
+	if err := pool.InTx(ctx, func(ctx context.Context, tx *db.Tx) error {
+		var err error
+		id, err = w.RecordID(ctx, tx, created())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var stored, eventID string
+	if err := d.Superuser(t).QueryRow(ctx, `SELECT id::text, event_id FROM whitetower.audit_events`).Scan(&stored, &eventID); err != nil {
+		t.Fatal(err)
+	}
+	if id == uuid.Nil || stored != id.String() || eventID != id.String() {
+		t.Fatalf("RecordID returned %s for the event %s, whose event ID is %s", id, stored, eventID)
+	}
+	if err := pool.InTx(ctx, func(ctx context.Context, tx *db.Tx) error {
+		var err error
+		id, err = w.RecordID(ctx, tx, audit.Event{Type: "whitetower.agent.renamed.v1", Data: map[string]any{}})
+		return err
+	}); err == nil || id != uuid.Nil {
+		t.Fatalf("an event outside the catalog: %s, %v", id, err)
+	}
+}
+
 // The runtime role only adds events: it cannot change or remove one, and the
 // sealer takes events off the queue without changing them.
 func TestTheRuntimeRoleOnlyAddsEvents(t *testing.T) {

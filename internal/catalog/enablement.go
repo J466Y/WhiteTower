@@ -137,7 +137,7 @@ func (c *Catalog) RequestTooling(ctx context.Context, caller auth.Principal, age
 				return fmt.Errorf("recording the tools of the request: %w", err)
 			}
 		}
-		if err := addInboxItem(ctx, q, "tooling_request", "tooling_request", id, now); err != nil {
+		if err := addInboxItem(ctx, q, "tooling_request", "tooling_request", id, agent, now); err != nil {
 			return err
 		}
 		return c.writer.Record(ctx, tx, audit.Event{Type: "whitetower.tooling.requested.v1", Subject: agent.String(), Data: map[string]any{

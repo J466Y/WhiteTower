@@ -20,6 +20,18 @@ func (f *fixture) reviewItems(t *testing.T, subject uuid.UUID) (all, about int) 
 	return all, about
 }
 
+// itemAgent returns the agent of the open item about the subject, or the
+// empty string when it has none.
+func (f *fixture) itemAgent(t *testing.T, subject uuid.UUID) string {
+	t.Helper()
+	var agent string
+	if err := f.pool.QueryRow(context.Background(), `SELECT coalesce(agent_id::text, '') FROM whitetower.inbox_items
+		WHERE subject_id = $1 AND resolved_at IS NULL`, subject).Scan(&agent); err != nil {
+		t.Fatal(err)
+	}
+	return agent
+}
+
 // ownTool returns the agent's own tool with this key.
 func (f *fixture) ownTool(t *testing.T, agent uuid.UUID, key string) catalog.Tool {
 	t.Helper()
@@ -44,6 +56,14 @@ func TestWhatWaitsForReviewWaitsInTheAdvisoryInbox(t *testing.T) {
 	var subjectType string
 	if err := f.pool.QueryRow(ctx, `SELECT subject_type FROM whitetower.inbox_items WHERE subject_id = $1`, issue.ID).Scan(&subjectType); err != nil || subjectType != "catalog_tool" {
 		t.Fatalf("the tool's item is about %q: %v", subjectType, err)
+	}
+	// An entry that belongs to no agent has no agent in the inbox; an agent's
+	// own tool has its agent.
+	if agent := f.itemAgent(t, issue.ID); agent != "" {
+		t.Errorf("the item of the server's tool names the agent %s", agent)
+	}
+	if agent := f.itemAgent(t, f.ownTool(t, f.agent, "agent/send_email").ID); agent != f.agent.String() {
+		t.Errorf("the item of the agent's own tool names the agent %q, want %s", agent, f.agent)
 	}
 	// A report of what waits already adds no item: only the other agent's own
 	// tool is new.

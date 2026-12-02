@@ -209,3 +209,10 @@ The plan lands in three pull requests. The first two need only P1-01 to P1-03; t
 | 1. API, store and registry, audit event, keys of P1-04 | 1, 2, 3, 6; ST-84 | Not started |
 | 2. Effects and the reference | 5, 7 | Not started |
 | 3. Notifications | 4; ST-85 | Not started |
+
+### 2026-12-02: what P1-04 pull request 7 built for step 4
+
+- P1-04's inbox lists items and dismisses notices, each person their own copy (`dismissInboxItem`), with the record of who dismissed what: the table `inbox_dismissals` and the audit event `whitetower.inbox.item_dismissed.v1` ([P1-04's progress notes](P1-04-inventory-and-lifecycle.md#progress-notes) of 2026-12-02).
+- Pull request 3 adds the kind `setting_changed` in a migration that also gives it to the trigger `check_inbox_dismissal`, which refuses the dismissal of any kind it does not name, and adds it to `dismissible` in `internal/inventory/inbox.go`. The inbox lists an item about an audit event to whoever holds `audit.events.read` on every event, as the steering committee does.
+- `audit.Writer.RecordID` returns the ID of the event it records, which the item names (step 4, "What changes for it").
+- No inbox write holds the version head (the review's decision of 2026-12-02): a change of a setting takes no version, so writing its item in the change's transaction keeps to the rule.

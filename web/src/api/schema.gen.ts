@@ -956,18 +956,67 @@ export interface paths {
         };
         /**
          * List the caller's pending work
-         * @description Lists the open items addressed to the caller, or to one of the
-         *     caller's roles, newest first (UI-09): proposals waiting for
-         *     validation, reviews due, sign-offs and ownership transfers, and the
-         *     kinds of later plans, such as policy approvals, halt releases and
-         *     catalog requests. An item leaves every inbox once someone handles it.
-         *     Nobody sees the items about a proposal they may not decide on: one
-         *     they own, are a delegate of or created, or one whose use case they
-         *     created (HUM-04).
+         * @description Lists the open items addressed to the caller, or to one of the roles
+         *     that the caller's session or token holds now, newest first (UI-09).
+         *     Items addressed to a role reach people only: a service account sees
+         *     only the items addressed to it, and a break-glass session only those
+         *     addressed to its own principal.
+         *
+         *     An item is work or a notice (`dismissible`). Work, such as a proposal
+         *     waiting for validation, a review due or its sign-off, an ownership
+         *     transfer, or a catalog entry or a request to enable tooling waiting
+         *     for review, leaves every inbox once someone handles it. A notice asks
+         *     for no action: each person it reaches has their own copy, and
+         *     dismisses it from their own inbox (`dismissInboxItem`).
+         *
+         *     The inbox lists no item that its reader may not see: none about an
+         *     agent hidden from them (the user role sees only active agents), none
+         *     about a subject that their roles or their token's scopes do not let
+         *     them read (`inventory.view` for agents, their reviews and their
+         *     transfers, `catalog.view` for catalog entries and requests to enable
+         *     tooling, and `audit.events.read` on every event for audit events), and
+         *     none that asks for a decision that separation of duties keeps from
+         *     them (HUM-04): a proposal, a review's sign-off or a request to enable
+         *     tooling of an agent they own, are a delegate of, ever were either, or
+         *     created, or whose use case they created; the sign-off of a review
+         *     they completed; and a request to enable tooling that they made. An
+         *     item names its subject and its agent by ID only.
+         *
+         *     A list that the database does not finish within the time the server
+         *     allows is refused with `unavailable`: retry.
          */
         get: operations["listInboxItems"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/inbox/{id}/dismissal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dismiss a notice from the caller's inbox
+         * @description Takes a notice out of the caller's inbox, and out of theirs only:
+         *     everyone else it reaches keeps their own copy until they dismiss it.
+         *     Only an item that asks for no action can be dismissed (`dismissible`);
+         *     work leaves the inbox once someone handles it, and is refused
+         *     (`conflict`). An item that is not in the caller's inbox, or that they
+         *     may not see, as `listInboxItems` says, is refused as one that does not
+         *     exist (`not_found`). A break-glass session dismisses nothing
+         *     (`forbidden`). Dismissing a notice again changes nothing. The audit
+         *     log records who dismissed which notice
+         *     (`whitetower.inbox.item_dismissed.v1`).
+         */
+        post: operations["dismissInboxItem"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2393,22 +2442,41 @@ export interface components {
             reviews: components["schemas"]["Review"][];
             nextCursor?: string | null;
         };
-        /** @description Work that waits for the caller, addressed to them or to one of their roles. */
+        /** @description Work or a notice for the caller, addressed to them or to one of their roles. */
         InboxItem: {
             /** Format: uuid */
             id: string;
             /**
-             * @description What waits: `use_case_validation`, `policy_approval`,
+             * @description What the item is. Work, which leaves every inbox once someone
+             *     handles it: `use_case_validation`, `policy_approval`,
              *     `review_due`, `review_signoff`, `halt_release`,
              *     `ownership_transfer`, `module_approval`, `catalog_review` (an
              *     entry, a definition or a digest of the catalog that waits for
              *     review), `tooling_request` (a request to enable tooling for an
-             *     agent) or `unblock_request` (a request to lift a block). Later
-             *     plans add kinds, and a client shows a kind it does not know
-             *     generically.
+             *     agent) or `unblock_request` (a request to lift a block). A
+             *     notice, which each person dismisses from their own inbox:
+             *     `agent_changes_requested`, `agent_rejected` and `agent_validated`
+             *     (the advisory committee's decision on a proposal, to its primary
+             *     owner), `agent_suspended` (White Tower suspended an agent whose
+             *     owner left or whose review lapsed, to the advisory committee and
+             *     the operators) or `role_granted` (someone created a service
+             *     account with the steering, advisory or operator role, to the
+             *     steering committee). Later plans add kinds, and a client shows a
+             *     kind it does not know generically.
              */
             kind: string;
-            /** @description The kind of resource the item is about, such as `agent`, `review` or `ownership_transfer`. */
+            /**
+             * @description Whether the item is a notice, which asks for no action and which
+             *     the caller dismisses from their own inbox (`dismissInboxItem`).
+             *     Work leaves the inbox once someone handles it.
+             */
+            dismissible?: boolean;
+            /**
+             * @description The kind of resource the item is about: `agent`, `review`,
+             *     `ownership_transfer`, `tooling_request`, `catalog_server`,
+             *     `catalog_tool`, `catalog_model` or `audit_event`. Later plans add
+             *     kinds of resources.
+             */
             subjectType: string;
             /** Format: uuid */
             subjectId: string;
@@ -3022,6 +3090,8 @@ export interface components {
         AgentId: string;
         /** @description The use case's ID. */
         UseCaseId: string;
+        /** @description The inbox item's ID. */
+        InboxItemId: string;
         /** @description The review's ID. */
         ReviewId: string;
         /** @description The ownership transfer's ID. */
@@ -4282,6 +4352,28 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["InboxItemList"];
                 };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    dismissInboxItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The inbox item's ID. */
+                id: components["parameters"]["InboxItemId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The notice is out of the caller's inbox. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Problem"];
         };

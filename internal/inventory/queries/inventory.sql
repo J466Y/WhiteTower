@@ -526,14 +526,85 @@ WHERE agent_id = sqlc.arg(agent_id) AND status = 'pending'
 RETURNING id;
 
 -- name: AddInboxItem :exec
--- Adds an item to the inbox of one principal, or of everyone who holds one
--- role.
-INSERT INTO whitetower.inbox_items (id, principal_id, role, kind, subject_type, subject_id, created_at)
+-- Adds an item about an agent to the inbox of one principal, or of everyone
+-- who holds one role.
+INSERT INTO whitetower.inbox_items (id, principal_id, role, kind, subject_type, subject_id, agent_id, created_at)
 VALUES (sqlc.arg(id), sqlc.narg(principal_id), sqlc.narg(role), sqlc.arg(kind), sqlc.arg(subject_type),
-  sqlc.arg(subject_id), sqlc.arg(created_at));
+  sqlc.arg(subject_id), sqlc.arg(agent_id)::uuid, sqlc.arg(created_at));
 
 -- name: ResolveInboxItems :exec
 -- Takes the items of one kind about a subject out of every inbox.
 UPDATE whitetower.inbox_items SET resolved_at = sqlc.arg(resolved_at)
 WHERE kind = sqlc.arg(kind) AND subject_type = sqlc.arg(subject_type) AND subject_id = sqlc.arg(subject_id)
   AND resolved_at IS NULL;
+
+-- name: ResolveAgentInboxItems :exec
+-- Takes the open items of one kind about an agent out of every inbox.
+UPDATE whitetower.inbox_items SET resolved_at = sqlc.arg(resolved_at)
+WHERE agent_id = sqlc.arg(agent_id)::uuid AND kind = sqlc.arg(kind) AND resolved_at IS NULL;
+
+-- name: MoveReviewReminders :exec
+-- Gives the open reminders of the agent's reviews that one principal holds
+-- to another.
+UPDATE whitetower.inbox_items SET principal_id = sqlc.arg(to_principal)::uuid
+WHERE agent_id = sqlc.arg(agent_id)::uuid AND kind = 'review_due' AND principal_id = sqlc.arg(from_principal)::uuid
+  AND resolved_at IS NULL;
+
+-- name: DismissInboxItem :execrows
+-- Records that a person dismissed their own copy of a notice, at the time
+-- given, unless they did already.
+INSERT INTO whitetower.inbox_dismissals (item_id, principal_id, dismissed_at)
+VALUES (sqlc.arg(item_id), sqlc.arg(principal_id), sqlc.arg(dismissed_at))
+ON CONFLICT (item_id, principal_id) DO NOTHING;
+
+-- name: InboxItems :many
+-- The open items in a reader's inbox, newest first: those addressed to them,
+-- and those addressed to one of the roles given. With an item's ID, only
+-- that item, dismissed or not; without one, a page of the items that the
+-- reader did not dismiss, after the position given. The rules of what the
+-- reader may see run inside a CASE that rejects first the items they may not
+-- see, as ListAgents does: an item about an agent hidden from them, about a
+-- subject that their roles or their token's scopes do not let them read, or
+-- about a kind of subject that no rule knows; and one that asks for a
+-- decision that separation of duties keeps from them (HUM-04), as T4 to T6,
+-- a review's sign-off and the approval of a request to enable tooling do.
+SELECT i.id, i.kind, i.subject_type, i.subject_id, i.agent_id, i.role, i.created_at,
+  EXISTS (
+    SELECT 1 FROM whitetower.inbox_dismissals d WHERE d.item_id = i.id AND d.principal_id = sqlc.arg(reader)::uuid
+  ) AS dismissed
+FROM whitetower.inbox_items i
+LEFT JOIN whitetower.agents a ON a.id = i.agent_id
+WHERE i.resolved_at IS NULL
+  AND (i.principal_id = sqlc.arg(reader)::uuid OR i.role = ANY(sqlc.arg(roles)::text[]))
+  AND (sqlc.narg(item_id)::uuid IS NULL OR i.id = sqlc.narg(item_id)::uuid)
+  AND (sqlc.narg(item_id)::uuid IS NOT NULL OR NOT EXISTS (
+    SELECT 1 FROM whitetower.inbox_dismissals d WHERE d.item_id = i.id AND d.principal_id = sqlc.arg(reader)::uuid))
+  AND (sqlc.narg(before_at)::timestamptz IS NULL
+       OR (i.created_at, i.id) < (sqlc.narg(before_at)::timestamptz, sqlc.narg(before_id)::uuid))
+  AND CASE
+    WHEN i.agent_id IS NOT NULL AND NOT (sqlc.arg(sees_all_agents)::boolean
+      OR (sqlc.arg(sees_active_agents)::boolean AND a.lifecycle_state = 'active')) THEN false
+    WHEN i.subject_type IN ('agent', 'review', 'ownership_transfer') THEN i.agent_id IS NOT NULL
+      AND (i.kind NOT IN ('use_case_validation', 'review_signoff') OR NOT (
+        a.created_by = sqlc.arg(reader)::uuid
+        OR EXISTS (SELECT 1 FROM whitetower.agent_owners o
+                   WHERE o.agent_id = i.agent_id AND o.principal_id = sqlc.arg(reader)::uuid)
+        OR EXISTS (SELECT 1 FROM whitetower.use_cases u
+                   WHERE u.id = a.use_case_id AND u.created_by = sqlc.arg(reader)::uuid)
+        OR EXISTS (SELECT 1 FROM whitetower.reviews r
+                   WHERE i.kind = 'review_signoff' AND r.id = i.subject_id AND r.completed_by = sqlc.arg(reader)::uuid)))
+    WHEN i.subject_type = 'tooling_request' THEN i.agent_id IS NOT NULL AND sqlc.arg(sees_catalog)::boolean
+      AND NOT (
+        a.created_by = sqlc.arg(reader)::uuid
+        OR EXISTS (SELECT 1 FROM whitetower.agent_owners o
+                   WHERE o.agent_id = i.agent_id AND o.principal_id = sqlc.arg(reader)::uuid)
+        OR EXISTS (SELECT 1 FROM whitetower.use_cases u
+                   WHERE u.id = a.use_case_id AND u.created_by = sqlc.arg(reader)::uuid)
+        OR EXISTS (SELECT 1 FROM whitetower.tooling_requests q
+                   WHERE q.id = i.subject_id AND q.requested_by = sqlc.arg(reader)::uuid))
+    WHEN i.subject_type IN ('catalog_server', 'catalog_tool', 'catalog_model') THEN sqlc.arg(sees_catalog)::boolean
+    WHEN i.subject_type = 'audit_event' THEN sqlc.arg(sees_audit_events)::boolean
+    ELSE false
+  END
+ORDER BY i.created_at DESC, i.id DESC
+LIMIT sqlc.arg(page_limit);

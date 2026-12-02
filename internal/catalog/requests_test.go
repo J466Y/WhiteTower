@@ -96,6 +96,9 @@ func TestARequestApprovedBySomeoneElseEnablesWhatItNames(t *testing.T) {
 	if n := f.openItems(t, "tooling_request", req.ID); n != 1 {
 		t.Fatalf("%d items in the advisory committee's inbox, want 1", n)
 	}
+	if agent := f.itemAgent(t, req.ID); agent != f.agent.String() {
+		t.Errorf("the request's item names the agent %q, want %s", agent, f.agent)
+	}
 	ref := sha(`{"name":"create_issue","server":"https://api.githubcopilot.com/mcp/"}`)
 	requested := f.events(t, "whitetower.tooling.requested.v1")
 	if len(requested) != 1 || requested[0].Subject != f.agent.String() || requested[0].Data.RequestID != req.ID.String() ||

@@ -101,9 +101,11 @@ ORDER BY a.request_id, coalesce(t.key, m.key), a.id;
 -- The inbox ----------------------------------------------------------------------
 
 -- name: AddInboxItem :exec
--- Adds an item to the inbox of everyone who holds a role (P1-04, step 10).
-INSERT INTO whitetower.inbox_items (id, role, kind, subject_type, subject_id, created_at)
-VALUES (sqlc.arg(id), sqlc.arg(role), sqlc.arg(kind), sqlc.arg(subject_type), sqlc.arg(subject_id), sqlc.arg(created_at));
+-- Adds an item about an agent to the inbox of everyone who holds a role
+-- (P1-04, step 10).
+INSERT INTO whitetower.inbox_items (id, role, kind, subject_type, subject_id, agent_id, created_at)
+VALUES (sqlc.arg(id), sqlc.arg(role), sqlc.arg(kind), sqlc.arg(subject_type), sqlc.arg(subject_id),
+  sqlc.arg(agent_id)::uuid, sqlc.arg(created_at));
 
 -- name: ResolveInboxItems :exec
 -- Takes the open items of one kind about a subject out of every inbox.
@@ -136,10 +138,14 @@ WHERE id = ANY(sqlc.arg(ids)::uuid[]) AND disabled_at IS NULL;
 
 -- name: AddReviewItems :exec
 -- Puts an item of kind catalog_review in the advisory committee's inbox for
--- each of these entries that has none open.
-INSERT INTO whitetower.inbox_items (id, role, kind, subject_type, subject_id, created_at)
-SELECT unnest(sqlc.arg(ids)::uuid[]), 'advisory', 'catalog_review', unnest(sqlc.arg(subject_types)::text[]),
-  unnest(sqlc.arg(subject_ids)::uuid[]), sqlc.arg(created_at)::timestamptz
+-- each of these entries that has none open, with the agent of an agent's own
+-- tool.
+INSERT INTO whitetower.inbox_items (id, role, kind, subject_type, subject_id, agent_id, created_at)
+SELECT e.id, 'advisory', 'catalog_review', e.subject_type, e.subject_id,
+  (SELECT t.agent_id FROM whitetower.catalog_tools t WHERE e.subject_type = 'catalog_tool' AND t.id = e.subject_id),
+  sqlc.arg(created_at)::timestamptz
+FROM (SELECT unnest(sqlc.arg(ids)::uuid[]) AS id, unnest(sqlc.arg(subject_types)::text[]) AS subject_type,
+  unnest(sqlc.arg(subject_ids)::uuid[]) AS subject_id) e
 ON CONFLICT (subject_type, subject_id) WHERE kind = 'catalog_review' AND resolved_at IS NULL DO NOTHING;
 
 -- name: SettleReviewItems :exec

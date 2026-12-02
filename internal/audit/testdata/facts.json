@@ -146,6 +146,13 @@
     "outcome": "",
     "reason": "Investigation closed: the recipient was a test mailbox"
   },
+  "whitetower.inbox.item_dismissed.v1": {
+    "action": "inbox.item_dismissed",
+    "actor_id": "0192f1c2-7a3b-7c4d-8e5f-0000000000a3",
+    "actor_type": "human",
+    "outcome": "success",
+    "reason": ""
+  },
   "whitetower.instance.halted.v1": {
     "action": "instance.halted",
     "actor_id": "0192f1c2-7a3b-7c4d-8e5f-000000000001",

@@ -84,16 +84,16 @@ func (r reviewItems) settle(ctx context.Context, q *catalogdb.Queries, now time.
 	return nil
 }
 
-// addInboxItem puts an item of the catalog in the advisory committee's inbox
-// (P1-04, step 10).
-func addInboxItem(ctx context.Context, q *catalogdb.Queries, kind, subjectType string, subject uuid.UUID, now time.Time) error {
+// addInboxItem puts an item of the catalog about an agent in the advisory
+// committee's inbox (P1-04, step 10).
+func addInboxItem(ctx context.Context, q *catalogdb.Queries, kind, subjectType string, subject, agent uuid.UUID, now time.Time) error {
 	id, err := uuid.NewV7()
 	if err != nil {
 		return fmt.Errorf("generating an inbox item's ID: %w", err)
 	}
 	role := advisory
 	if err := q.AddInboxItem(ctx, catalogdb.AddInboxItemParams{
-		ID: id, Role: &role, Kind: kind, SubjectType: subjectType, SubjectID: subject, CreatedAt: now,
+		ID: id, Role: &role, Kind: kind, SubjectType: subjectType, SubjectID: subject, AgentID: agent, CreatedAt: now,
 	}); err != nil {
 		return fmt.Errorf("adding an inbox item: %w", err)
 	}

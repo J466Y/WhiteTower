@@ -1799,28 +1799,44 @@ type Harness struct {
 	Description string `json:"description"`
 }
 
-// InboxItem Work that waits for the caller, addressed to them or to one of their roles.
+// InboxItem Work or a notice for the caller, addressed to them or to one of their roles.
 type InboxItem struct {
 	// AgentId The agent the item is about, when there is one.
 	AgentId   *openapi_types.UUID `json:"agentId,omitempty"`
 	CreatedAt time.Time           `json:"createdAt"`
-	Id        openapi_types.UUID  `json:"id"`
 
-	// Kind What waits: `use_case_validation`, `policy_approval`,
+	// Dismissible Whether the item is a notice, which asks for no action and which
+	// the caller dismisses from their own inbox (`dismissInboxItem`).
+	// Work leaves the inbox once someone handles it.
+	Dismissible *bool              `json:"dismissible,omitempty"`
+	Id          openapi_types.UUID `json:"id"`
+
+	// Kind What the item is. Work, which leaves every inbox once someone
+	// handles it: `use_case_validation`, `policy_approval`,
 	// `review_due`, `review_signoff`, `halt_release`,
 	// `ownership_transfer`, `module_approval`, `catalog_review` (an
 	// entry, a definition or a digest of the catalog that waits for
 	// review), `tooling_request` (a request to enable tooling for an
-	// agent) or `unblock_request` (a request to lift a block). Later
-	// plans add kinds, and a client shows a kind it does not know
-	// generically.
+	// agent) or `unblock_request` (a request to lift a block). A
+	// notice, which each person dismisses from their own inbox:
+	// `agent_changes_requested`, `agent_rejected` and `agent_validated`
+	// (the advisory committee's decision on a proposal, to its primary
+	// owner), `agent_suspended` (White Tower suspended an agent whose
+	// owner left or whose review lapsed, to the advisory committee and
+	// the operators) or `role_granted` (someone created a service
+	// account with the steering, advisory or operator role, to the
+	// steering committee). Later plans add kinds, and a client shows a
+	// kind it does not know generically.
 	Kind string `json:"kind"`
 
 	// Role The caller's role that the item is addressed to; absent when it is addressed to the caller.
 	Role      *InboxItemRole     `json:"role,omitempty"`
 	SubjectId openapi_types.UUID `json:"subjectId"`
 
-	// SubjectType The kind of resource the item is about, such as `agent`, `review` or `ownership_transfer`.
+	// SubjectType The kind of resource the item is about: `agent`, `review`,
+	// `ownership_transfer`, `tooling_request`, `catalog_server`,
+	// `catalog_tool`, `catalog_model` or `audit_event`. Later plans add
+	// kinds of resources.
 	SubjectType string `json:"subjectType"`
 }
 
@@ -2555,6 +2571,9 @@ type DelegateId = openapi_types.UUID
 
 // IfMatch defines model for IfMatch.
 type IfMatch = string
+
+// InboxItemId defines model for InboxItemId.
+type InboxItemId = openapi_types.UUID
 
 // Limit defines model for Limit.
 type Limit = int
@@ -4351,17 +4370,53 @@ type ClientInterface interface {
 
 	// ListInboxItems List the caller's pending work
 	//
-	// Lists the open items addressed to the caller, or to one of the
-	// caller's roles, newest first (UI-09): proposals waiting for
-	// validation, reviews due, sign-offs and ownership transfers, and the
-	// kinds of later plans, such as policy approvals, halt releases and
-	// catalog requests. An item leaves every inbox once someone handles it.
-	// Nobody sees the items about a proposal they may not decide on: one
-	// they own, are a delegate of or created, or one whose use case they
-	// created (HUM-04).
+	// Lists the open items addressed to the caller, or to one of the roles
+	// that the caller's session or token holds now, newest first (UI-09).
+	// Items addressed to a role reach people only: a service account sees
+	// only the items addressed to it, and a break-glass session only those
+	// addressed to its own principal.
+	//
+	// An item is work or a notice (`dismissible`). Work, such as a proposal
+	// waiting for validation, a review due or its sign-off, an ownership
+	// transfer, or a catalog entry or a request to enable tooling waiting
+	// for review, leaves every inbox once someone handles it. A notice asks
+	// for no action: each person it reaches has their own copy, and
+	// dismisses it from their own inbox (`dismissInboxItem`).
+	//
+	// The inbox lists no item that its reader may not see: none about an
+	// agent hidden from them (the user role sees only active agents), none
+	// about a subject that their roles or their token's scopes do not let
+	// them read (`inventory.view` for agents, their reviews and their
+	// transfers, `catalog.view` for catalog entries and requests to enable
+	// tooling, and `audit.events.read` on every event for audit events), and
+	// none that asks for a decision that separation of duties keeps from
+	// them (HUM-04): a proposal, a review's sign-off or a request to enable
+	// tooling of an agent they own, are a delegate of, ever were either, or
+	// created, or whose use case they created; the sign-off of a review
+	// they completed; and a request to enable tooling that they made. An
+	// item names its subject and its agent by ID only.
+	//
+	// A list that the database does not finish within the time the server
+	// allows is refused with `unavailable`: retry.
 	//
 	// Corresponds with GET /inbox (the `ListInboxItems` operationId).
 	ListInboxItems(ctx context.Context, params *ListInboxItemsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DismissInboxItem Dismiss a notice from the caller's inbox
+	//
+	// Takes a notice out of the caller's inbox, and out of theirs only:
+	// everyone else it reaches keeps their own copy until they dismiss it.
+	// Only an item that asks for no action can be dismissed (`dismissible`);
+	// work leaves the inbox once someone handles it, and is refused
+	// (`conflict`). An item that is not in the caller's inbox, or that they
+	// may not see, as `listInboxItems` says, is refused as one that does not
+	// exist (`not_found`). A break-glass session dismisses nothing
+	// (`forbidden`). Dismissing a notice again changes nothing. The audit
+	// log records who dismissed which notice
+	// (`whitetower.inbox.item_dismissed.v1`).
+	//
+	// Corresponds with POST /inbox/{id}/dismissal (the `DismissInboxItem` operationId).
+	DismissInboxItem(ctx context.Context, id InboxItemId, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetMe Get the calling principal
 	//
@@ -6608,18 +6663,64 @@ func (c *Client) RevokeAllSessionsAndTokens(ctx context.Context, body RevokeAllS
 
 // ListInboxItems List the caller's pending work
 //
-// Lists the open items addressed to the caller, or to one of the
-// caller's roles, newest first (UI-09): proposals waiting for
-// validation, reviews due, sign-offs and ownership transfers, and the
-// kinds of later plans, such as policy approvals, halt releases and
-// catalog requests. An item leaves every inbox once someone handles it.
-// Nobody sees the items about a proposal they may not decide on: one
-// they own, are a delegate of or created, or one whose use case they
-// created (HUM-04).
+// Lists the open items addressed to the caller, or to one of the roles
+// that the caller's session or token holds now, newest first (UI-09).
+// Items addressed to a role reach people only: a service account sees
+// only the items addressed to it, and a break-glass session only those
+// addressed to its own principal.
+//
+// An item is work or a notice (`dismissible`). Work, such as a proposal
+// waiting for validation, a review due or its sign-off, an ownership
+// transfer, or a catalog entry or a request to enable tooling waiting
+// for review, leaves every inbox once someone handles it. A notice asks
+// for no action: each person it reaches has their own copy, and
+// dismisses it from their own inbox (`dismissInboxItem`).
+//
+// The inbox lists no item that its reader may not see: none about an
+// agent hidden from them (the user role sees only active agents), none
+// about a subject that their roles or their token's scopes do not let
+// them read (`inventory.view` for agents, their reviews and their
+// transfers, `catalog.view` for catalog entries and requests to enable
+// tooling, and `audit.events.read` on every event for audit events), and
+// none that asks for a decision that separation of duties keeps from
+// them (HUM-04): a proposal, a review's sign-off or a request to enable
+// tooling of an agent they own, are a delegate of, ever were either, or
+// created, or whose use case they created; the sign-off of a review
+// they completed; and a request to enable tooling that they made. An
+// item names its subject and its agent by ID only.
+//
+// A list that the database does not finish within the time the server
+// allows is refused with `unavailable`: retry.
 //
 // Corresponds with GET /inbox (the `ListInboxItems` operationId).
 func (c *Client) ListInboxItems(ctx context.Context, params *ListInboxItemsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListInboxItemsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DismissInboxItem Dismiss a notice from the caller's inbox
+//
+// Takes a notice out of the caller's inbox, and out of theirs only:
+// everyone else it reaches keeps their own copy until they dismiss it.
+// Only an item that asks for no action can be dismissed (`dismissible`);
+// work leaves the inbox once someone handles it, and is refused
+// (`conflict`). An item that is not in the caller's inbox, or that they
+// may not see, as `listInboxItems` says, is refused as one that does not
+// exist (`not_found`). A break-glass session dismisses nothing
+// (`forbidden`). Dismissing a notice again changes nothing. The audit
+// log records who dismissed which notice
+// (`whitetower.inbox.item_dismissed.v1`).
+//
+// Corresponds with POST /inbox/{id}/dismissal (the `DismissInboxItem` operationId).
+func (c *Client) DismissInboxItem(ctx context.Context, id InboxItemId, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDismissInboxItemRequest(c.Server, id)
 	if err != nil {
 		return nil, err
 	}
@@ -10504,6 +10605,40 @@ func NewListInboxItemsRequest(server string, params *ListInboxItemsParams) (*htt
 	return req, nil
 }
 
+// NewDismissInboxItemRequest constructs an http.Request for the DismissInboxItem method
+func NewDismissInboxItemRequest(server string, id InboxItemId) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/inbox/%s/dismissal", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewGetMeRequest constructs an http.Request for the GetMe method
 func NewGetMeRequest(server string) (*http.Request, error) {
 	var err error
@@ -12629,19 +12764,57 @@ type ClientWithResponsesInterface interface {
 
 	// ListInboxItemsWithResponse List the caller's pending work
 	//
-	// Lists the open items addressed to the caller, or to one of the
-	// caller's roles, newest first (UI-09): proposals waiting for
-	// validation, reviews due, sign-offs and ownership transfers, and the
-	// kinds of later plans, such as policy approvals, halt releases and
-	// catalog requests. An item leaves every inbox once someone handles it.
-	// Nobody sees the items about a proposal they may not decide on: one
-	// they own, are a delegate of or created, or one whose use case they
-	// created (HUM-04).
+	// Lists the open items addressed to the caller, or to one of the roles
+	// that the caller's session or token holds now, newest first (UI-09).
+	// Items addressed to a role reach people only: a service account sees
+	// only the items addressed to it, and a break-glass session only those
+	// addressed to its own principal.
+	//
+	// An item is work or a notice (`dismissible`). Work, such as a proposal
+	// waiting for validation, a review due or its sign-off, an ownership
+	// transfer, or a catalog entry or a request to enable tooling waiting
+	// for review, leaves every inbox once someone handles it. A notice asks
+	// for no action: each person it reaches has their own copy, and
+	// dismisses it from their own inbox (`dismissInboxItem`).
+	//
+	// The inbox lists no item that its reader may not see: none about an
+	// agent hidden from them (the user role sees only active agents), none
+	// about a subject that their roles or their token's scopes do not let
+	// them read (`inventory.view` for agents, their reviews and their
+	// transfers, `catalog.view` for catalog entries and requests to enable
+	// tooling, and `audit.events.read` on every event for audit events), and
+	// none that asks for a decision that separation of duties keeps from
+	// them (HUM-04): a proposal, a review's sign-off or a request to enable
+	// tooling of an agent they own, are a delegate of, ever were either, or
+	// created, or whose use case they created; the sign-off of a review
+	// they completed; and a request to enable tooling that they made. An
+	// item names its subject and its agent by ID only.
+	//
+	// A list that the database does not finish within the time the server
+	// allows is refused with `unavailable`: retry.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /inbox (the `ListInboxItems` operationId).
 	ListInboxItemsWithResponse(ctx context.Context, params *ListInboxItemsParams, reqEditors ...RequestEditorFn) (*ListInboxItemsResponse, error)
+
+	// DismissInboxItemWithResponse Dismiss a notice from the caller's inbox
+	//
+	// Takes a notice out of the caller's inbox, and out of theirs only:
+	// everyone else it reaches keeps their own copy until they dismiss it.
+	// Only an item that asks for no action can be dismissed (`dismissible`);
+	// work leaves the inbox once someone handles it, and is refused
+	// (`conflict`). An item that is not in the caller's inbox, or that they
+	// may not see, as `listInboxItems` says, is refused as one that does not
+	// exist (`not_found`). A break-glass session dismisses nothing
+	// (`forbidden`). Dismissing a notice again changes nothing. The audit
+	// log records who dismissed which notice
+	// (`whitetower.inbox.item_dismissed.v1`).
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /inbox/{id}/dismissal (the `DismissInboxItem` operationId).
+	DismissInboxItemWithResponse(ctx context.Context, id InboxItemId, reqEditors ...RequestEditorFn) (*DismissInboxItemResponse, error)
 
 	// GetMeWithResponse Get the calling principal
 	//
@@ -15685,6 +15858,47 @@ func (r ListInboxItemsResponse) ContentType() string {
 	return ""
 }
 
+type DismissInboxItemResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r DismissInboxItemResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r DismissInboxItemResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DismissInboxItemResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DismissInboxItemResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DismissInboxItemResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetMeResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -18229,14 +18443,34 @@ func (c *ClientWithResponses) RevokeAllSessionsAndTokensWithResponse(ctx context
 
 // ListInboxItemsWithResponse List the caller's pending work
 //
-// Lists the open items addressed to the caller, or to one of the
-// caller's roles, newest first (UI-09): proposals waiting for
-// validation, reviews due, sign-offs and ownership transfers, and the
-// kinds of later plans, such as policy approvals, halt releases and
-// catalog requests. An item leaves every inbox once someone handles it.
-// Nobody sees the items about a proposal they may not decide on: one
-// they own, are a delegate of or created, or one whose use case they
-// created (HUM-04).
+// Lists the open items addressed to the caller, or to one of the roles
+// that the caller's session or token holds now, newest first (UI-09).
+// Items addressed to a role reach people only: a service account sees
+// only the items addressed to it, and a break-glass session only those
+// addressed to its own principal.
+//
+// An item is work or a notice (`dismissible`). Work, such as a proposal
+// waiting for validation, a review due or its sign-off, an ownership
+// transfer, or a catalog entry or a request to enable tooling waiting
+// for review, leaves every inbox once someone handles it. A notice asks
+// for no action: each person it reaches has their own copy, and
+// dismisses it from their own inbox (`dismissInboxItem`).
+//
+// The inbox lists no item that its reader may not see: none about an
+// agent hidden from them (the user role sees only active agents), none
+// about a subject that their roles or their token's scopes do not let
+// them read (`inventory.view` for agents, their reviews and their
+// transfers, `catalog.view` for catalog entries and requests to enable
+// tooling, and `audit.events.read` on every event for audit events), and
+// none that asks for a decision that separation of duties keeps from
+// them (HUM-04): a proposal, a review's sign-off or a request to enable
+// tooling of an agent they own, are a delegate of, ever were either, or
+// created, or whose use case they created; the sign-off of a review
+// they completed; and a request to enable tooling that they made. An
+// item names its subject and its agent by ID only.
+//
+// A list that the database does not finish within the time the server
+// allows is refused with `unavailable`: retry.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -18247,6 +18481,30 @@ func (c *ClientWithResponses) ListInboxItemsWithResponse(ctx context.Context, pa
 		return nil, err
 	}
 	return ParseListInboxItemsResponse(rsp)
+}
+
+// DismissInboxItemWithResponse Dismiss a notice from the caller's inbox
+//
+// Takes a notice out of the caller's inbox, and out of theirs only:
+// everyone else it reaches keeps their own copy until they dismiss it.
+// Only an item that asks for no action can be dismissed (`dismissible`);
+// work leaves the inbox once someone handles it, and is refused
+// (`conflict`). An item that is not in the caller's inbox, or that they
+// may not see, as `listInboxItems` says, is refused as one that does not
+// exist (`not_found`). A break-glass session dismisses nothing
+// (`forbidden`). Dismissing a notice again changes nothing. The audit
+// log records who dismissed which notice
+// (`whitetower.inbox.item_dismissed.v1`).
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /inbox/{id}/dismissal (the `DismissInboxItem` operationId).
+func (c *ClientWithResponses) DismissInboxItemWithResponse(ctx context.Context, id InboxItemId, reqEditors ...RequestEditorFn) (*DismissInboxItemResponse, error) {
+	rsp, err := c.DismissInboxItem(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDismissInboxItemResponse(rsp)
 }
 
 // GetMeWithResponse Get the calling principal
@@ -20728,6 +20986,35 @@ func ParseListInboxItemsResponse(rsp *http.Response) (*ListInboxItemsResponse, e
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDismissInboxItemResponse parses an HTTP response from a DismissInboxItemWithResponse call
+func ParseDismissInboxItemResponse(rsp *http.Response) (*DismissInboxItemResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DismissInboxItemResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Problem
