@@ -84,11 +84,37 @@ func (q *Queries) AgentLifecycle(ctx context.Context, id uuid.UUID) (string, err
 	return lifecycle_state, err
 }
 
-const approvedToolsOfServer = `-- name: ApprovedToolsOfServer :many
-SELECT id, key, kind, name, server_id, agent_id, provider, type, status, definition_sha256, first_agent_id, first_seen_at, last_seen_at, version, approved_by, approved_at, declined_by, declined_at, decline_reason, read_only, destructive, open_world FROM whitetower.catalog_tools WHERE server_id = $1 AND status = 'approved' ORDER BY id
+const anyMerged = `-- name: AnyMerged :one
+
+SELECT (EXISTS (
+    SELECT FROM whitetower.catalog_tools t
+    LEFT JOIN whitetower.catalog_servers s ON s.id = t.server_id
+    WHERE t.id = ANY($1::uuid[]) AND (t.merged_into IS NOT NULL OR s.merged_into IS NOT NULL))
+  OR EXISTS (
+    SELECT FROM whitetower.catalog_models m WHERE m.id = ANY($2::uuid[]) AND m.merged_into IS NOT NULL))::boolean
 `
 
-// The approved tools of an MCP server, in the order of their IDs.
+type AnyMergedParams struct {
+	ToolIds  []uuid.UUID
+	ModelIds []uuid.UUID
+}
+
+// Merged entries --------------------------------------------------------------------
+// Whether one of these tools or models is merged, or is a tool of a merged
+// server, whose tools the redaction job merges after it.
+func (q *Queries) AnyMerged(ctx context.Context, arg AnyMergedParams) (bool, error) {
+	row := q.db.QueryRow(ctx, anyMerged, arg.ToolIds, arg.ModelIds)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const approvedToolsOfServer = `-- name: ApprovedToolsOfServer :many
+SELECT id, key, kind, name, server_id, agent_id, provider, type, status, definition_sha256, first_agent_id, first_seen_at, last_seen_at, version, approved_by, approved_at, declined_by, declined_at, decline_reason, read_only, destructive, open_world, merged_into, merged_at FROM whitetower.catalog_tools WHERE server_id = $1 AND status = 'approved' AND merged_into IS NULL ORDER BY id
+`
+
+// The approved tools of an MCP server that are not merged, in the order of
+// their IDs.
 func (q *Queries) ApprovedToolsOfServer(ctx context.Context, serverID *uuid.UUID) ([]WhitetowerCatalogTool, error) {
 	rows, err := q.db.Query(ctx, approvedToolsOfServer, serverID)
 	if err != nil {
@@ -121,6 +147,8 @@ func (q *Queries) ApprovedToolsOfServer(ctx context.Context, serverID *uuid.UUID
 			&i.ReadOnly,
 			&i.Destructive,
 			&i.OpenWorld,
+			&i.MergedInto,
+			&i.MergedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -136,17 +164,20 @@ const countPendingFrom = `-- name: CountPendingFrom :one
 
 SELECT
   (SELECT count(*) FROM whitetower.catalog_servers s
-   WHERE s.first_agent_id = $1 AND s.status = 'discovered' AND s.declined_at IS NULL)::bigint AS servers,
+   WHERE s.first_agent_id = $1 AND s.status = 'discovered' AND s.declined_at IS NULL
+     AND s.merged_into IS NULL)::bigint AS servers,
   (SELECT count(*) FROM whitetower.catalog_tools t
-   WHERE t.first_agent_id = $1 AND t.status = 'discovered' AND t.declined_at IS NULL)::bigint AS tools,
+   WHERE t.first_agent_id = $1 AND t.status = 'discovered' AND t.declined_at IS NULL
+     AND t.merged_into IS NULL)::bigint AS tools,
   (SELECT count(*) FROM whitetower.catalog_models m
-   WHERE m.first_agent_id = $1 AND m.status = 'discovered' AND m.declined_at IS NULL)::bigint AS models,
+   WHERE m.first_agent_id = $1 AND m.status = 'discovered' AND m.declined_at IS NULL
+     AND m.merged_into IS NULL)::bigint AS models,
   (SELECT count(*) FROM whitetower.catalog_reported_definitions d JOIN whitetower.catalog_tools t ON t.id = d.tool_id
    WHERE d.first_agent_id = $1 AND d.approved_at IS NULL AND d.declined_at IS NULL
-     AND d.definition_sha256 IS DISTINCT FROM t.definition_sha256)::bigint AS definitions,
+     AND d.definition_sha256 IS DISTINCT FROM t.definition_sha256 AND t.merged_into IS NULL)::bigint AS definitions,
   (SELECT count(*) FROM whitetower.catalog_reported_digests d JOIN whitetower.catalog_models m ON m.id = d.model_id
    WHERE d.first_agent_id = $1 AND d.approved_at IS NULL AND d.declined_at IS NULL
-     AND d.digest IS DISTINCT FROM m.digest)::bigint AS digests
+     AND d.digest IS DISTINCT FROM m.digest AND m.merged_into IS NULL)::bigint AS digests
 `
 
 type CountPendingFromRow struct {
@@ -162,7 +193,7 @@ type CountPendingFromRow struct {
 // the same that DeclinePendingFrom declines: its discovered entries that no
 // reviewer declined, and the definitions and digests it reported that
 // differ from their entry's pinned one and that no reviewer approved or
-// declined.
+// declined. Nothing of a merged entry waits.
 func (q *Queries) CountPendingFrom(ctx context.Context, agentID uuid.UUID) (CountPendingFromRow, error) {
 	row := q.db.QueryRow(ctx, countPendingFrom, agentID)
 	var i CountPendingFromRow
@@ -469,6 +500,31 @@ func (q *Queries) EndDeclaredObservations(ctx context.Context, arg EndDeclaredOb
 	return err
 }
 
+const endReportedObservations = `-- name: EndReportedObservations :exec
+UPDATE whitetower.tooling_observations SET ended_at = $1
+WHERE agent_id = $2 AND instance_id = $3 AND ended_at IS NULL
+  AND coalesce(server_id, tool_id, model_id) <> ALL($4::uuid[])
+`
+
+type EndReportedObservationsParams struct {
+	EndedAt    *time.Time
+	AgentID    uuid.UUID
+	InstanceID *uuid.UUID
+	EntryIds   []uuid.UUID
+}
+
+// Marks as no longer observed what the instance's new report for the agent
+// leaves out.
+func (q *Queries) EndReportedObservations(ctx context.Context, arg EndReportedObservationsParams) error {
+	_, err := q.db.Exec(ctx, endReportedObservations,
+		arg.EndedAt,
+		arg.AgentID,
+		arg.InstanceID,
+		arg.EntryIds,
+	)
+	return err
+}
+
 const getDeclaration = `-- name: GetDeclaration :one
 
 SELECT d.declaration, d.declared_by, p.display_name, p.status, d.declared_at, d.version
@@ -619,7 +675,7 @@ WITH entries AS (
   WHERE a.agent_id = $7 AND a.model_id IS NOT NULL AND a.disabled_at IS NULL
 ), described AS (
   SELECT e.rank, e.entry_type, e.id, coalesce(s.key, t.key, m.key) AS key, coalesce(s.status, t.status, m.status) AS status,
-    a.enabled_at, a.request_id, a.last_used_at,
+    coalesce(s.merged_into, t.merged_into, m.merged_into) AS merged_into, a.enabled_at, a.request_id, a.last_used_at,
     (a.id IS NOT NULL OR (e.entry_type = 'server' AND EXISTS (
       SELECT FROM whitetower.agent_tooling sa JOIN whitetower.catalog_tools st ON st.id = sa.tool_id
       WHERE sa.agent_id = $7 AND sa.disabled_at IS NULL AND st.server_id = e.id))) AS enabled,
@@ -637,7 +693,8 @@ WITH entries AS (
 SELECT d.rank::int AS rank, d.entry_type::text AS entry_type, d.id::uuid AS id, d.key::text AS key, d.status::text AS status,
   d.enabled_at, d.request_id, d.last_used_at, d.enabled::boolean AS enabled, d.declared::boolean AS declared
 FROM described d
-WHERE ($1::text IS NULL OR d.entry_type = $1::text)
+WHERE d.merged_into IS NULL
+  AND ($1::text IS NULL OR d.entry_type = $1::text)
   AND ($2::boolean IS NULL OR d.enabled = $2::boolean)
   AND ($3::int IS NULL
     OR (d.rank, d.key, d.id) > ($3::int, $4::text, $5::uuid))
@@ -672,7 +729,8 @@ type ListAgentToolingRow struct {
 // A page of what is known of the agent's tooling, by kind (servers, tools,
 // models) and key: the tools and models enabled for it, the servers of
 // which one of its tools is, and what the latest report or declaration of a
-// source holds; with whether each is enabled and declared.
+// source holds; with whether each is enabled and declared. Merged entries
+// are left out.
 func (q *Queries) ListAgentTooling(ctx context.Context, arg ListAgentToolingParams) ([]ListAgentToolingRow, error) {
 	rows, err := q.db.Query(ctx, listAgentTooling,
 		arg.EntryType,
@@ -802,6 +860,24 @@ func (q *Queries) ListToolingRequests(ctx context.Context, arg ListToolingReques
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockAgentWrites = `-- name: LockAgentWrites :exec
+SELECT pg_advisory_xact_lock($1::int, $2::int)
+`
+
+type LockAgentWritesParams struct {
+	Class int32
+	Key   int32
+}
+
+// Takes the transaction-level advisory lock that serializes, for one agent,
+// what writes its entries waiting for review and its observations: reports
+// and declarations. Its key is in the two-key form: a class of the
+// catalog's, and a hash of the agent's ID.
+func (q *Queries) LockAgentWrites(ctx context.Context, arg LockAgentWritesParams) error {
+	_, err := q.db.Exec(ctx, lockAgentWrites, arg.Class, arg.Key)
+	return err
 }
 
 const lockDeclaration = `-- name: LockDeclaration :one
@@ -1040,6 +1116,53 @@ func (q *Queries) ObserveDeclared(ctx context.Context, arg ObserveDeclaredParams
 	return err
 }
 
+const observeReported = `-- name: ObserveReported :exec
+INSERT INTO whitetower.tooling_observations (
+  id, agent_id, server_id, tool_id, model_id, instance_id, origin, definition_sha256, digest, first_seen_at, last_seen_at
+)
+SELECT o.id, $1::uuid, CASE WHEN o.kind = 'server' THEN o.entry END,
+  CASE WHEN o.kind = 'tool' THEN o.entry END, CASE WHEN o.kind = 'model' THEN o.entry END,
+  $2::uuid, NULLIF(o.origin, ''), NULLIF(o.definition, ''::bytea), NULLIF(o.digest, ''),
+  $3::timestamptz, $3::timestamptz
+FROM (SELECT unnest($4::uuid[]) AS id, unnest($5::text[]) AS kind,
+        unnest($6::uuid[]) AS entry, unnest($7::text[]) AS origin,
+        unnest($8::bytea[]) AS definition, unnest($9::text[]) AS digest) AS o
+ON CONFLICT (agent_id, server_id, tool_id, model_id, instance_id, declared_by)
+DO UPDATE SET origin = excluded.origin, definition_sha256 = excluded.definition_sha256, digest = excluded.digest,
+  last_seen_at = excluded.last_seen_at, ended_at = NULL
+`
+
+type ObserveReportedParams struct {
+	AgentID     uuid.UUID
+	InstanceID  uuid.UUID
+	SeenAt      time.Time
+	Ids         []uuid.UUID
+	Kinds       []string
+	EntryIds    []uuid.UUID
+	Origins     []string
+	Definitions [][]byte
+	Digests     []string
+}
+
+// Records that the instance reports these entries for the agent, in the
+// order given, with a tool's origin and definition and a model's digest, each
+// empty when it has none: an entry it reported before keeps when it was
+// first seen.
+func (q *Queries) ObserveReported(ctx context.Context, arg ObserveReportedParams) error {
+	_, err := q.db.Exec(ctx, observeReported,
+		arg.AgentID,
+		arg.InstanceID,
+		arg.SeenAt,
+		arg.Ids,
+		arg.Kinds,
+		arg.EntryIds,
+		arg.Origins,
+		arg.Definitions,
+		arg.Digests,
+	)
+	return err
+}
+
 const readUpTo = `-- name: ReadUpTo :one
 SELECT coalesce((SELECT read_up_to FROM whitetower.job_state WHERE name = $1), -1)::bigint
 `
@@ -1051,6 +1174,55 @@ func (q *Queries) ReadUpTo(ctx context.Context, name string) (int64, error) {
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const reportedObservations = `-- name: ReportedObservations :many
+
+SELECT coalesce(server_id, tool_id, model_id)::uuid AS entry_id, origin, definition_sha256, digest, last_seen_at
+FROM whitetower.tooling_observations
+WHERE agent_id = $1 AND instance_id = $2 AND ended_at IS NULL
+`
+
+type ReportedObservationsParams struct {
+	AgentID    uuid.UUID
+	InstanceID *uuid.UUID
+}
+
+type ReportedObservationsRow struct {
+	EntryID          uuid.UUID
+	Origin           *string
+	DefinitionSha256 []byte
+	Digest           *string
+	LastSeenAt       time.Time
+}
+
+// Observations from reports (plan P1-16, step 4) ------------------------------------
+// What the instance's latest report holds for the agent: its current
+// observations.
+func (q *Queries) ReportedObservations(ctx context.Context, arg ReportedObservationsParams) ([]ReportedObservationsRow, error) {
+	rows, err := q.db.Query(ctx, reportedObservations, arg.AgentID, arg.InstanceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReportedObservationsRow
+	for rows.Next() {
+		var i ReportedObservationsRow
+		if err := rows.Scan(
+			&i.EntryID,
+			&i.Origin,
+			&i.DefinitionSha256,
+			&i.Digest,
+			&i.LastSeenAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const requestTools = `-- name: RequestTools :many
@@ -1150,6 +1322,23 @@ func (q *Queries) SetReadUpTo(ctx context.Context, arg SetReadUpToParams) error 
 	return err
 }
 
+const setting = `-- name: Setting :one
+SELECT value, version FROM whitetower.settings WHERE key = $1
+`
+
+type SettingRow struct {
+	Value   []byte
+	Version int64
+}
+
+// The value of a setting, as JSON, and its version.
+func (q *Queries) Setting(ctx context.Context, key string) (SettingRow, error) {
+	row := q.db.QueryRow(ctx, setting, key)
+	var i SettingRow
+	err := row.Scan(&i.Value, &i.Version)
+	return i, err
+}
+
 const settingValue = `-- name: SettingValue :one
 
 SELECT value FROM whitetower.settings WHERE key = $1
@@ -1169,17 +1358,18 @@ UPDATE whitetower.inbox_items i SET resolved_at = $1
 WHERE i.kind = 'catalog_review' AND i.resolved_at IS NULL AND i.subject_id = ANY($2::uuid[])
   AND NOT EXISTS (
     SELECT FROM whitetower.catalog_servers s
-    WHERE i.subject_type = 'catalog_server' AND s.id = i.subject_id AND s.status = 'discovered' AND s.declined_at IS NULL)
+    WHERE i.subject_type = 'catalog_server' AND s.id = i.subject_id AND s.status = 'discovered' AND s.declined_at IS NULL
+      AND s.merged_into IS NULL)
   AND NOT EXISTS (
     SELECT FROM whitetower.catalog_tools t
-    WHERE i.subject_type = 'catalog_tool' AND t.id = i.subject_id
+    WHERE i.subject_type = 'catalog_tool' AND t.id = i.subject_id AND t.merged_into IS NULL
       AND ((t.status = 'discovered' AND t.declined_at IS NULL) OR EXISTS (
         SELECT FROM whitetower.catalog_reported_definitions d
         WHERE d.tool_id = t.id AND d.approved_at IS NULL AND d.declined_at IS NULL
           AND d.definition_sha256 IS DISTINCT FROM t.definition_sha256)))
   AND NOT EXISTS (
     SELECT FROM whitetower.catalog_models m
-    WHERE i.subject_type = 'catalog_model' AND m.id = i.subject_id
+    WHERE i.subject_type = 'catalog_model' AND m.id = i.subject_id AND m.merged_into IS NULL
       AND ((m.status = 'discovered' AND m.declined_at IS NULL) OR EXISTS (
         SELECT FROM whitetower.catalog_reported_digests d
         WHERE d.model_id = m.id AND d.approved_at IS NULL AND d.declined_at IS NULL AND d.digest IS DISTINCT FROM m.digest)))
@@ -1194,9 +1384,29 @@ type SettleReviewItemsParams struct {
 // entries of which nothing waits for review any more: neither the entry,
 // discovered and not declined, nor a reported definition or digest that
 // differs from the pinned one and that no reviewer approved or declined.
+// Nothing of a merged entry waits.
 func (q *Queries) SettleReviewItems(ctx context.Context, arg SettleReviewItemsParams) error {
 	_, err := q.db.Exec(ctx, settleReviewItems, arg.ResolvedAt, arg.Ids)
 	return err
+}
+
+const shareSetting = `-- name: ShareSetting :one
+SELECT value, version FROM whitetower.settings WHERE key = $1 FOR SHARE
+`
+
+type ShareSettingRow struct {
+	Value   []byte
+	Version int64
+}
+
+// The value of a setting and its version, read FOR SHARE: a change of the
+// setting waits for the transaction, which reads it only once any change
+// under way has committed (P1-17, step 5).
+func (q *Queries) ShareSetting(ctx context.Context, key string) (ShareSettingRow, error) {
+	row := q.db.QueryRow(ctx, shareSetting, key)
+	var i ShareSettingRow
+	err := row.Scan(&i.Value, &i.Version)
+	return i, err
 }
 
 const toolingRequestForDecision = `-- name: ToolingRequestForDecision :one
@@ -1230,6 +1440,7 @@ FROM whitetower.agent_tooling a
 LEFT JOIN whitetower.catalog_tools t ON t.id = a.tool_id
 LEFT JOIN whitetower.catalog_models m ON m.id = a.model_id
 WHERE a.agent_id = $1 AND a.disabled_at IS NULL
+  AND coalesce(t.merged_into, m.merged_into) IS NULL
   AND coalesce(a.last_used_at, a.enabled_at) < $2::timestamptz
 ORDER BY 1, 2, a.id
 `
@@ -1245,8 +1456,9 @@ type UnusedToolingRow struct {
 	LastUsedAt *time.Time
 }
 
-// The tools and models enabled for the agent that it has used neither since
-// the time given nor since they were enabled, by kind and key.
+// The tools and models enabled for the agent, and not merged, that it has
+// used neither since the time given nor since they were enabled, by kind and
+// key.
 func (q *Queries) UnusedTooling(ctx context.Context, arg UnusedToolingParams) ([]UnusedToolingRow, error) {
 	rows, err := q.db.Query(ctx, unusedTooling, arg.AgentID, arg.Since)
 	if err != nil {

@@ -92,12 +92,49 @@ func (q *Queries) ApproveTools(ctx context.Context, arg ApproveToolsParams) erro
 	return err
 }
 
+const declarationsFrom = `-- name: DeclarationsFrom :many
+SELECT agent_id, declaration FROM whitetower.tooling_declarations
+WHERE agent_id > $1 ORDER BY agent_id LIMIT $2
+`
+
+type DeclarationsFromParams struct {
+	After     uuid.UUID
+	PageLimit int32
+}
+
+type DeclarationsFromRow struct {
+	AgentID     uuid.UUID
+	Declaration []byte
+}
+
+// A page of declarations after the agent given, in the order of their
+// agents.
+func (q *Queries) DeclarationsFrom(ctx context.Context, arg DeclarationsFromParams) ([]DeclarationsFromRow, error) {
+	rows, err := q.db.Query(ctx, declarationsFrom, arg.After, arg.PageLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DeclarationsFromRow
+	for rows.Next() {
+		var i DeclarationsFromRow
+		if err := rows.Scan(&i.AgentID, &i.Declaration); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const declineDefinitions = `-- name: DeclineDefinitions :many
 UPDATE whitetower.catalog_reported_definitions d
 SET declined_by = $1::uuid, declined_at = $2::timestamptz,
   decline_reason = $3::text
 FROM whitetower.catalog_tools t
-WHERE t.id = d.tool_id AND d.approved_at IS NULL AND d.declined_at IS NULL
+WHERE t.id = d.tool_id AND d.approved_at IS NULL AND d.declined_at IS NULL AND t.merged_into IS NULL
   AND d.definition_sha256 IS DISTINCT FROM t.definition_sha256
   AND ($4::uuid IS NOT NULL OR $5::uuid IS NOT NULL)
   AND ($4::uuid IS NULL OR d.tool_id = $4::uuid)
@@ -155,7 +192,8 @@ UPDATE whitetower.catalog_reported_digests d
 SET declined_by = $1::uuid, declined_at = $2::timestamptz,
   decline_reason = $3::text
 FROM whitetower.catalog_models m
-WHERE m.id = d.model_id AND d.approved_at IS NULL AND d.declined_at IS NULL AND d.digest IS DISTINCT FROM m.digest
+WHERE m.id = d.model_id AND d.approved_at IS NULL AND d.declined_at IS NULL AND m.merged_into IS NULL
+  AND d.digest IS DISTINCT FROM m.digest
   AND ($4::uuid IS NOT NULL OR $5::uuid IS NOT NULL)
   AND ($4::uuid IS NULL OR d.model_id = $4::uuid)
   AND ($6::text IS NULL OR d.digest = $6::text)
@@ -210,11 +248,11 @@ const declineModels = `-- name: DeclineModels :many
 UPDATE whitetower.catalog_models
 SET declined_by = $1::uuid, declined_at = $2::timestamptz,
   decline_reason = $3::text, version = version + 1
-WHERE status = 'discovered' AND declined_at IS NULL
+WHERE status = 'discovered' AND declined_at IS NULL AND merged_into IS NULL
   AND ($4::uuid IS NOT NULL OR $5::uuid IS NOT NULL)
   AND ($4::uuid IS NULL OR id = $4::uuid)
   AND ($5::uuid IS NULL OR first_agent_id = $5::uuid)
-RETURNING id, key, provider, endpoint, name, status, digest, flags, first_agent_id, first_seen_at, last_seen_at, version, approved_by, approved_at, declined_by, declined_at, decline_reason
+RETURNING id, key, provider, endpoint, name, status, digest, flags, first_agent_id, first_seen_at, last_seen_at, version, approved_by, approved_at, declined_by, declined_at, decline_reason, merged_into, merged_at
 `
 
 type DeclineModelsParams struct {
@@ -260,6 +298,8 @@ func (q *Queries) DeclineModels(ctx context.Context, arg DeclineModelsParams) ([
 			&i.DeclinedBy,
 			&i.DeclinedAt,
 			&i.DeclineReason,
+			&i.MergedInto,
+			&i.MergedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -275,7 +315,7 @@ const declineServers = `-- name: DeclineServers :many
 UPDATE whitetower.catalog_servers
 SET declined_by = $1::uuid, declined_at = $2::timestamptz,
   decline_reason = $3::text, version = version + 1
-WHERE status = 'discovered' AND declined_at IS NULL
+WHERE status = 'discovered' AND declined_at IS NULL AND merged_into IS NULL
   AND ($4::uuid IS NOT NULL OR $5::uuid IS NOT NULL)
   AND ($4::uuid IS NULL OR id = $4::uuid)
   AND ($5::uuid IS NULL OR first_agent_id = $5::uuid)
@@ -329,11 +369,11 @@ const declineTools = `-- name: DeclineTools :many
 UPDATE whitetower.catalog_tools
 SET declined_by = $1::uuid, declined_at = $2::timestamptz,
   decline_reason = $3::text, version = version + 1
-WHERE status = 'discovered' AND declined_at IS NULL
+WHERE status = 'discovered' AND declined_at IS NULL AND merged_into IS NULL
   AND ($4::uuid IS NOT NULL OR $5::uuid IS NOT NULL)
   AND ($4::uuid IS NULL OR id = $4::uuid)
   AND ($5::uuid IS NULL OR first_agent_id = $5::uuid)
-RETURNING id, key, kind, name, server_id, agent_id, provider, type, status, definition_sha256, first_agent_id, first_seen_at, last_seen_at, version, approved_by, approved_at, declined_by, declined_at, decline_reason, read_only, destructive, open_world
+RETURNING id, key, kind, name, server_id, agent_id, provider, type, status, definition_sha256, first_agent_id, first_seen_at, last_seen_at, version, approved_by, approved_at, declined_by, declined_at, decline_reason, read_only, destructive, open_world, merged_into, merged_at
 `
 
 type DeclineToolsParams struct {
@@ -384,6 +424,8 @@ func (q *Queries) DeclineTools(ctx context.Context, arg DeclineToolsParams) ([]W
 			&i.ReadOnly,
 			&i.Destructive,
 			&i.OpenWorld,
+			&i.MergedInto,
+			&i.MergedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -471,6 +513,80 @@ func (q *Queries) DigestsForReview(ctx context.Context, modelID uuid.UUID) ([]Di
 	for rows.Next() {
 		var i DigestsForReviewRow
 		if err := rows.Scan(&i.Digest, &i.Approved, &i.Declined); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const existingDefinitions = `-- name: ExistingDefinitions :many
+SELECT d.tool_id, d.definition_sha256 FROM whitetower.catalog_reported_definitions d
+JOIN (SELECT unnest($1::uuid[]) AS tool_id, unnest($2::bytea[]) AS definition_sha256) a
+  ON a.tool_id = d.tool_id AND a.definition_sha256 = d.definition_sha256
+`
+
+type ExistingDefinitionsParams struct {
+	ToolIds []uuid.UUID
+	Hashes  [][]byte
+}
+
+type ExistingDefinitionsRow struct {
+	ToolID           uuid.UUID
+	DefinitionSha256 []byte
+}
+
+// Which of these definitions of these tools reports brought already.
+func (q *Queries) ExistingDefinitions(ctx context.Context, arg ExistingDefinitionsParams) ([]ExistingDefinitionsRow, error) {
+	rows, err := q.db.Query(ctx, existingDefinitions, arg.ToolIds, arg.Hashes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExistingDefinitionsRow
+	for rows.Next() {
+		var i ExistingDefinitionsRow
+		if err := rows.Scan(&i.ToolID, &i.DefinitionSha256); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const existingDigests = `-- name: ExistingDigests :many
+SELECT d.model_id, d.digest FROM whitetower.catalog_reported_digests d
+JOIN (SELECT unnest($1::uuid[]) AS model_id, unnest($2::text[]) AS digest) a
+  ON a.model_id = d.model_id AND a.digest = d.digest
+`
+
+type ExistingDigestsParams struct {
+	ModelIds []uuid.UUID
+	Digests  []string
+}
+
+type ExistingDigestsRow struct {
+	ModelID uuid.UUID
+	Digest  string
+}
+
+// Which of these digests of these models runtimes reported already.
+func (q *Queries) ExistingDigests(ctx context.Context, arg ExistingDigestsParams) ([]ExistingDigestsRow, error) {
+	rows, err := q.db.Query(ctx, existingDigests, arg.ModelIds, arg.Digests)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExistingDigestsRow
+	for rows.Next() {
+		var i ExistingDigestsRow
+		if err := rows.Scan(&i.ModelID, &i.Digest); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -648,6 +764,72 @@ func (q *Queries) InsertToolArguments(ctx context.Context, arg InsertToolArgumen
 	return err
 }
 
+const insertTools = `-- name: InsertTools :many
+INSERT INTO whitetower.catalog_tools (
+  id, key, kind, name, server_id, agent_id, provider, type, first_agent_id, first_seen_at, last_seen_at
+)
+SELECT t.id, t.key, t.kind, t.name, NULLIF(t.server_id, '00000000-0000-0000-0000-000000000000'::uuid),
+  NULLIF(t.agent_id, '00000000-0000-0000-0000-000000000000'::uuid), NULLIF(t.provider, ''), NULLIF(t.type, ''),
+  t.first_agent_id, $1::timestamptz, $1::timestamptz
+FROM (
+  SELECT unnest($2::uuid[]) AS id, unnest($3::text[]) AS key, unnest($4::text[]) AS kind,
+    unnest($5::text[]) AS name, unnest($6::uuid[]) AS server_id,
+    unnest($7::uuid[]) AS agent_id, unnest($8::text[]) AS provider,
+    unnest($9::text[]) AS type, unnest($10::uuid[]) AS first_agent_id
+) t
+ON CONFLICT DO NOTHING
+RETURNING id
+`
+
+type InsertToolsParams struct {
+	SeenAt        time.Time
+	Ids           []uuid.UUID
+	Keys          []string
+	Kinds         []string
+	Names         []string
+	ServerIds     []uuid.UUID
+	AgentIds      []uuid.UUID
+	Providers     []string
+	Types         []string
+	FirstAgentIds []uuid.UUID
+}
+
+// Discovered tools, in the order given, except those that the catalog has, or
+// whose keys it has, already; it returns the IDs of those it added. They name
+// no status and pin no definition. A tool of no server has the nil UUID as
+// its server, and likewise for an agent; a tool that is not built-in has an
+// empty provider and type.
+func (q *Queries) InsertTools(ctx context.Context, arg InsertToolsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, insertTools,
+		arg.SeenAt,
+		arg.Ids,
+		arg.Keys,
+		arg.Kinds,
+		arg.Names,
+		arg.ServerIds,
+		arg.AgentIds,
+		arg.Providers,
+		arg.Types,
+		arg.FirstAgentIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lastDefinitionDeclines = `-- name: LastDefinitionDeclines :many
 SELECT DISTINCT ON (d.tool_id) d.tool_id, d.definition_sha256, d.declined_by, d.declined_at, d.decline_reason,
   p.display_name AS decliner_name, p.status AS decliner_status
@@ -760,7 +942,8 @@ CROSS JOIN LATERAL (
 ) p
 LEFT JOIN whitetower.principals ap ON ap.id = m.approved_by
 LEFT JOIN whitetower.principals dp ON dp.id = m.declined_by
-WHERE ($1::uuid IS NULL OR m.id = $1::uuid)
+WHERE m.merged_into IS NULL
+  AND ($1::uuid IS NULL OR m.id = $1::uuid)
   AND ($2::text[] IS NULL OR m.status = ANY($2::text[]))
   AND ($3::boolean IS NULL
     OR ((m.status = 'discovered' AND m.declined_at IS NULL) OR cardinality(p.pending_digests) > 0)
@@ -810,8 +993,8 @@ type ListModelsRow struct {
 	PendingReview  bool
 }
 
-// A page of models, by key, that match every filter given; with id, the
-// model with this ID. A model waits for review while it is discovered and
+// A page of the models that are not merged, by key, that match every filter
+// given; with id, the model with this ID. A model waits for review while it is discovered and
 // not declined, or while a reported digest does that differs from its pinned
 // one and that no reviewer approved or declined.
 func (q *Queries) ListModels(ctx context.Context, arg ListModelsParams) ([]ListModelsRow, error) {
@@ -877,7 +1060,8 @@ SELECT s.id, s.key, s.reference, s.transport, s.announced_name, s.announced_vers
 FROM whitetower.catalog_servers s
 LEFT JOIN whitetower.principals ap ON ap.id = s.approved_by
 LEFT JOIN whitetower.principals dp ON dp.id = s.declined_by
-WHERE ($1::uuid IS NULL OR s.id = $1::uuid)
+WHERE s.merged_into IS NULL
+  AND ($1::uuid IS NULL OR s.id = $1::uuid)
   AND ($2::text[] IS NULL OR s.status = ANY($2::text[]))
   AND ($3::boolean IS NULL
     OR (s.status = 'discovered' AND s.declined_at IS NULL) = $3::boolean)
@@ -925,8 +1109,8 @@ type ListServersRow struct {
 }
 
 // Reads ------------------------------------------------------------------------
-// A page of servers, by key, that match every filter given; with id, the
-// server with this ID. A server waits for review while it is discovered and
+// A page of the servers that are not merged, by key, that match every filter
+// given; with id, the server with this ID. A server waits for review while it is discovered and
 // not declined.
 func (q *Queries) ListServers(ctx context.Context, arg ListServersParams) ([]ListServersRow, error) {
 	rows, err := q.db.Query(ctx, listServers,
@@ -998,7 +1182,8 @@ CROSS JOIN LATERAL (
 ) p
 LEFT JOIN whitetower.principals ap ON ap.id = t.approved_by
 LEFT JOIN whitetower.principals dp ON dp.id = t.declined_by
-WHERE ($1::uuid IS NULL OR t.id = $1::uuid)
+WHERE t.merged_into IS NULL
+  AND ($1::uuid IS NULL OR t.id = $1::uuid)
   AND ($2::text[] IS NULL OR t.status = ANY($2::text[]))
   AND ($3::boolean IS NULL
     OR ((t.status = 'discovered' AND t.declined_at IS NULL) OR cardinality(p.pending_definitions) > 0)
@@ -1056,8 +1241,8 @@ type ListToolsRow struct {
 	PendingReview      bool
 }
 
-// A page of tools, by key and ID, that match every filter given; with id,
-// the tool with this ID. A tool waits for review while it is discovered and
+// A page of the tools that are not merged, by key and ID, that match every
+// filter given; with id, the tool with this ID. A tool waits for review while it is discovered and
 // not declined, or while a reported definition does that differs from its
 // pinned one and that no reviewer approved or declined.
 func (q *Queries) ListTools(ctx context.Context, arg ListToolsParams) ([]ListToolsRow, error) {
@@ -1120,8 +1305,142 @@ func (q *Queries) ListTools(ctx context.Context, arg ListToolsParams) ([]ListToo
 	return items, nil
 }
 
+const liveModelsWith = `-- name: LiveModelsWith :many
+SELECT id, key, provider, endpoint, name, status, digest, flags, first_agent_id, first_seen_at, last_seen_at, version, approved_by, approved_at, declined_by, declined_at, decline_reason, merged_into, merged_at FROM whitetower.catalog_models
+WHERE provider = $1 AND endpoint = $2 AND name = $3 AND merged_into IS NULL
+`
+
+type LiveModelsWithParams struct {
+	Provider string
+	Endpoint string
+	Name     string
+}
+
+// The model that is not merged with this provider, endpoint and name, if any.
+func (q *Queries) LiveModelsWith(ctx context.Context, arg LiveModelsWithParams) ([]WhitetowerCatalogModel, error) {
+	rows, err := q.db.Query(ctx, liveModelsWith, arg.Provider, arg.Endpoint, arg.Name)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WhitetowerCatalogModel
+	for rows.Next() {
+		var i WhitetowerCatalogModel
+		if err := rows.Scan(
+			&i.ID,
+			&i.Key,
+			&i.Provider,
+			&i.Endpoint,
+			&i.Name,
+			&i.Status,
+			&i.Digest,
+			&i.Flags,
+			&i.FirstAgentID,
+			&i.FirstSeenAt,
+			&i.LastSeenAt,
+			&i.Version,
+			&i.ApprovedBy,
+			&i.ApprovedAt,
+			&i.DeclinedBy,
+			&i.DeclinedAt,
+			&i.DeclineReason,
+			&i.MergedInto,
+			&i.MergedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const liveServersWithReference = `-- name: LiveServersWithReference :many
+SELECT id, key, reference, transport, announced_name, announced_version, display_form, status, flags, first_agent_id, first_seen_at, last_seen_at, version, approved_by, approved_at, declined_by, declined_at, decline_reason, merged_into, merged_at FROM whitetower.catalog_servers WHERE reference = $1 AND merged_into IS NULL
+`
+
+// The server that is not merged with this reference, if any.
+func (q *Queries) LiveServersWithReference(ctx context.Context, reference string) ([]WhitetowerCatalogServer, error) {
+	rows, err := q.db.Query(ctx, liveServersWithReference, reference)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WhitetowerCatalogServer
+	for rows.Next() {
+		var i WhitetowerCatalogServer
+		if err := rows.Scan(
+			&i.ID,
+			&i.Key,
+			&i.Reference,
+			&i.Transport,
+			&i.AnnouncedName,
+			&i.AnnouncedVersion,
+			&i.DisplayForm,
+			&i.Status,
+			&i.Flags,
+			&i.FirstAgentID,
+			&i.FirstSeenAt,
+			&i.LastSeenAt,
+			&i.Version,
+			&i.ApprovedBy,
+			&i.ApprovedAt,
+			&i.DeclinedBy,
+			&i.DeclinedAt,
+			&i.DeclineReason,
+			&i.MergedInto,
+			&i.MergedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const liveToolsOfServer = `-- name: LiveToolsOfServer :many
+SELECT id, name FROM whitetower.catalog_tools
+WHERE server_id = $1 AND name = ANY($2::text[]) AND merged_into IS NULL
+`
+
+type LiveToolsOfServerParams struct {
+	ServerID *uuid.UUID
+	Names    []string
+}
+
+type LiveToolsOfServerRow struct {
+	ID   uuid.UUID
+	Name string
+}
+
+// The tools that are not merged of a server, with these names.
+func (q *Queries) LiveToolsOfServer(ctx context.Context, arg LiveToolsOfServerParams) ([]LiveToolsOfServerRow, error) {
+	rows, err := q.db.Query(ctx, liveToolsOfServer, arg.ServerID, arg.Names)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LiveToolsOfServerRow
+	for rows.Next() {
+		var i LiveToolsOfServerRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockModelForReview = `-- name: LockModelForReview :one
-SELECT id, key, provider, endpoint, name, status, digest, flags, first_agent_id, first_seen_at, last_seen_at, version, approved_by, approved_at, declined_by, declined_at, decline_reason FROM whitetower.catalog_models WHERE id = $1 FOR NO KEY UPDATE
+SELECT id, key, provider, endpoint, name, status, digest, flags, first_agent_id, first_seen_at, last_seen_at, version, approved_by, approved_at, declined_by, declined_at, decline_reason, merged_into, merged_at FROM whitetower.catalog_models WHERE id = $1 FOR NO KEY UPDATE
 `
 
 func (q *Queries) LockModelForReview(ctx context.Context, id uuid.UUID) (WhitetowerCatalogModel, error) {
@@ -1145,12 +1464,58 @@ func (q *Queries) LockModelForReview(ctx context.Context, id uuid.UUID) (Whiteto
 		&i.DeclinedBy,
 		&i.DeclinedAt,
 		&i.DeclineReason,
+		&i.MergedInto,
+		&i.MergedAt,
 	)
 	return i, err
 }
 
+const lockModels = `-- name: LockModels :many
+SELECT id, key, provider, endpoint, name, status, digest, flags, first_agent_id, first_seen_at, last_seen_at, version, approved_by, approved_at, declined_by, declined_at, decline_reason, merged_into, merged_at FROM whitetower.catalog_models WHERE id = ANY($1::uuid[]) ORDER BY id FOR NO KEY UPDATE
+`
+
+func (q *Queries) LockModels(ctx context.Context, ids []uuid.UUID) ([]WhitetowerCatalogModel, error) {
+	rows, err := q.db.Query(ctx, lockModels, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WhitetowerCatalogModel
+	for rows.Next() {
+		var i WhitetowerCatalogModel
+		if err := rows.Scan(
+			&i.ID,
+			&i.Key,
+			&i.Provider,
+			&i.Endpoint,
+			&i.Name,
+			&i.Status,
+			&i.Digest,
+			&i.Flags,
+			&i.FirstAgentID,
+			&i.FirstSeenAt,
+			&i.LastSeenAt,
+			&i.Version,
+			&i.ApprovedBy,
+			&i.ApprovedAt,
+			&i.DeclinedBy,
+			&i.DeclinedAt,
+			&i.DeclineReason,
+			&i.MergedInto,
+			&i.MergedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockServerForReview = `-- name: LockServerForReview :one
-SELECT id, key, reference, transport, announced_name, announced_version, display_form, status, flags, first_agent_id, first_seen_at, last_seen_at, version, approved_by, approved_at, declined_by, declined_at, decline_reason FROM whitetower.catalog_servers WHERE id = $1 FOR NO KEY UPDATE
+SELECT id, key, reference, transport, announced_name, announced_version, display_form, status, flags, first_agent_id, first_seen_at, last_seen_at, version, approved_by, approved_at, declined_by, declined_at, decline_reason, merged_into, merged_at FROM whitetower.catalog_servers WHERE id = $1 FOR NO KEY UPDATE
 `
 
 func (q *Queries) LockServerForReview(ctx context.Context, id uuid.UUID) (WhitetowerCatalogServer, error) {
@@ -1175,12 +1540,59 @@ func (q *Queries) LockServerForReview(ctx context.Context, id uuid.UUID) (Whitet
 		&i.DeclinedBy,
 		&i.DeclinedAt,
 		&i.DeclineReason,
+		&i.MergedInto,
+		&i.MergedAt,
 	)
 	return i, err
 }
 
+const lockServers = `-- name: LockServers :many
+SELECT id, key, reference, transport, announced_name, announced_version, display_form, status, flags, first_agent_id, first_seen_at, last_seen_at, version, approved_by, approved_at, declined_by, declined_at, decline_reason, merged_into, merged_at FROM whitetower.catalog_servers WHERE id = ANY($1::uuid[]) ORDER BY id FOR NO KEY UPDATE
+`
+
+func (q *Queries) LockServers(ctx context.Context, ids []uuid.UUID) ([]WhitetowerCatalogServer, error) {
+	rows, err := q.db.Query(ctx, lockServers, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WhitetowerCatalogServer
+	for rows.Next() {
+		var i WhitetowerCatalogServer
+		if err := rows.Scan(
+			&i.ID,
+			&i.Key,
+			&i.Reference,
+			&i.Transport,
+			&i.AnnouncedName,
+			&i.AnnouncedVersion,
+			&i.DisplayForm,
+			&i.Status,
+			&i.Flags,
+			&i.FirstAgentID,
+			&i.FirstSeenAt,
+			&i.LastSeenAt,
+			&i.Version,
+			&i.ApprovedBy,
+			&i.ApprovedAt,
+			&i.DeclinedBy,
+			&i.DeclinedAt,
+			&i.DeclineReason,
+			&i.MergedInto,
+			&i.MergedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockToolsForReview = `-- name: LockToolsForReview :many
-SELECT id, key, kind, name, server_id, agent_id, provider, type, status, definition_sha256, first_agent_id, first_seen_at, last_seen_at, version, approved_by, approved_at, declined_by, declined_at, decline_reason, read_only, destructive, open_world FROM whitetower.catalog_tools WHERE id = ANY($1::uuid[]) ORDER BY id FOR NO KEY UPDATE
+SELECT id, key, kind, name, server_id, agent_id, provider, type, status, definition_sha256, first_agent_id, first_seen_at, last_seen_at, version, approved_by, approved_at, declined_by, declined_at, decline_reason, read_only, destructive, open_world, merged_into, merged_at FROM whitetower.catalog_tools WHERE id = ANY($1::uuid[]) ORDER BY id FOR NO KEY UPDATE
 `
 
 // Locks tools in the order of their IDs, so that two decisions on the same
@@ -1217,6 +1629,8 @@ func (q *Queries) LockToolsForReview(ctx context.Context, ids []uuid.UUID) ([]Wh
 			&i.ReadOnly,
 			&i.Destructive,
 			&i.OpenWorld,
+			&i.MergedInto,
+			&i.MergedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1277,12 +1691,122 @@ func (q *Queries) MarkDigestApproved(ctx context.Context, arg MarkDigestApproved
 	return err
 }
 
+const mergeModels = `-- name: MergeModels :exec
+UPDATE whitetower.catalog_models
+SET merged_into = $1::uuid, merged_at = $2::timestamptz,
+  endpoint = $3, flags = $4
+WHERE id = ANY($5::uuid[])
+`
+
+type MergeModelsParams struct {
+	MergedInto uuid.UUID
+	MergedAt   time.Time
+	Endpoint   string
+	Flags      []string
+	Ids        []uuid.UUID
+}
+
+// Merges models into another, each taking the endpoint that they share.
+func (q *Queries) MergeModels(ctx context.Context, arg MergeModelsParams) error {
+	_, err := q.db.Exec(ctx, mergeModels,
+		arg.MergedInto,
+		arg.MergedAt,
+		arg.Endpoint,
+		arg.Flags,
+		arg.Ids,
+	)
+	return err
+}
+
+const mergeServers = `-- name: MergeServers :exec
+UPDATE whitetower.catalog_servers
+SET merged_into = $1::uuid, merged_at = $2::timestamptz,
+  reference = $3, display_form = $4, flags = $5
+WHERE id = ANY($6::uuid[])
+`
+
+type MergeServersParams struct {
+	MergedInto  uuid.UUID
+	MergedAt    time.Time
+	Reference   string
+	DisplayForm *string
+	Flags       []string
+	Ids         []uuid.UUID
+}
+
+// Merges servers into another, each taking the reference that they share.
+func (q *Queries) MergeServers(ctx context.Context, arg MergeServersParams) error {
+	_, err := q.db.Exec(ctx, mergeServers,
+		arg.MergedInto,
+		arg.MergedAt,
+		arg.Reference,
+		arg.DisplayForm,
+		arg.Flags,
+		arg.Ids,
+	)
+	return err
+}
+
+const mergeTools = `-- name: MergeTools :exec
+UPDATE whitetower.catalog_tools t SET merged_into = a.merged_into, merged_at = $1::timestamptz
+FROM (SELECT unnest($2::uuid[]) AS id, unnest($3::uuid[]) AS merged_into) a
+WHERE t.id = a.id
+`
+
+type MergeToolsParams struct {
+	MergedAt time.Time
+	Ids      []uuid.UUID
+	IntoIds  []uuid.UUID
+}
+
+// Merges each tool into the one given with it.
+func (q *Queries) MergeTools(ctx context.Context, arg MergeToolsParams) error {
+	_, err := q.db.Exec(ctx, mergeTools, arg.MergedAt, arg.Ids, arg.IntoIds)
+	return err
+}
+
+const missingDefinitions = `-- name: MissingDefinitions :many
+SELECT DISTINCT d.definition_sha256 FROM whitetower.catalog_reported_definitions d
+JOIN (SELECT unnest($1::uuid[]) AS tool_id, unnest($2::bytea[]) AS definition_sha256) a
+  ON a.tool_id = d.tool_id AND a.definition_sha256 = d.definition_sha256
+WHERE NOT EXISTS (SELECT FROM whitetower.catalog_tool_definitions s WHERE s.definition_sha256 = d.definition_sha256)
+ORDER BY d.definition_sha256
+`
+
+type MissingDefinitionsParams struct {
+	ToolIds []uuid.UUID
+	Hashes  [][]byte
+}
+
+// The definitions, among these of these tools, that reports brought and that
+// the core does not store yet: those that a report's response asks for.
+func (q *Queries) MissingDefinitions(ctx context.Context, arg MissingDefinitionsParams) ([][]byte, error) {
+	rows, err := q.db.Query(ctx, missingDefinitions, arg.ToolIds, arg.Hashes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items [][]byte
+	for rows.Next() {
+		var definition_sha256 []byte
+		if err := rows.Scan(&definition_sha256); err != nil {
+			return nil, err
+		}
+		items = append(items, definition_sha256)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const modelKeysFrom = `-- name: ModelKeysFrom :many
 SELECT key FROM whitetower.catalog_models WHERE key LIKE $1::text || '%'
 `
 
 // The models' keys that start with a prefix, which holds no wildcard of
-// LIKE: letters, digits, hyphens, dots and one slash.
+// LIKE: letters, digits, hyphens, dots and one slash. Merged models keep
+// theirs.
 func (q *Queries) ModelKeysFrom(ctx context.Context, prefix string) ([]string, error) {
 	rows, err := q.db.Query(ctx, modelKeysFrom, prefix)
 	if err != nil {
@@ -1304,7 +1828,7 @@ func (q *Queries) ModelKeysFrom(ctx context.Context, prefix string) ([]string, e
 }
 
 const modelsForReview = `-- name: ModelsForReview :many
-SELECT id, key, provider, endpoint, name, status, digest, flags, first_agent_id, first_seen_at, last_seen_at, version, approved_by, approved_at, declined_by, declined_at, decline_reason FROM whitetower.catalog_models WHERE id = ANY($1::uuid[]) ORDER BY id
+SELECT id, key, provider, endpoint, name, status, digest, flags, first_agent_id, first_seen_at, last_seen_at, version, approved_by, approved_at, declined_by, declined_at, decline_reason, merged_into, merged_at FROM whitetower.catalog_models WHERE id = ANY($1::uuid[]) ORDER BY id
 `
 
 func (q *Queries) ModelsForReview(ctx context.Context, ids []uuid.UUID) ([]WhitetowerCatalogModel, error) {
@@ -1334,7 +1858,101 @@ func (q *Queries) ModelsForReview(ctx context.Context, ids []uuid.UUID) ([]White
 			&i.DeclinedBy,
 			&i.DeclinedAt,
 			&i.DeclineReason,
+			&i.MergedInto,
+			&i.MergedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const modelsFrom = `-- name: ModelsFrom :many
+SELECT id, provider, endpoint, name, flags FROM whitetower.catalog_models
+WHERE id > $1 ORDER BY id LIMIT $2
+`
+
+type ModelsFromParams struct {
+	After     uuid.UUID
+	PageLimit int32
+}
+
+type ModelsFromRow struct {
+	ID       uuid.UUID
+	Provider string
+	Endpoint string
+	Name     string
+	Flags    []string
+}
+
+// A page of models, merged or not, after the ID given, in the order of their
+// IDs.
+func (q *Queries) ModelsFrom(ctx context.Context, arg ModelsFromParams) ([]ModelsFromRow, error) {
+	rows, err := q.db.Query(ctx, modelsFrom, arg.After, arg.PageLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ModelsFromRow
+	for rows.Next() {
+		var i ModelsFromRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Provider,
+			&i.Endpoint,
+			&i.Name,
+			&i.Flags,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const namedDefinitions = `-- name: NamedDefinitions :many
+
+SELECT DISTINCT o.definition_sha256::bytea AS definition_sha256, t.name
+FROM whitetower.tooling_observations o
+JOIN whitetower.catalog_tools t ON t.id = o.tool_id
+JOIN whitetower.catalog_reported_definitions d ON d.tool_id = o.tool_id AND d.definition_sha256 = o.definition_sha256
+WHERE o.instance_id = $1 AND o.ended_at IS NULL AND o.agent_id = ANY($2::uuid[])
+  AND o.definition_sha256 = ANY($3::bytea[]) AND t.merged_into IS NULL
+`
+
+type NamedDefinitionsParams struct {
+	InstanceID *uuid.UUID
+	AgentIds   []uuid.UUID
+	Hashes     [][]byte
+}
+
+type NamedDefinitionsRow struct {
+	DefinitionSha256 []byte
+	Name             string
+}
+
+// Definitions (RFC-0002, section 4.1) ------------------------------------------
+// The definitions, among these hashes, that a current observation of the
+// instance holds for a tool that is not merged, for one of these agents, and
+// that a report recorded for that tool, with the tool's name: those that
+// ReportDefinitions stores.
+func (q *Queries) NamedDefinitions(ctx context.Context, arg NamedDefinitionsParams) ([]NamedDefinitionsRow, error) {
+	rows, err := q.db.Query(ctx, namedDefinitions, arg.InstanceID, arg.AgentIds, arg.Hashes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NamedDefinitionsRow
+	for rows.Next() {
+		var i NamedDefinitionsRow
+		if err := rows.Scan(&i.DefinitionSha256, &i.Name); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1442,7 +2060,7 @@ func (q *Queries) RecordReportedDigests(ctx context.Context, arg RecordReportedD
 const reportedModels = `-- name: ReportedModels :many
 SELECT id, key, provider, endpoint, name, status, digest
 FROM whitetower.catalog_models
-WHERE endpoint = ANY($1::text[]) AND name = ANY($2::text[])
+WHERE endpoint = ANY($1::text[]) AND name = ANY($2::text[]) AND merged_into IS NULL
 `
 
 type ReportedModelsParams struct {
@@ -1460,8 +2078,8 @@ type ReportedModelsRow struct {
 	Digest   *string
 }
 
-// The models with these endpoints and names. The caller keeps those whose
-// provider, endpoint and name a report names together.
+// The models that are not merged with these endpoints and names. The caller
+// keeps those whose provider, endpoint and name a report names together.
 func (q *Queries) ReportedModels(ctx context.Context, arg ReportedModelsParams) ([]ReportedModelsRow, error) {
 	rows, err := q.db.Query(ctx, reportedModels, arg.Endpoints, arg.Names)
 	if err != nil {
@@ -1493,9 +2111,10 @@ func (q *Queries) ReportedModels(ctx context.Context, arg ReportedModelsParams) 
 const reportedTools = `-- name: ReportedTools :many
 SELECT id, key, kind, name, server_id, agent_id, provider, type, status, definition_sha256
 FROM whitetower.catalog_tools
-WHERE (server_id = ANY($1::uuid[]) AND name = ANY($2::text[]))
-   OR (agent_id = $3 AND name = ANY($4::text[]))
-   OR (kind = 'builtin' AND provider = ANY($5::text[]) AND type = ANY($6::text[]))
+WHERE merged_into IS NULL
+  AND ((server_id = ANY($1::uuid[]) AND name = ANY($2::text[]))
+    OR (agent_id = $3 AND name = ANY($4::text[]))
+    OR (kind = 'builtin' AND provider = ANY($5::text[]) AND type = ANY($6::text[])))
 `
 
 type ReportedToolsParams struct {
@@ -1520,9 +2139,9 @@ type ReportedToolsRow struct {
 	DefinitionSha256 []byte
 }
 
-// The tools that a report may name: those of its servers, the agent's own
-// and the built-in ones, by name, provider and type. The caller keeps those
-// it names.
+// The tools that are not merged that a report may name: those of its
+// servers, the agent's own and the built-in ones, by name, provider and type.
+// The caller keeps those it names.
 func (q *Queries) ReportedTools(ctx context.Context, arg ReportedToolsParams) ([]ReportedToolsRow, error) {
 	rows, err := q.db.Query(ctx, reportedTools,
 		arg.ServerIds,
@@ -1561,9 +2180,68 @@ func (q *Queries) ReportedTools(ctx context.Context, arg ReportedToolsParams) ([
 	return items, nil
 }
 
+const rewriteDeclaration = `-- name: RewriteDeclaration :exec
+UPDATE whitetower.tooling_declarations SET declaration = $1 WHERE agent_id = $2
+`
+
+type RewriteDeclarationParams struct {
+	Declaration []byte
+	AgentID     uuid.UUID
+}
+
+// Writes a declaration redacted again, which keeps its version: what it
+// declares is the same, less the secrets the rules name.
+func (q *Queries) RewriteDeclaration(ctx context.Context, arg RewriteDeclarationParams) error {
+	_, err := q.db.Exec(ctx, rewriteDeclaration, arg.Declaration, arg.AgentID)
+	return err
+}
+
+const rewriteModel = `-- name: RewriteModel :exec
+UPDATE whitetower.catalog_models SET endpoint = $1, flags = $2 WHERE id = $3
+`
+
+type RewriteModelParams struct {
+	Endpoint string
+	Flags    []string
+	ID       uuid.UUID
+}
+
+func (q *Queries) RewriteModel(ctx context.Context, arg RewriteModelParams) error {
+	_, err := q.db.Exec(ctx, rewriteModel, arg.Endpoint, arg.Flags, arg.ID)
+	return err
+}
+
+const rewriteServer = `-- name: RewriteServer :exec
+UPDATE whitetower.catalog_servers
+SET reference = $1, display_form = $2, flags = $3
+WHERE id = $4
+`
+
+type RewriteServerParams struct {
+	Reference   string
+	DisplayForm *string
+	Flags       []string
+	ID          uuid.UUID
+}
+
+func (q *Queries) RewriteServer(ctx context.Context, arg RewriteServerParams) error {
+	_, err := q.db.Exec(ctx, rewriteServer,
+		arg.Reference,
+		arg.DisplayForm,
+		arg.Flags,
+		arg.ID,
+	)
+	return err
+}
+
 const seeModels = `-- name: SeeModels :exec
-UPDATE whitetower.catalog_models SET last_seen_at = $1
-WHERE id = ANY($2::uuid[]) AND last_seen_at < $3
+UPDATE whitetower.catalog_models m SET last_seen_at = $1
+FROM (
+  SELECT c.id FROM whitetower.catalog_models c
+  WHERE c.id = ANY($2::uuid[]) AND c.last_seen_at < $3
+  ORDER BY c.id FOR NO KEY UPDATE
+) l
+WHERE m.id = l.id
 `
 
 type SeeModelsParams struct {
@@ -1578,8 +2256,13 @@ func (q *Queries) SeeModels(ctx context.Context, arg SeeModelsParams) error {
 }
 
 const seeServers = `-- name: SeeServers :exec
-UPDATE whitetower.catalog_servers SET last_seen_at = $1
-WHERE id = ANY($2::uuid[]) AND last_seen_at < $3
+UPDATE whitetower.catalog_servers s SET last_seen_at = $1
+FROM (
+  SELECT c.id FROM whitetower.catalog_servers c
+  WHERE c.id = ANY($2::uuid[]) AND c.last_seen_at < $3
+  ORDER BY c.id FOR NO KEY UPDATE
+) l
+WHERE s.id = l.id
 `
 
 type SeeServersParams struct {
@@ -1589,15 +2272,22 @@ type SeeServersParams struct {
 }
 
 // Moves the servers' last seen time, kept to the minute so that the servers
-// that many agents report are not written on every report.
+// that many agents report are not written on every report. It locks them in
+// the order of their IDs, as decisions and the redaction job do, so that none
+// of them waits for another in a cycle.
 func (q *Queries) SeeServers(ctx context.Context, arg SeeServersParams) error {
 	_, err := q.db.Exec(ctx, seeServers, arg.SeenAt, arg.Ids, arg.StaleBefore)
 	return err
 }
 
 const seeTools = `-- name: SeeTools :exec
-UPDATE whitetower.catalog_tools SET last_seen_at = $1
-WHERE id = ANY($2::uuid[]) AND last_seen_at < $3
+UPDATE whitetower.catalog_tools t SET last_seen_at = $1
+FROM (
+  SELECT c.id FROM whitetower.catalog_tools c
+  WHERE c.id = ANY($2::uuid[]) AND c.last_seen_at < $3
+  ORDER BY c.id FOR NO KEY UPDATE
+) l
+WHERE t.id = l.id
 `
 
 type SeeToolsParams struct {
@@ -1613,7 +2303,7 @@ func (q *Queries) SeeTools(ctx context.Context, arg SeeToolsParams) error {
 
 const serverForReview = `-- name: ServerForReview :one
 
-SELECT id, key, reference, transport, announced_name, announced_version, display_form, status, flags, first_agent_id, first_seen_at, last_seen_at, version, approved_by, approved_at, declined_by, declined_at, decline_reason FROM whitetower.catalog_servers WHERE id = $1
+SELECT id, key, reference, transport, announced_name, announced_version, display_form, status, flags, first_agent_id, first_seen_at, last_seen_at, version, approved_by, approved_at, declined_by, declined_at, decline_reason, merged_into, merged_at FROM whitetower.catalog_servers WHERE id = $1
 `
 
 // The review -------------------------------------------------------------------
@@ -1644,7 +2334,31 @@ func (q *Queries) ServerForReview(ctx context.Context, id uuid.UUID) (Whitetower
 		&i.DeclinedBy,
 		&i.DeclinedAt,
 		&i.DeclineReason,
+		&i.MergedInto,
+		&i.MergedAt,
 	)
+	return i, err
+}
+
+const serverItBecame = `-- name: ServerItBecame :one
+WITH RECURSIVE chain AS (
+  SELECT c.id, c.merged_into FROM whitetower.catalog_servers c WHERE c.id = $1
+  UNION ALL
+  SELECT n.id, n.merged_into FROM whitetower.catalog_servers n JOIN chain ON n.id = chain.merged_into
+)
+SELECT s.id, s.key FROM chain JOIN whitetower.catalog_servers s ON s.id = chain.id WHERE chain.merged_into IS NULL
+`
+
+type ServerItBecameRow struct {
+	ID  uuid.UUID
+	Key string
+}
+
+// The server that is not merged that a server became, through every merge.
+func (q *Queries) ServerItBecame(ctx context.Context, id uuid.UUID) (ServerItBecameRow, error) {
+	row := q.db.QueryRow(ctx, serverItBecame, id)
+	var i ServerItBecameRow
+	err := row.Scan(&i.ID, &i.Key)
 	return i, err
 }
 
@@ -1653,7 +2367,7 @@ SELECT key FROM whitetower.catalog_servers WHERE key LIKE $1::text || '%'
 `
 
 // The servers' keys that start with a prefix, which holds no wildcard of
-// LIKE: a slug's letters, digits and hyphens.
+// LIKE: a slug's letters, digits and hyphens. Merged servers keep theirs.
 func (q *Queries) ServerKeysFrom(ctx context.Context, prefix string) ([]string, error) {
 	rows, err := q.db.Query(ctx, serverKeysFrom, prefix)
 	if err != nil {
@@ -1705,7 +2419,8 @@ func (q *Queries) ServerReferences(ctx context.Context, ids []uuid.UUID) ([]Serv
 
 const serversByReference = `-- name: ServersByReference :many
 
-SELECT id, key, reference FROM whitetower.catalog_servers WHERE reference = ANY($1::text[])
+SELECT id, key, reference FROM whitetower.catalog_servers
+WHERE reference = ANY($1::text[]) AND merged_into IS NULL
 `
 
 type ServersByReferenceRow struct {
@@ -1715,6 +2430,7 @@ type ServersByReferenceRow struct {
 }
 
 // What tooling reports bring --------------------------------------------------
+// The servers that are not merged with these references.
 func (q *Queries) ServersByReference(ctx context.Context, refs []string) ([]ServersByReferenceRow, error) {
 	rows, err := q.db.Query(ctx, serversByReference, refs)
 	if err != nil {
@@ -1733,6 +2449,74 @@ func (q *Queries) ServersByReference(ctx context.Context, refs []string) ([]Serv
 		return nil, err
 	}
 	return items, nil
+}
+
+const serversFrom = `-- name: ServersFrom :many
+
+SELECT id, reference, display_form, flags FROM whitetower.catalog_servers
+WHERE id > $1 ORDER BY id LIMIT $2
+`
+
+type ServersFromParams struct {
+	After     uuid.UUID
+	PageLimit int32
+}
+
+type ServersFromRow struct {
+	ID          uuid.UUID
+	Reference   string
+	DisplayForm *string
+	Flags       []string
+}
+
+// Applying the redaction rules again (CORE-11) -------------------------------------
+// The job reads entries without a lock, then locks those it changes in the
+// order of their IDs, FOR NO KEY UPDATE: a reference is no key column, since
+// only a partial unique index covers it.
+// A page of servers, merged or not, after the ID given, in the order of
+// their IDs.
+func (q *Queries) ServersFrom(ctx context.Context, arg ServersFromParams) ([]ServersFromRow, error) {
+	rows, err := q.db.Query(ctx, serversFrom, arg.After, arg.PageLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ServersFromRow
+	for rows.Next() {
+		var i ServersFromRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Reference,
+			&i.DisplayForm,
+			&i.Flags,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const storeDefinitions = `-- name: StoreDefinitions :exec
+INSERT INTO whitetower.catalog_tool_definitions (definition_sha256, canonical, stored_at)
+SELECT unnest($1::bytea[]), unnest($2::bytea[]), $3::timestamptz
+ON CONFLICT DO NOTHING
+`
+
+type StoreDefinitionsParams struct {
+	Hashes     [][]byte
+	Canonicals [][]byte
+	StoredAt   time.Time
+}
+
+// Stores definitions as the bytes of their canonical JSON, under the SHA-256
+// of those bytes, which the database checks; one stored already stays.
+func (q *Queries) StoreDefinitions(ctx context.Context, arg StoreDefinitionsParams) error {
+	_, err := q.db.Exec(ctx, storeDefinitions, arg.Hashes, arg.Canonicals, arg.StoredAt)
+	return err
 }
 
 const toolArguments = `-- name: ToolArguments :many
@@ -1769,7 +2553,7 @@ func (q *Queries) ToolArguments(ctx context.Context, toolIds []uuid.UUID) ([]Whi
 }
 
 const toolsForReview = `-- name: ToolsForReview :many
-SELECT id, key, kind, name, server_id, agent_id, provider, type, status, definition_sha256, first_agent_id, first_seen_at, last_seen_at, version, approved_by, approved_at, declined_by, declined_at, decline_reason, read_only, destructive, open_world FROM whitetower.catalog_tools WHERE id = ANY($1::uuid[]) ORDER BY id
+SELECT id, key, kind, name, server_id, agent_id, provider, type, status, definition_sha256, first_agent_id, first_seen_at, last_seen_at, version, approved_by, approved_at, declined_by, declined_at, decline_reason, read_only, destructive, open_world, merged_into, merged_at FROM whitetower.catalog_tools WHERE id = ANY($1::uuid[]) ORDER BY id
 `
 
 func (q *Queries) ToolsForReview(ctx context.Context, ids []uuid.UUID) ([]WhitetowerCatalogTool, error) {
@@ -1804,6 +2588,55 @@ func (q *Queries) ToolsForReview(ctx context.Context, ids []uuid.UUID) ([]Whitet
 			&i.ReadOnly,
 			&i.Destructive,
 			&i.OpenWorld,
+			&i.MergedInto,
+			&i.MergedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const toolsOfMergedServers = `-- name: ToolsOfMergedServers :many
+SELECT t.id, t.name, t.server_id, t.first_agent_id, t.first_seen_at, t.last_seen_at
+FROM whitetower.catalog_tools t
+JOIN whitetower.catalog_servers s ON s.id = t.server_id
+WHERE s.merged_into IS NOT NULL AND t.merged_into IS NULL
+ORDER BY t.id
+LIMIT $1
+`
+
+type ToolsOfMergedServersRow struct {
+	ID           uuid.UUID
+	Name         string
+	ServerID     *uuid.UUID
+	FirstAgentID uuid.UUID
+	FirstSeenAt  time.Time
+	LastSeenAt   time.Time
+}
+
+// At most so many tools that are not merged of servers that are, in the
+// order of their IDs.
+func (q *Queries) ToolsOfMergedServers(ctx context.Context, pageLimit int32) ([]ToolsOfMergedServersRow, error) {
+	rows, err := q.db.Query(ctx, toolsOfMergedServers, pageLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ToolsOfMergedServersRow
+	for rows.Next() {
+		var i ToolsOfMergedServersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.ServerID,
+			&i.FirstAgentID,
+			&i.FirstSeenAt,
+			&i.LastSeenAt,
 		); err != nil {
 			return nil, err
 		}

@@ -424,10 +424,19 @@ func (a *ToolApproval) validate(at string) error {
 	return checkArguments(at, a.Arguments)
 }
 
-// serverApprovable refuses an approval of a server that is not at the version
-// read, or that is approved already.
+// mergedEntry refuses a decision or a request on an entry that a change of
+// the deployment's redaction rules merged into another (CORE-11): the merged
+// entry stays as history, and is never approved, declined or enabled.
+func mergedEntry(what string) error {
+	return refuse(Conflict, "the %s was merged into another entry when the deployment's redaction rules changed: decide on that entry", what)
+}
+
+// serverApprovable refuses an approval of a server that is merged, that is
+// not at the version read, or that is approved already.
 func serverApprovable(s catalogdb.WhitetowerCatalogServer, version int64) error {
 	switch {
+	case s.MergedInto != nil:
+		return mergedEntry("server")
 	case s.Version != version:
 		return refuse(Stale, "the server changed since you read it: read it again, then retry")
 	case s.Status == "approved":
@@ -436,10 +445,12 @@ func serverApprovable(s catalogdb.WhitetowerCatalogServer, version int64) error 
 	return nil
 }
 
-// serverDeclinable refuses a decline of a server that is not at the version
-// read, or that does not wait for review.
+// serverDeclinable refuses a decline of a server that is merged, that is not
+// at the version read, or that does not wait for review.
 func serverDeclinable(s catalogdb.WhitetowerCatalogServer, version int64) error {
 	switch {
+	case s.MergedInto != nil:
+		return mergedEntry("server")
 	case s.Version != version:
 		return refuse(Stale, "the server changed since you read it: read it again, then retry")
 	case s.Status == "approved":
@@ -450,10 +461,14 @@ func serverDeclinable(s catalogdb.WhitetowerCatalogServer, version int64) error 
 	return nil
 }
 
-// toolDeclinable refuses a decline of a tool that is not at the version read,
-// of a definition that does not wait for review, and, without a definition,
-// of an approved tool or of one of which nothing waits for review.
+// toolDeclinable refuses a decline of a tool that is merged or not at the
+// version read, of a definition that does not wait for review, and, without a
+// definition, of an approved tool or of one of which nothing waits for
+// review.
 func toolDeclinable(ctx context.Context, q *catalogdb.Queries, t catalogdb.WhitetowerCatalogTool, version int64, definition string) error {
+	if t.MergedInto != nil {
+		return mergedEntry("tool")
+	}
 	if t.Version != version {
 		return refuse(Stale, "the tool changed since you read it: read it again, then retry")
 	}
@@ -478,11 +493,14 @@ func toolDeclinable(ctx context.Context, q *catalogdb.Queries, t catalogdb.White
 	return nil
 }
 
-// modelApprovable refuses an approval of a model that is not at the version
-// read; of a digest that the model's runtime never reported, or that it pins
-// already; and without a digest, of an approved model, or of one whose
-// runtime reported one.
+// modelApprovable refuses an approval of a model that is merged or not at the
+// version read; of a digest that the model's runtime never reported, or that
+// it pins already; and without a digest, of an approved model, or of one
+// whose runtime reported one.
 func modelApprovable(ctx context.Context, q *catalogdb.Queries, m catalogdb.WhitetowerCatalogModel, version int64, digest string) error {
+	if m.MergedInto != nil {
+		return mergedEntry("model")
+	}
 	if m.Version != version {
 		return refuse(Stale, "the model changed since you read it: read it again, then retry")
 	}
@@ -504,10 +522,13 @@ func modelApprovable(ctx context.Context, q *catalogdb.Queries, m catalogdb.Whit
 	return nil
 }
 
-// modelDeclinable refuses a decline of a model that is not at the version
-// read, of a digest that does not wait for review, and, without a digest, of
-// an approved model or of one of which nothing waits for review.
+// modelDeclinable refuses a decline of a model that is merged or not at the
+// version read, of a digest that does not wait for review, and, without a
+// digest, of an approved model or of one of which nothing waits for review.
 func modelDeclinable(ctx context.Context, q *catalogdb.Queries, m catalogdb.WhitetowerCatalogModel, version int64, digest string) error {
+	if m.MergedInto != nil {
+		return mergedEntry("model")
+	}
 	if m.Version != version {
 		return refuse(Stale, "the model changed since you read it: read it again, then retry")
 	}
@@ -641,6 +662,8 @@ func (r *approval) check(ctx context.Context, at string, t *toolReview, reported
 		return hex.EncodeToString(d.DefinitionSha256) == a.Definition
 	})
 	switch {
+	case row.MergedInto != nil:
+		return mergedEntry("tool")
 	case row.Kind == "builtin" && a.Definition != "":
 		return refuse(Invalid, "%s.definition: a built-in tool has no definition", at)
 	case row.Kind == "builtin" && len(a.Arguments) > 0:
@@ -659,6 +682,9 @@ func (r *approval) check(ctx context.Context, at string, t *toolReview, reported
 		s, err := r.q.ServerForReview(ctx, *row.ServerID)
 		if err != nil {
 			return fmt.Errorf("reading the tool's server: %w", err)
+		}
+		if s.MergedInto != nil {
+			return mergedEntry("tool's server")
 		}
 		if s.Status != "approved" {
 			return refuse(Conflict, "%s: a tool of an MCP server is approved only once its server is", at)
