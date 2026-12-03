@@ -2,8 +2,8 @@
 
 | | |
 | --- | --- |
-| **Status** | Version 0.1.5, with [threat model v0.1.10](threat-model.md) |
-| **Date** | 2026-09-30; updated 2026-10-19 (RFC-0002: MCP servers, tools and models), 2026-10-21 (plan P1-17: settings), 2026-10-22 (the review of RFC-0001: ST-35, ST-38, ST-40, ST-49, ST-51 and ST-86), 2026-10-23 (the review of RFC-0002: ST-77, ST-79 and ST-82), 2026-10-27 (evidence bundles, plan P1-02: ST-87; the erasure of a person, plan P1-03: ST-88), 2026-11-04 (SCIM and sign-in share one principal, plan P1-03: ST-21 and ST-88; the ingestion of module events, plan P1-02: ST-10), 2026-11-10 (sessions and CLI tokens after a change of the sign-in configuration, and emergency revocation, plan P1-03: ST-14, ST-20 and ST-89), 2026-12-01 (the review of the inventory's export, plan P1-04: ST-24), 2026-12-02 (the inbox, plan P1-04: ST-90) and 2026-12-03 (the bulk import, plan P1-04: ST-91) |
+| **Status** | Version 0.1.5, with [threat model v0.1.11](threat-model.md) |
+| **Date** | 2026-09-30; updated 2026-10-19 (RFC-0002: MCP servers, tools and models), 2026-10-21 (plan P1-17: settings), 2026-10-22 (the review of RFC-0001: ST-35, ST-38, ST-40, ST-49, ST-51 and ST-86), 2026-10-23 (the review of RFC-0002: ST-77, ST-79 and ST-82), 2026-10-27 (evidence bundles, plan P1-02: ST-87; the erasure of a person, plan P1-03: ST-88), 2026-11-04 (SCIM and sign-in share one principal, plan P1-03: ST-21 and ST-88; the ingestion of module events, plan P1-02: ST-10), 2026-11-10 (sessions and CLI tokens after a change of the sign-in configuration, and emergency revocation, plan P1-03: ST-14, ST-20 and ST-89), 2026-12-01 (the review of the inventory's export, plan P1-04: ST-24), 2026-12-02 (the inbox, plan P1-04: ST-90) and 2026-12-03 (the bulk import, plan P1-04: ST-91; the review's decisions on agent credentials, plan P1-05: ST-29) |
 | **Plan** | [P0-04](../plans/phase-0/P0-04-threat-model.md), step 8 |
 
 Each test turns an abuse case of the threat model into a check that fails if the control it covers is missing. Each has one owner plan: its acceptance criteria require the test to pass, and it runs in CI from then on. Plan [P1-13](../plans/phase-1/P1-13-security-hardening-and-release.md) runs the whole catalog before the first release.
@@ -69,7 +69,7 @@ An automated test names its entry in the comment above it, as `// Security test 
 | ST-26 | Algorithm confusion is refused, for assertions and for issued tokens: `none`, HMAC keyed with the public key, an algorithm that does not match the registered key | T-21 | integration |
 | ST-27 | Tokens are issued only for configured resources; the module API refuses tokens for any other audience | T-22 | integration |
 | ST-28 | Halted, suspended and retired agents get no token for any audience but the module API; halted and suspended agents still get module API tokens; retired agents get none | T-24, T-25, DC-1 | integration |
-| ST-29 | The token endpoint is rate-limited per client | T-26 | integration |
+| ST-29 | The token endpoint is rate-limited per address before authentication and per client after it, and a flood beyond its cap on the database answers 503 with `Retry-After` while a halt still commits | T-26 | integration |
 | ST-30 | Fuzzing of the client assertion parser | T-21 | fuzz |
 
 ## P1-06: Policy model and distribution
