@@ -330,11 +330,19 @@ func (inv *Inventory) read(ctx context.Context, id uuid.UUID) (*Agent, error) {
 // takes a new governance state version. A harness declared on a validated
 // agent makes it ready when it has an active agent-specific policy (T7).
 func (inv *Inventory) Edit(ctx context.Context, caller auth.Principal, id uuid.UUID, version int64, ch AgentChanges) (*Agent, error) {
+	if err := inv.edit(ctx, caller, id, version, ch); err != nil {
+		return nil, err
+	}
+	return inv.read(ctx, id)
+}
+
+// edit makes the change of Edit, in a transaction of its own.
+func (inv *Inventory) edit(ctx context.Context, caller auth.Principal, id uuid.UUID, version int64, ch AgentChanges) error {
 	callerID, err := uuid.Parse(caller.ID)
 	if err != nil {
-		return nil, fmt.Errorf("the caller's ID %q: %w", caller.ID, err)
+		return fmt.Errorf("the caller's ID %q: %w", caller.ID, err)
 	}
-	err = inv.db.InTx(ctx, func(ctx context.Context, tx *db.Tx) error {
+	return inv.db.InTx(ctx, func(ctx context.Context, tx *db.Tx) error {
 		q := inventorydb.New(tx)
 		before, err := inv.load(ctx, q, id)
 		if err != nil {
@@ -362,25 +370,9 @@ func (inv *Inventory) Edit(ctx context.Context, caller auth.Principal, id uuid.U
 		if before.Version != version {
 			return refuse(Stale, "the agent changed since you read it: read it again, then retry")
 		}
-		if before.LifecycleState == "retired" || before.LifecycleState == "rejected" {
-			return refuse(Conflict, "a %s agent no longer changes", before.LifecycleState)
-		}
-		after := ch.applyTo(before)
-		if err := after.validate(); err != nil {
+		after, err := checkEdit(ctx, q, before, ch)
+		if err != nil {
 			return err
-		}
-		if after.UseCaseID != before.UseCaseID {
-			if before.LifecycleState != "draft" {
-				return refuse(Conflict, "an agent's use case changes only while the agent is a draft")
-			}
-			if err := checkUseCase(ctx, q, after.UseCaseID); err != nil {
-				return err
-			}
-		}
-		if ch.DataCategories != nil {
-			if err := checkCategories(ctx, q, after.DataCategories); err != nil {
-				return err
-			}
 		}
 		cs := compare(before, after)
 		if len(cs.names) == 0 {
@@ -439,10 +431,35 @@ func (inv *Inventory) Edit(ctx context.Context, caller auth.Principal, id uuid.U
 		}
 		return nil
 	})
-	if err != nil {
+}
+
+// checkEdit makes the checks of an edit that follow those of its caller and
+// of its version, and returns the agent as the edit leaves it: a retired or
+// rejected agent no longer changes, the agent must still hold what INV-01
+// requires, its use case changes only while it is a draft and never to a
+// rejected one, and its data categories are those of the setting.
+func checkEdit(ctx context.Context, q *inventorydb.Queries, before *Agent, ch AgentChanges) (*Agent, error) {
+	if err := stillChanges(before); err != nil {
 		return nil, err
 	}
-	return inv.read(ctx, id)
+	after := ch.applyTo(before)
+	if err := after.validate(); err != nil {
+		return nil, err
+	}
+	if after.UseCaseID != before.UseCaseID {
+		if before.LifecycleState != "draft" {
+			return nil, refuse(Conflict, "an agent's use case changes only while the agent is a draft")
+		}
+		if err := checkUseCase(ctx, q, after.UseCaseID); err != nil {
+			return nil, err
+		}
+	}
+	if ch.DataCategories != nil {
+		if err := checkCategories(ctx, q, after.DataCategories); err != nil {
+			return nil, err
+		}
+	}
+	return after, nil
 }
 
 // mayEdit refuses a change of the agent's metadata or of its delegates to a
