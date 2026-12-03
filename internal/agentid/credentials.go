@@ -303,7 +303,8 @@ func (c *Credentials) Rotate(ctx context.Context, caller auth.Principal, agentID
 	if err := takesNew(state); err != nil {
 		return nil, err
 	}
-	// The new credential takes the old one's environment.
+	// The new credential takes the old one's environment, which the
+	// transaction reads under the lock.
 	pub, expiry, err := c.newKey(key, expiresAt)
 	if err != nil {
 		return nil, err

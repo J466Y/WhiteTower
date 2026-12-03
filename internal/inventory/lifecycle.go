@@ -572,8 +572,8 @@ type Credentials interface {
 	// The transition calls it once it holds the agent's row, its governance
 	// state and its use case, and before it takes its version: it takes the
 	// agent's credential lock, which only credential writers share, so it
-	// waits at most for one short credential writer, and for nothing while
-	// the transition holds the version counter.
+	// waits only for the agent's short credential writers ahead of it, and
+	// never while the transition holds the version counter.
 	Retire(ctx context.Context, tx *db.Tx, agentID, by uuid.UUID, at time.Time) error
 }
 
