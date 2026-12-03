@@ -735,6 +735,100 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agents/{id}/credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List an agent's credentials
+         * @description Lists the agent's credentials, the public keys it authenticates with
+         *     at the token endpoint (AID-02), newest first, revoked ones included.
+         *     Only whoever manages the agent's credentials lists them: its owners,
+         *     and operators (`agent.credentials.manage`). A service account lists
+         *     none.
+         */
+        get: operations["listAgentCredentials"];
+        put?: never;
+        /**
+         * Register a credential of an agent
+         * @description Registers a public key as a credential of the agent, with the
+         *     environment of the tokens it may obtain and an optional expiry
+         *     (AID-02, AID-04). The key is given once, as a JWK or as a PEM
+         *     `PUBLIC KEY`: an ES256 key on P-256, or an EdDSA key on Ed25519.
+         *     White Tower never holds an agent's private key, so a private key,
+         *     in either form, is refused (`bad_request`), and so is any other kind
+         *     of key; the refusal names the kind of key given, and never repeats
+         *     it. The credential is named by the key's RFC 7638 JWK thumbprint,
+         *     which is the `kid` of the assertions it signs, and the agent's ID is
+         *     its client ID. Only a validated, ready, active or suspended agent
+         *     takes a new credential, with at most 10 active at once, and a key
+         *     registered already, to this agent or another, is refused
+         *     (`conflict`). The agent's owners and operators register credentials
+         *     (`agent.credentials.manage`); a service account never does.
+         */
+        post: operations["registerAgentCredential"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agents/{id}/credentials/{thumbprint}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke a credential of an agent
+         * @description Revokes the credential at once and for good (AID-05): the token
+         *     endpoint issues it no more tokens. Tokens issued before stay valid
+         *     until they expire (AID-03). The agent's owners and operators revoke
+         *     credentials, and so does a service account with the operator role,
+         *     since a revocation only restricts. A credential revoked already is
+         *     refused (`conflict`). Retiring the agent revokes every credential it
+         *     has.
+         */
+        post: operations["revokeAgentCredential"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agents/{id}/credentials/{thumbprint}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate a credential of an agent
+         * @description Registers a new public key in place of the credential, and revokes
+         *     the credential, in one change that the audit log links (AID-05). The
+         *     new credential keeps the old one's environment; its key and its
+         *     expiry are given as for a registration, under the same rules. The
+         *     old credential stops at once, so for a rotation without downtime,
+         *     register the new key first, deploy it, then revoke the old one. The
+         *     agent's owners and operators rotate credentials; a service account
+         *     never does.
+         */
+        post: operations["rotateAgentCredential"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/use-cases": {
         parameters: {
             query?: never;
@@ -2246,6 +2340,89 @@ export interface components {
             instances: components["schemas"]["Instance"][];
             nextCursor?: string | null;
         };
+        /**
+         * @description The environment of the tokens a credential may obtain: a production
+         *     credential only for an active agent, a non-production one from
+         *     `validated` on (AID-04).
+         * @enum {string}
+         */
+        CredentialEnvironment: "production" | "non_production";
+        /**
+         * @description A public key that the agent authenticates with at the token
+         *     endpoint, named by its RFC 7638 JWK thumbprint, the `kid` of the
+         *     assertions it signs. An expired credential stays active until it is
+         *     revoked, but obtains no token.
+         */
+        Credential: {
+            thumbprint: string;
+            /**
+             * @description The algorithm of the assertions the key signs.
+             * @enum {string}
+             */
+            algorithm: "ES256" | "EdDSA";
+            environment: components["schemas"]["CredentialEnvironment"];
+            /** @enum {string} */
+            status: "active" | "revoked";
+            /** @description The public key, as a JWK with the members that its thumbprint hashes. */
+            publicJwk: {
+                [key: string]: string;
+            };
+            /** Format: date-time */
+            createdAt: string;
+            createdBy: components["schemas"]["Actor"];
+            /** Format: date-time */
+            expiresAt?: string;
+            /** Format: date-time */
+            revokedAt?: string;
+            revokedBy?: components["schemas"]["Actor"];
+            /**
+             * @description Why it was revoked, by whoever revokedBy names; a retirement is the agent's (T14).
+             * @enum {string}
+             */
+            revocationReason?: "revoked" | "rotated" | "agent_retired";
+            /**
+             * Format: date-time
+             * @description When it last obtained a token, within an hour.
+             */
+            lastUsedAt?: string;
+        };
+        CredentialList: {
+            credentials: components["schemas"]["Credential"][];
+            nextCursor?: string | null;
+        };
+        /** @description A public key, given once, as a JWK or as a PEM text, with the environment of its tokens. */
+        RegisterCredentialRequest: {
+            jwk?: components["schemas"]["CredentialJwk"];
+            pem?: components["schemas"]["CredentialPem"];
+            environment: components["schemas"]["CredentialEnvironment"];
+            /**
+             * Format: date-time
+             * @description When the credential expires, after now; none when absent.
+             */
+            expiresAt?: string;
+        };
+        /** @description The new public key, given once, as a JWK or as a PEM text. */
+        RotateCredentialRequest: {
+            jwk?: components["schemas"]["CredentialJwk"];
+            pem?: components["schemas"]["CredentialPem"];
+            /**
+             * Format: date-time
+             * @description When the new credential expires, after now; none when absent.
+             */
+            expiresAt?: string;
+        };
+        /**
+         * @description A public key as a JWK (RFC 7517): `kty` `EC` with `crv` `P-256`,
+         *     `x` and `y`, or `kty` `OKP` with `crv` `Ed25519` and `x`. It may
+         *     also carry `alg` (`ES256` or `EdDSA`), `use` (`sig`), `key_ops`
+         *     (`["verify"]`) and `kid`, which must then be its thumbprint, and
+         *     nothing else.
+         */
+        CredentialJwk: {
+            [key: string]: unknown;
+        };
+        /** @description A public key as a PEM `PUBLIC KEY` block (a SubjectPublicKeyInfo), and nothing else. */
+        CredentialPem: string;
         /** @description A principal's assignment as an agent's primary owner or delegate; an ended one records who ended it, and why. */
         OwnerAssignment: {
             /** Format: uuid */
@@ -3113,6 +3290,8 @@ export interface components {
         TransferId: string;
         /** @description The delegate's principal ID. */
         DelegateId: string;
+        /** @description The credential's RFC 7638 JWK thumbprint, with SHA-256, in base64url without padding. */
+        CredentialThumbprint: string;
         /** @description Where the page starts, as the previous page returned it in `nextCursor`. */
         Cursor: string;
         /** @description The page size. */
@@ -4047,6 +4226,119 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReviewList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listAgentCredentials: {
+        parameters: {
+            query?: {
+                /** @description Where the page starts, as the previous page returned it in `nextCursor`. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description The page size. */
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path: {
+                /** @description The agent's ID. */
+                id: components["parameters"]["AgentId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the agent's credentials. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CredentialList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    registerAgentCredential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The agent's ID. */
+                id: components["parameters"]["AgentId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegisterCredentialRequest"];
+            };
+        };
+        responses: {
+            /** @description The credential. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Credential"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    revokeAgentCredential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The agent's ID. */
+                id: components["parameters"]["AgentId"];
+                /** @description The credential's RFC 7638 JWK thumbprint, with SHA-256, in base64url without padding. */
+                thumbprint: components["parameters"]["CredentialThumbprint"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The revoked credential. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Credential"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    rotateAgentCredential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The agent's ID. */
+                id: components["parameters"]["AgentId"];
+                /** @description The credential's RFC 7638 JWK thumbprint, with SHA-256, in base64url without padding. */
+                thumbprint: components["parameters"]["CredentialThumbprint"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RotateCredentialRequest"];
+            };
+        };
+        responses: {
+            /** @description The new credential. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Credential"];
                 };
             };
             default: components["responses"]["Problem"];

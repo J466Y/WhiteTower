@@ -132,6 +132,20 @@
     "outcome": "",
     "reason": ""
   },
+  "whitetower.credential.registered.v1": {
+    "action": "credential.registered",
+    "actor_id": "0192f1c2-7a3b-7c4d-8e5f-0000000000a1",
+    "actor_type": "human",
+    "outcome": "",
+    "reason": ""
+  },
+  "whitetower.credential.revoked.v1": {
+    "action": "credential.revoked",
+    "actor_id": "0192f1c2-7a3b-7c4d-8e5f-0000000000a1",
+    "actor_type": "human",
+    "outcome": "",
+    "reason": "rotated"
+  },
   "whitetower.decision.made.v1": {
     "action": "tool.invoke",
     "actor_id": "0192f1c2-7a3b-7c4d-8e5f-000000000001",

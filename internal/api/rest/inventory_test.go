@@ -759,8 +759,8 @@ func TestInstancesAndCoverageThroughTheAPI(t *testing.T) {
 	// A credential of the agent's own, used within the period, gives it C1.
 	set(`INSERT INTO whitetower.machine_credentials (id, agent_id, key_id, public_jwk, algorithm, thumbprint, environment,
 		  created_by, last_used_at)
-		VALUES ($1, $2, 'key-1', '{"kty": "OKP"}', 'EdDSA', 'thumbprint-1', 'production', $3, $4)`,
-		uuid.New(), agent.Id, uuid.MustParse(olivia), now.Add(-time.Hour))
+		VALUES ($1, $2, $5, '{"kty": "OKP", "crv": "Ed25519", "x": "unchecked"}', 'EdDSA', $5, 'production', $3, $4)`,
+		uuid.New(), agent.Id, uuid.MustParse(olivia), now.Add(-time.Hour), strings.Repeat("A", 43))
 	if res = send(http.MethodGet, "/agents/"+agent.Id.String(), olivia, "", nil); res.status != http.StatusOK ||
 		json.Unmarshal(res.body, &agent) != nil || agent.Coverage != gen.C1 {
 		t.Errorf("getAgent: %d %s", res.status, res.body)

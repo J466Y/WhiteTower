@@ -52,7 +52,12 @@ func (az *Authorizer) registerDefaults() {
 	az.operations["getAuditCheckpoints"] = PermissionAuditVerify
 	az.operations["getAuditKeys"] = PermissionAuditVerify
 	az.operations["exportAudit"] = PermissionAuditExport
-	az.operations["manageCredentials"] = PermissionAgentCredentialsManage
+	// The credentials of agents (plan P1-05). The credentials service checks
+	// the scope of the grant against the agent, as the inventory does.
+	az.operations["listAgentCredentials"] = PermissionAgentCredentialsManage
+	az.operations["registerAgentCredential"] = PermissionAgentCredentialsManage
+	az.operations["revokeAgentCredential"] = PermissionAgentCredentialsManage
+	az.operations["rotateAgentCredential"] = PermissionAgentCredentialsManage
 	az.operations["haltAgent"] = PermissionHaltAgentIssue
 	az.operations["haltFleet"] = PermissionHaltFleetIssue
 	az.operations["requestHaltRelease"] = PermissionHaltReleaseRequest

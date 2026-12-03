@@ -40,6 +40,10 @@ tags:
     description: Agents, their owners and use cases, their lifecycle and their periodic reviews.
   - name: inbox
     description: The work that waits for the caller.
+  - name: credentials
+    description: |
+      The public keys that agents authenticate with at the core's token
+      endpoint (AID-02, AID-05). White Tower never holds their private keys.
   - name: catalog
     description: |
       MCP servers, tools and models, their review and blocks, and each
@@ -1007,6 +1011,123 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ReviewList"
+        default:
+          $ref: "#/components/responses/Problem"
+  /agents/{id}/credentials:
+    get:
+      operationId: listAgentCredentials
+      summary: List an agent's credentials
+      description: |
+        Lists the agent's credentials, the public keys it authenticates with
+        at the token endpoint (AID-02), newest first, revoked ones included.
+        Only whoever manages the agent's credentials lists them: its owners,
+        and operators (`agent.credentials.manage`). A service account lists
+        none.
+      tags: [credentials]
+      parameters:
+        - $ref: "#/components/parameters/AgentId"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: A page of the agent's credentials.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CredentialList"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      operationId: registerAgentCredential
+      summary: Register a credential of an agent
+      description: |
+        Registers a public key as a credential of the agent, with the
+        environment of the tokens it may obtain and an optional expiry
+        (AID-02, AID-04). The key is given once, as a JWK or as a PEM
+        `PUBLIC KEY`: an ES256 key on P-256, or an EdDSA key on Ed25519.
+        White Tower never holds an agent's private key, so a private key,
+        in either form, is refused (`bad_request`), and so is any other kind
+        of key; the refusal names the kind of key given, and never repeats
+        it. The credential is named by the key's RFC 7638 JWK thumbprint,
+        which is the `kid` of the assertions it signs, and the agent's ID is
+        its client ID. Only a validated, ready, active or suspended agent
+        takes a new credential, with at most 10 active at once, and a key
+        registered already, to this agent or another, is refused
+        (`conflict`). The agent's owners and operators register credentials
+        (`agent.credentials.manage`); a service account never does.
+      tags: [credentials]
+      parameters:
+        - $ref: "#/components/parameters/AgentId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterCredentialRequest"
+      responses:
+        "201":
+          description: The credential.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Credential"
+        default:
+          $ref: "#/components/responses/Problem"
+  /agents/{id}/credentials/{thumbprint}/revoke:
+    post:
+      operationId: revokeAgentCredential
+      summary: Revoke a credential of an agent
+      description: |
+        Revokes the credential at once and for good (AID-05): the token
+        endpoint issues it no more tokens. Tokens issued before stay valid
+        until they expire (AID-03). The agent's owners and operators revoke
+        credentials, and so does a service account with the operator role,
+        since a revocation only restricts. A credential revoked already is
+        refused (`conflict`). Retiring the agent revokes every credential it
+        has.
+      tags: [credentials]
+      parameters:
+        - $ref: "#/components/parameters/AgentId"
+        - $ref: "#/components/parameters/CredentialThumbprint"
+      responses:
+        "200":
+          description: The revoked credential.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Credential"
+        default:
+          $ref: "#/components/responses/Problem"
+  /agents/{id}/credentials/{thumbprint}/rotate:
+    post:
+      operationId: rotateAgentCredential
+      summary: Rotate a credential of an agent
+      description: |
+        Registers a new public key in place of the credential, and revokes
+        the credential, in one change that the audit log links (AID-05). The
+        new credential keeps the old one's environment; its key and its
+        expiry are given as for a registration, under the same rules. The
+        old credential stops at once, so for a rotation without downtime,
+        register the new key first, deploy it, then revoke the old one. The
+        agent's owners and operators rotate credentials; a service account
+        never does.
+      tags: [credentials]
+      parameters:
+        - $ref: "#/components/parameters/AgentId"
+        - $ref: "#/components/parameters/CredentialThumbprint"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RotateCredentialRequest"
+      responses:
+        "201":
+          description: The new credential.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Credential"
         default:
           $ref: "#/components/responses/Problem"
   /use-cases:
@@ -2339,6 +2460,14 @@ components:
       schema:
         type: string
         format: uuid
+    CredentialThumbprint:
+      name: thumbprint
+      in: path
+      required: true
+      description: The credential's RFC 7638 JWK thumbprint, with SHA-256, in base64url without padding.
+      schema:
+        type: string
+        pattern: "^[A-Za-z0-9_-]{43}$"
     Cursor:
       name: cursor
       in: query
@@ -3460,6 +3589,116 @@ components:
         nextCursor:
           type: string
           nullable: true
+    CredentialEnvironment:
+      type: string
+      description: |
+        The environment of the tokens a credential may obtain: a production
+        credential only for an active agent, a non-production one from
+        `validated` on (AID-04).
+      enum: [production, non_production]
+    Credential:
+      type: object
+      additionalProperties: false
+      description: |
+        A public key that the agent authenticates with at the token
+        endpoint, named by its RFC 7638 JWK thumbprint, the `kid` of the
+        assertions it signs. An expired credential stays active until it is
+        revoked, but obtains no token.
+      required: [thumbprint, algorithm, environment, status, publicJwk, createdAt, createdBy]
+      properties:
+        thumbprint:
+          type: string
+          pattern: "^[A-Za-z0-9_-]{43}$"
+        algorithm:
+          type: string
+          description: The algorithm of the assertions the key signs.
+          enum: [ES256, EdDSA]
+        environment:
+          $ref: "#/components/schemas/CredentialEnvironment"
+        status:
+          type: string
+          enum: [active, revoked]
+        publicJwk:
+          type: object
+          description: The public key, as a JWK with the members that its thumbprint hashes.
+          additionalProperties:
+            type: string
+        createdAt:
+          type: string
+          format: date-time
+        createdBy:
+          $ref: "#/components/schemas/Actor"
+        expiresAt:
+          type: string
+          format: date-time
+        revokedAt:
+          type: string
+          format: date-time
+        revokedBy:
+          $ref: "#/components/schemas/Actor"
+        revocationReason:
+          type: string
+          description: Why it was revoked, by whoever revokedBy names; a retirement is the agent's (T14).
+          enum: [revoked, rotated, agent_retired]
+        lastUsedAt:
+          type: string
+          format: date-time
+          description: When it last obtained a token, within an hour.
+    CredentialList:
+      type: object
+      additionalProperties: false
+      required: [credentials]
+      properties:
+        credentials:
+          type: array
+          items:
+            $ref: "#/components/schemas/Credential"
+        nextCursor:
+          type: string
+          nullable: true
+    RegisterCredentialRequest:
+      type: object
+      additionalProperties: false
+      description: A public key, given once, as a JWK or as a PEM text, with the environment of its tokens.
+      required: [environment]
+      properties:
+        jwk:
+          $ref: "#/components/schemas/CredentialJwk"
+        pem:
+          $ref: "#/components/schemas/CredentialPem"
+        environment:
+          $ref: "#/components/schemas/CredentialEnvironment"
+        expiresAt:
+          type: string
+          format: date-time
+          description: When the credential expires, after now; none when absent.
+    RotateCredentialRequest:
+      type: object
+      additionalProperties: false
+      description: The new public key, given once, as a JWK or as a PEM text.
+      properties:
+        jwk:
+          $ref: "#/components/schemas/CredentialJwk"
+        pem:
+          $ref: "#/components/schemas/CredentialPem"
+        expiresAt:
+          type: string
+          format: date-time
+          description: When the new credential expires, after now; none when absent.
+    CredentialJwk:
+      type: object
+      description: |
+        A public key as a JWK (RFC 7517): `kty` `EC` with `crv` `P-256`,
+        `x` and `y`, or `kty` `OKP` with `crv` `Ed25519` and `x`. It may
+        also carry `alg` (`ES256` or `EdDSA`), `use` (`sig`), `key_ops`
+        (`["verify"]`) and `kid`, which must then be its thumbprint, and
+        nothing else.
+      additionalProperties: true
+      maxProperties: 16
+    CredentialPem:
+      type: string
+      description: A public key as a PEM `PUBLIC KEY` block (a SubjectPublicKeyInfo), and nothing else.
+      maxLength: 4096
     OwnerAssignment:
       type: object
       additionalProperties: false

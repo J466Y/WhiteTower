@@ -306,6 +306,81 @@ func (e CoverageLevel) Valid() bool {
 	}
 }
 
+// Defines values for CredentialAlgorithm.
+const (
+	ES256 CredentialAlgorithm = "ES256"
+	EdDSA CredentialAlgorithm = "EdDSA"
+)
+
+// Valid indicates whether the value is a known member of the CredentialAlgorithm enum.
+func (e CredentialAlgorithm) Valid() bool {
+	switch e {
+	case ES256:
+		return true
+	case EdDSA:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CredentialRevocationReason.
+const (
+	CredentialRevocationReasonAgentRetired CredentialRevocationReason = "agent_retired"
+	CredentialRevocationReasonRevoked      CredentialRevocationReason = "revoked"
+	CredentialRevocationReasonRotated      CredentialRevocationReason = "rotated"
+)
+
+// Valid indicates whether the value is a known member of the CredentialRevocationReason enum.
+func (e CredentialRevocationReason) Valid() bool {
+	switch e {
+	case CredentialRevocationReasonAgentRetired:
+		return true
+	case CredentialRevocationReasonRevoked:
+		return true
+	case CredentialRevocationReasonRotated:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CredentialStatus.
+const (
+	CredentialStatusActive  CredentialStatus = "active"
+	CredentialStatusRevoked CredentialStatus = "revoked"
+)
+
+// Valid indicates whether the value is a known member of the CredentialStatus enum.
+func (e CredentialStatus) Valid() bool {
+	switch e {
+	case CredentialStatusActive:
+		return true
+	case CredentialStatusRevoked:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CredentialEnvironment.
+const (
+	NonProduction CredentialEnvironment = "non_production"
+	Production    CredentialEnvironment = "production"
+)
+
+// Valid indicates whether the value is a known member of the CredentialEnvironment enum.
+func (e CredentialEnvironment) Valid() bool {
+	switch e {
+	case NonProduction:
+		return true
+	case Production:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DeclaredServerTransport.
 const (
 	DeclaredServerTransportHttp  DeclaredServerTransport = "http"
@@ -1627,6 +1702,70 @@ type CreatedToken struct {
 	TokenPrefix string `json:"tokenPrefix"`
 }
 
+// Credential A public key that the agent authenticates with at the token
+// endpoint, named by its RFC 7638 JWK thumbprint, the `kid` of the
+// assertions it signs. An expired credential stays active until it is
+// revoked, but obtains no token.
+type Credential struct {
+	// Algorithm The algorithm of the assertions the key signs.
+	Algorithm CredentialAlgorithm `json:"algorithm"`
+	CreatedAt time.Time           `json:"createdAt"`
+
+	// CreatedBy Who made a change, by pseudonymous principal ID. The system is White Tower itself.
+	CreatedBy Actor `json:"createdBy"`
+
+	// Environment The environment of the tokens a credential may obtain: a production
+	// credential only for an active agent, a non-production one from
+	// `validated` on (AID-04).
+	Environment CredentialEnvironment `json:"environment"`
+	ExpiresAt   *time.Time            `json:"expiresAt,omitempty"`
+
+	// LastUsedAt When it last obtained a token, within an hour.
+	LastUsedAt *time.Time `json:"lastUsedAt,omitempty"`
+
+	// PublicJwk The public key, as a JWK with the members that its thumbprint hashes.
+	PublicJwk map[string]string `json:"publicJwk"`
+
+	// RevocationReason Why it was revoked, by whoever revokedBy names; a retirement is the agent's (T14).
+	RevocationReason *CredentialRevocationReason `json:"revocationReason,omitempty"`
+	RevokedAt        *time.Time                  `json:"revokedAt,omitempty"`
+
+	// RevokedBy Who made a change, by pseudonymous principal ID. The system is White Tower itself.
+	RevokedBy  *Actor           `json:"revokedBy,omitempty"`
+	Status     CredentialStatus `json:"status"`
+	Thumbprint string           `json:"thumbprint"`
+}
+
+// CredentialAlgorithm The algorithm of the assertions the key signs.
+type CredentialAlgorithm string
+
+// CredentialRevocationReason Why it was revoked, by whoever revokedBy names; a retirement is the agent's (T14).
+type CredentialRevocationReason string
+
+// CredentialStatus defines model for Credential.Status.
+type CredentialStatus string
+
+// CredentialEnvironment The environment of the tokens a credential may obtain: a production
+// credential only for an active agent, a non-production one from
+// `validated` on (AID-04).
+type CredentialEnvironment string
+
+// CredentialJwk A public key as a JWK (RFC 7517): `kty` `EC` with `crv` `P-256`,
+// `x` and `y`, or `kty` `OKP` with `crv` `Ed25519` and `x`. It may
+// also carry `alg` (`ES256` or `EdDSA`), `use` (`sig`), `key_ops`
+// (`["verify"]`) and `kid`, which must then be its thumbprint, and
+// nothing else.
+type CredentialJwk map[string]interface{}
+
+// CredentialList defines model for CredentialList.
+type CredentialList struct {
+	Credentials []Credential `json:"credentials"`
+	NextCursor  *string      `json:"nextCursor,omitempty"`
+}
+
+// CredentialPem A public key as a PEM `PUBLIC KEY` block (a SubjectPublicKeyInfo), and nothing else.
+type CredentialPem = string
+
 // DataCategoryList defines model for DataCategoryList.
 type DataCategoryList struct {
 	DataCategories []string `json:"dataCategories"`
@@ -2099,6 +2238,27 @@ type ReassignOwnerRequest struct {
 	Reason      string             `json:"reason"`
 }
 
+// RegisterCredentialRequest A public key, given once, as a JWK or as a PEM text, with the environment of its tokens.
+type RegisterCredentialRequest struct {
+	// Environment The environment of the tokens a credential may obtain: a production
+	// credential only for an active agent, a non-production one from
+	// `validated` on (AID-04).
+	Environment CredentialEnvironment `json:"environment"`
+
+	// ExpiresAt When the credential expires, after now; none when absent.
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+
+	// Jwk A public key as a JWK (RFC 7517): `kty` `EC` with `crv` `P-256`,
+	// `x` and `y`, or `kty` `OKP` with `crv` `Ed25519` and `x`. It may
+	// also carry `alg` (`ES256` or `EdDSA`), `use` (`sig`), `key_ops`
+	// (`["verify"]`) and `kid`, which must then be its thumbprint, and
+	// nothing else.
+	Jwk *CredentialJwk `json:"jwk,omitempty"`
+
+	// Pem A public key as a PEM `PUBLIC KEY` block (a SubjectPublicKeyInfo), and nothing else.
+	Pem *CredentialPem `json:"pem,omitempty"`
+}
+
 // RequestAgentToolingRequest defines model for RequestAgentToolingRequest.
 type RequestAgentToolingRequest struct {
 	Entry  ToolingEntrySelector `json:"entry"`
@@ -2189,6 +2349,22 @@ type ReviewStatus string
 // whether its reviews need a sign-off, and the lease of its enforcement
 // points.
 type RiskTier string
+
+// RotateCredentialRequest The new public key, given once, as a JWK or as a PEM text.
+type RotateCredentialRequest struct {
+	// ExpiresAt When the new credential expires, after now; none when absent.
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+
+	// Jwk A public key as a JWK (RFC 7517): `kty` `EC` with `crv` `P-256`,
+	// `x` and `y`, or `kty` `OKP` with `crv` `Ed25519` and `x`. It may
+	// also carry `alg` (`ES256` or `EdDSA`), `use` (`sig`), `key_ops`
+	// (`["verify"]`) and `kid`, which must then be its thumbprint, and
+	// nothing else.
+	Jwk *CredentialJwk `json:"jwk,omitempty"`
+
+	// Pem A public key as a PEM `PUBLIC KEY` block (a SubjectPublicKeyInfo), and nothing else.
+	Pem *CredentialPem `json:"pem,omitempty"`
+}
 
 // RunState Whether the agent may act now, or a halt of the agent or of the fleet
 // stops it, whatever its lifecycle state (lifecycle, section 2).
@@ -2569,6 +2745,9 @@ type CatalogStatusFilter = []CatalogStatus
 // CatalogToolId defines model for CatalogToolId.
 type CatalogToolId = openapi_types.UUID
 
+// CredentialThumbprint defines model for CredentialThumbprint.
+type CredentialThumbprint = string
+
 // Cursor defines model for Cursor.
 type Cursor = string
 
@@ -2680,6 +2859,15 @@ type EditAgentParams struct {
 	// ETag that is no longer current with `precondition_failed` (threat
 	// model, T-08).
 	IfMatch *IfMatch `json:"If-Match,omitempty"`
+}
+
+// ListAgentCredentialsParams defines parameters for ListAgentCredentials.
+type ListAgentCredentialsParams struct {
+	// Cursor Where the page starts, as the previous page returned it in `nextCursor`.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Limit The page size.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
 // DeclareAgentToolingParams defines parameters for DeclareAgentTooling.
@@ -3048,6 +3236,12 @@ type ProposeAgentJSONRequestBody = ProposeAgentRequest
 // EditAgentJSONRequestBody defines body for EditAgent for application/json ContentType.
 type EditAgentJSONRequestBody = EditAgentRequest
 
+// RegisterAgentCredentialJSONRequestBody defines body for RegisterAgentCredential for application/json ContentType.
+type RegisterAgentCredentialJSONRequestBody = RegisterCredentialRequest
+
+// RotateAgentCredentialJSONRequestBody defines body for RotateAgentCredential for application/json ContentType.
+type RotateAgentCredentialJSONRequestBody = RotateCredentialRequest
+
 // DeclareAgentToolingJSONRequestBody defines body for DeclareAgentTooling for application/json ContentType.
 type DeclareAgentToolingJSONRequestBody = DeclareToolingRequest
 
@@ -3347,6 +3541,106 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /agents/{id}/actions (the `GetAgentActions` operationId).
 	GetAgentActions(ctx context.Context, id AgentId, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListAgentCredentials List an agent's credentials
+	//
+	// Lists the agent's credentials, the public keys it authenticates with
+	// at the token endpoint (AID-02), newest first, revoked ones included.
+	// Only whoever manages the agent's credentials lists them: its owners,
+	// and operators (`agent.credentials.manage`). A service account lists
+	// none.
+	//
+	// Corresponds with GET /agents/{id}/credentials (the `ListAgentCredentials` operationId).
+	ListAgentCredentials(ctx context.Context, id AgentId, params *ListAgentCredentialsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RegisterAgentCredentialWithBody Register a credential of an agent
+	//
+	// Registers a public key as a credential of the agent, with the
+	// environment of the tokens it may obtain and an optional expiry
+	// (AID-02, AID-04). The key is given once, as a JWK or as a PEM
+	// `PUBLIC KEY`: an ES256 key on P-256, or an EdDSA key on Ed25519.
+	// White Tower never holds an agent's private key, so a private key,
+	// in either form, is refused (`bad_request`), and so is any other kind
+	// of key; the refusal names the kind of key given, and never repeats
+	// it. The credential is named by the key's RFC 7638 JWK thumbprint,
+	// which is the `kid` of the assertions it signs, and the agent's ID is
+	// its client ID. Only a validated, ready, active or suspended agent
+	// takes a new credential, with at most 10 active at once, and a key
+	// registered already, to this agent or another, is refused
+	// (`conflict`). The agent's owners and operators register credentials
+	// (`agent.credentials.manage`); a service account never does.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /agents/{id}/credentials (the `RegisterAgentCredential` operationId).
+	RegisterAgentCredentialWithBody(ctx context.Context, id AgentId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RegisterAgentCredential Register a credential of an agent
+	//
+	// Registers a public key as a credential of the agent, with the
+	// environment of the tokens it may obtain and an optional expiry
+	// (AID-02, AID-04). The key is given once, as a JWK or as a PEM
+	// `PUBLIC KEY`: an ES256 key on P-256, or an EdDSA key on Ed25519.
+	// White Tower never holds an agent's private key, so a private key,
+	// in either form, is refused (`bad_request`), and so is any other kind
+	// of key; the refusal names the kind of key given, and never repeats
+	// it. The credential is named by the key's RFC 7638 JWK thumbprint,
+	// which is the `kid` of the assertions it signs, and the agent's ID is
+	// its client ID. Only a validated, ready, active or suspended agent
+	// takes a new credential, with at most 10 active at once, and a key
+	// registered already, to this agent or another, is refused
+	// (`conflict`). The agent's owners and operators register credentials
+	// (`agent.credentials.manage`); a service account never does.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /agents/{id}/credentials (the `RegisterAgentCredential` operationId).
+	RegisterAgentCredential(ctx context.Context, id AgentId, body RegisterAgentCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RevokeAgentCredential Revoke a credential of an agent
+	//
+	// Revokes the credential at once and for good (AID-05): the token
+	// endpoint issues it no more tokens. Tokens issued before stay valid
+	// until they expire (AID-03). The agent's owners and operators revoke
+	// credentials, and so does a service account with the operator role,
+	// since a revocation only restricts. A credential revoked already is
+	// refused (`conflict`). Retiring the agent revokes every credential it
+	// has.
+	//
+	// Corresponds with POST /agents/{id}/credentials/{thumbprint}/revoke (the `RevokeAgentCredential` operationId).
+	RevokeAgentCredential(ctx context.Context, id AgentId, thumbprint CredentialThumbprint, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RotateAgentCredentialWithBody Rotate a credential of an agent
+	//
+	// Registers a new public key in place of the credential, and revokes
+	// the credential, in one change that the audit log links (AID-05). The
+	// new credential keeps the old one's environment; its key and its
+	// expiry are given as for a registration, under the same rules. The
+	// old credential stops at once, so for a rotation without downtime,
+	// register the new key first, deploy it, then revoke the old one. The
+	// agent's owners and operators rotate credentials; a service account
+	// never does.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /agents/{id}/credentials/{thumbprint}/rotate (the `RotateAgentCredential` operationId).
+	RotateAgentCredentialWithBody(ctx context.Context, id AgentId, thumbprint CredentialThumbprint, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RotateAgentCredential Rotate a credential of an agent
+	//
+	// Registers a new public key in place of the credential, and revokes
+	// the credential, in one change that the audit log links (AID-05). The
+	// new credential keeps the old one's environment; its key and its
+	// expiry are given as for a registration, under the same rules. The
+	// old credential stops at once, so for a rotation without downtime,
+	// register the new key first, deploy it, then revoke the old one. The
+	// agent's owners and operators rotate credentials; a service account
+	// never does.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /agents/{id}/credentials/{thumbprint}/rotate (the `RotateAgentCredential` operationId).
+	RotateAgentCredential(ctx context.Context, id AgentId, thumbprint CredentialThumbprint, body RotateAgentCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetAgentDeclaredTooling Get an agent's declared tooling
 	//
@@ -4941,6 +5235,166 @@ func (c *Client) EditAgent(ctx context.Context, id AgentId, params *EditAgentPar
 // Corresponds with GET /agents/{id}/actions (the `GetAgentActions` operationId).
 func (c *Client) GetAgentActions(ctx context.Context, id AgentId, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetAgentActionsRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListAgentCredentials List an agent's credentials
+//
+// Lists the agent's credentials, the public keys it authenticates with
+// at the token endpoint (AID-02), newest first, revoked ones included.
+// Only whoever manages the agent's credentials lists them: its owners,
+// and operators (`agent.credentials.manage`). A service account lists
+// none.
+//
+// Corresponds with GET /agents/{id}/credentials (the `ListAgentCredentials` operationId).
+func (c *Client) ListAgentCredentials(ctx context.Context, id AgentId, params *ListAgentCredentialsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListAgentCredentialsRequest(c.Server, id, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RegisterAgentCredentialWithBody Register a credential of an agent
+//
+// Registers a public key as a credential of the agent, with the
+// environment of the tokens it may obtain and an optional expiry
+// (AID-02, AID-04). The key is given once, as a JWK or as a PEM
+// `PUBLIC KEY`: an ES256 key on P-256, or an EdDSA key on Ed25519.
+// White Tower never holds an agent's private key, so a private key,
+// in either form, is refused (`bad_request`), and so is any other kind
+// of key; the refusal names the kind of key given, and never repeats
+// it. The credential is named by the key's RFC 7638 JWK thumbprint,
+// which is the `kid` of the assertions it signs, and the agent's ID is
+// its client ID. Only a validated, ready, active or suspended agent
+// takes a new credential, with at most 10 active at once, and a key
+// registered already, to this agent or another, is refused
+// (`conflict`). The agent's owners and operators register credentials
+// (`agent.credentials.manage`); a service account never does.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /agents/{id}/credentials (the `RegisterAgentCredential` operationId).
+func (c *Client) RegisterAgentCredentialWithBody(ctx context.Context, id AgentId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRegisterAgentCredentialRequestWithBody(c.Server, id, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RegisterAgentCredential Register a credential of an agent
+//
+// Registers a public key as a credential of the agent, with the
+// environment of the tokens it may obtain and an optional expiry
+// (AID-02, AID-04). The key is given once, as a JWK or as a PEM
+// `PUBLIC KEY`: an ES256 key on P-256, or an EdDSA key on Ed25519.
+// White Tower never holds an agent's private key, so a private key,
+// in either form, is refused (`bad_request`), and so is any other kind
+// of key; the refusal names the kind of key given, and never repeats
+// it. The credential is named by the key's RFC 7638 JWK thumbprint,
+// which is the `kid` of the assertions it signs, and the agent's ID is
+// its client ID. Only a validated, ready, active or suspended agent
+// takes a new credential, with at most 10 active at once, and a key
+// registered already, to this agent or another, is refused
+// (`conflict`). The agent's owners and operators register credentials
+// (`agent.credentials.manage`); a service account never does.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /agents/{id}/credentials (the `RegisterAgentCredential` operationId).
+func (c *Client) RegisterAgentCredential(ctx context.Context, id AgentId, body RegisterAgentCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRegisterAgentCredentialRequest(c.Server, id, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RevokeAgentCredential Revoke a credential of an agent
+//
+// Revokes the credential at once and for good (AID-05): the token
+// endpoint issues it no more tokens. Tokens issued before stay valid
+// until they expire (AID-03). The agent's owners and operators revoke
+// credentials, and so does a service account with the operator role,
+// since a revocation only restricts. A credential revoked already is
+// refused (`conflict`). Retiring the agent revokes every credential it
+// has.
+//
+// Corresponds with POST /agents/{id}/credentials/{thumbprint}/revoke (the `RevokeAgentCredential` operationId).
+func (c *Client) RevokeAgentCredential(ctx context.Context, id AgentId, thumbprint CredentialThumbprint, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRevokeAgentCredentialRequest(c.Server, id, thumbprint)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RotateAgentCredentialWithBody Rotate a credential of an agent
+//
+// Registers a new public key in place of the credential, and revokes
+// the credential, in one change that the audit log links (AID-05). The
+// new credential keeps the old one's environment; its key and its
+// expiry are given as for a registration, under the same rules. The
+// old credential stops at once, so for a rotation without downtime,
+// register the new key first, deploy it, then revoke the old one. The
+// agent's owners and operators rotate credentials; a service account
+// never does.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /agents/{id}/credentials/{thumbprint}/rotate (the `RotateAgentCredential` operationId).
+func (c *Client) RotateAgentCredentialWithBody(ctx context.Context, id AgentId, thumbprint CredentialThumbprint, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRotateAgentCredentialRequestWithBody(c.Server, id, thumbprint, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RotateAgentCredential Rotate a credential of an agent
+//
+// Registers a new public key in place of the credential, and revokes
+// the credential, in one change that the audit log links (AID-05). The
+// new credential keeps the old one's environment; its key and its
+// expiry are given as for a registration, under the same rules. The
+// old credential stops at once, so for a rotation without downtime,
+// register the new key first, deploy it, then revoke the old one. The
+// agent's owners and operators rotate credentials; a service account
+// never does.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /agents/{id}/credentials/{thumbprint}/rotate (the `RotateAgentCredential` operationId).
+func (c *Client) RotateAgentCredential(ctx context.Context, id AgentId, thumbprint CredentialThumbprint, body RotateAgentCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRotateAgentCredentialRequest(c.Server, id, thumbprint, body)
 	if err != nil {
 		return nil, err
 	}
@@ -7761,6 +8215,221 @@ func NewGetAgentActionsRequest(server string, id AgentId) (*http.Request, error)
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewListAgentCredentialsRequest constructs an http.Request for the ListAgentCredentials method
+func NewListAgentCredentialsRequest(server string, id AgentId, params *ListAgentCredentialsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/agents/%s/credentials", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Cursor != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewRegisterAgentCredentialRequest calls the generic RegisterAgentCredential builder with application/json body
+func NewRegisterAgentCredentialRequest(server string, id AgentId, body RegisterAgentCredentialJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRegisterAgentCredentialRequestWithBody(server, id, "application/json", bodyReader)
+}
+
+// NewRegisterAgentCredentialRequestWithBody constructs an http.Request for the RegisterAgentCredential method, with any body, and a specified content type
+func NewRegisterAgentCredentialRequestWithBody(server string, id AgentId, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/agents/%s/credentials", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewRevokeAgentCredentialRequest constructs an http.Request for the RevokeAgentCredential method
+func NewRevokeAgentCredentialRequest(server string, id AgentId, thumbprint CredentialThumbprint) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "thumbprint", thumbprint, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/agents/%s/credentials/%s/revoke", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewRotateAgentCredentialRequest calls the generic RotateAgentCredential builder with application/json body
+func NewRotateAgentCredentialRequest(server string, id AgentId, thumbprint CredentialThumbprint, body RotateAgentCredentialJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRotateAgentCredentialRequestWithBody(server, id, thumbprint, "application/json", bodyReader)
+}
+
+// NewRotateAgentCredentialRequestWithBody constructs an http.Request for the RotateAgentCredential method, with any body, and a specified content type
+func NewRotateAgentCredentialRequestWithBody(server string, id AgentId, thumbprint CredentialThumbprint, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "thumbprint", thumbprint, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/agents/%s/credentials/%s/rotate", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -11692,6 +12361,110 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /agents/{id}/actions (the `GetAgentActions` operationId).
 	GetAgentActionsWithResponse(ctx context.Context, id AgentId, reqEditors ...RequestEditorFn) (*GetAgentActionsResponse, error)
 
+	// ListAgentCredentialsWithResponse List an agent's credentials
+	//
+	// Lists the agent's credentials, the public keys it authenticates with
+	// at the token endpoint (AID-02), newest first, revoked ones included.
+	// Only whoever manages the agent's credentials lists them: its owners,
+	// and operators (`agent.credentials.manage`). A service account lists
+	// none.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /agents/{id}/credentials (the `ListAgentCredentials` operationId).
+	ListAgentCredentialsWithResponse(ctx context.Context, id AgentId, params *ListAgentCredentialsParams, reqEditors ...RequestEditorFn) (*ListAgentCredentialsResponse, error)
+
+	// RegisterAgentCredentialWithBodyWithResponse Register a credential of an agent
+	//
+	// Registers a public key as a credential of the agent, with the
+	// environment of the tokens it may obtain and an optional expiry
+	// (AID-02, AID-04). The key is given once, as a JWK or as a PEM
+	// `PUBLIC KEY`: an ES256 key on P-256, or an EdDSA key on Ed25519.
+	// White Tower never holds an agent's private key, so a private key,
+	// in either form, is refused (`bad_request`), and so is any other kind
+	// of key; the refusal names the kind of key given, and never repeats
+	// it. The credential is named by the key's RFC 7638 JWK thumbprint,
+	// which is the `kid` of the assertions it signs, and the agent's ID is
+	// its client ID. Only a validated, ready, active or suspended agent
+	// takes a new credential, with at most 10 active at once, and a key
+	// registered already, to this agent or another, is refused
+	// (`conflict`). The agent's owners and operators register credentials
+	// (`agent.credentials.manage`); a service account never does.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /agents/{id}/credentials (the `RegisterAgentCredential` operationId).
+	RegisterAgentCredentialWithBodyWithResponse(ctx context.Context, id AgentId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RegisterAgentCredentialResponse, error)
+
+	// RegisterAgentCredentialWithResponse Register a credential of an agent
+	//
+	// Registers a public key as a credential of the agent, with the
+	// environment of the tokens it may obtain and an optional expiry
+	// (AID-02, AID-04). The key is given once, as a JWK or as a PEM
+	// `PUBLIC KEY`: an ES256 key on P-256, or an EdDSA key on Ed25519.
+	// White Tower never holds an agent's private key, so a private key,
+	// in either form, is refused (`bad_request`), and so is any other kind
+	// of key; the refusal names the kind of key given, and never repeats
+	// it. The credential is named by the key's RFC 7638 JWK thumbprint,
+	// which is the `kid` of the assertions it signs, and the agent's ID is
+	// its client ID. Only a validated, ready, active or suspended agent
+	// takes a new credential, with at most 10 active at once, and a key
+	// registered already, to this agent or another, is refused
+	// (`conflict`). The agent's owners and operators register credentials
+	// (`agent.credentials.manage`); a service account never does.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /agents/{id}/credentials (the `RegisterAgentCredential` operationId).
+	RegisterAgentCredentialWithResponse(ctx context.Context, id AgentId, body RegisterAgentCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*RegisterAgentCredentialResponse, error)
+
+	// RevokeAgentCredentialWithResponse Revoke a credential of an agent
+	//
+	// Revokes the credential at once and for good (AID-05): the token
+	// endpoint issues it no more tokens. Tokens issued before stay valid
+	// until they expire (AID-03). The agent's owners and operators revoke
+	// credentials, and so does a service account with the operator role,
+	// since a revocation only restricts. A credential revoked already is
+	// refused (`conflict`). Retiring the agent revokes every credential it
+	// has.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /agents/{id}/credentials/{thumbprint}/revoke (the `RevokeAgentCredential` operationId).
+	RevokeAgentCredentialWithResponse(ctx context.Context, id AgentId, thumbprint CredentialThumbprint, reqEditors ...RequestEditorFn) (*RevokeAgentCredentialResponse, error)
+
+	// RotateAgentCredentialWithBodyWithResponse Rotate a credential of an agent
+	//
+	// Registers a new public key in place of the credential, and revokes
+	// the credential, in one change that the audit log links (AID-05). The
+	// new credential keeps the old one's environment; its key and its
+	// expiry are given as for a registration, under the same rules. The
+	// old credential stops at once, so for a rotation without downtime,
+	// register the new key first, deploy it, then revoke the old one. The
+	// agent's owners and operators rotate credentials; a service account
+	// never does.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /agents/{id}/credentials/{thumbprint}/rotate (the `RotateAgentCredential` operationId).
+	RotateAgentCredentialWithBodyWithResponse(ctx context.Context, id AgentId, thumbprint CredentialThumbprint, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RotateAgentCredentialResponse, error)
+
+	// RotateAgentCredentialWithResponse Rotate a credential of an agent
+	//
+	// Registers a new public key in place of the credential, and revokes
+	// the credential, in one change that the audit log links (AID-05). The
+	// new credential keeps the old one's environment; its key and its
+	// expiry are given as for a registration, under the same rules. The
+	// old credential stops at once, so for a rotation without downtime,
+	// register the new key first, deploy it, then revoke the old one. The
+	// agent's owners and operators rotate credentials; a service account
+	// never does.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /agents/{id}/credentials/{thumbprint}/rotate (the `RotateAgentCredential` operationId).
+	RotateAgentCredentialWithResponse(ctx context.Context, id AgentId, thumbprint CredentialThumbprint, body RotateAgentCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*RotateAgentCredentialResponse, error)
+
 	// GetAgentDeclaredToolingWithResponse Get an agent's declared tooling
 	//
 	// Returns the tooling that people declared for the agent, with the ETag
@@ -13459,6 +14232,198 @@ func (r GetAgentActionsResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetAgentActionsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListAgentCredentialsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *CredentialList
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListAgentCredentialsResponse) GetJSON200() *CredentialList {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ListAgentCredentialsResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListAgentCredentialsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListAgentCredentialsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListAgentCredentialsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListAgentCredentialsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RegisterAgentCredentialResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *Credential
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r RegisterAgentCredentialResponse) GetJSON201() *Credential {
+	return r.JSON201
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r RegisterAgentCredentialResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RegisterAgentCredentialResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RegisterAgentCredentialResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RegisterAgentCredentialResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RegisterAgentCredentialResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RevokeAgentCredentialResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Credential
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RevokeAgentCredentialResponse) GetJSON200() *Credential {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r RevokeAgentCredentialResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RevokeAgentCredentialResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RevokeAgentCredentialResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RevokeAgentCredentialResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RevokeAgentCredentialResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RotateAgentCredentialResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *Credential
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r RotateAgentCredentialResponse) GetJSON201() *Credential {
+	return r.JSON201
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r RotateAgentCredentialResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RotateAgentCredentialResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RotateAgentCredentialResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RotateAgentCredentialResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RotateAgentCredentialResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -16957,6 +17922,146 @@ func (c *ClientWithResponses) GetAgentActionsWithResponse(ctx context.Context, i
 	return ParseGetAgentActionsResponse(rsp)
 }
 
+// ListAgentCredentialsWithResponse List an agent's credentials
+//
+// Lists the agent's credentials, the public keys it authenticates with
+// at the token endpoint (AID-02), newest first, revoked ones included.
+// Only whoever manages the agent's credentials lists them: its owners,
+// and operators (`agent.credentials.manage`). A service account lists
+// none.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /agents/{id}/credentials (the `ListAgentCredentials` operationId).
+func (c *ClientWithResponses) ListAgentCredentialsWithResponse(ctx context.Context, id AgentId, params *ListAgentCredentialsParams, reqEditors ...RequestEditorFn) (*ListAgentCredentialsResponse, error) {
+	rsp, err := c.ListAgentCredentials(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListAgentCredentialsResponse(rsp)
+}
+
+// RegisterAgentCredentialWithBodyWithResponse Register a credential of an agent
+//
+// Registers a public key as a credential of the agent, with the
+// environment of the tokens it may obtain and an optional expiry
+// (AID-02, AID-04). The key is given once, as a JWK or as a PEM
+// `PUBLIC KEY`: an ES256 key on P-256, or an EdDSA key on Ed25519.
+// White Tower never holds an agent's private key, so a private key,
+// in either form, is refused (`bad_request`), and so is any other kind
+// of key; the refusal names the kind of key given, and never repeats
+// it. The credential is named by the key's RFC 7638 JWK thumbprint,
+// which is the `kid` of the assertions it signs, and the agent's ID is
+// its client ID. Only a validated, ready, active or suspended agent
+// takes a new credential, with at most 10 active at once, and a key
+// registered already, to this agent or another, is refused
+// (`conflict`). The agent's owners and operators register credentials
+// (`agent.credentials.manage`); a service account never does.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /agents/{id}/credentials (the `RegisterAgentCredential` operationId).
+func (c *ClientWithResponses) RegisterAgentCredentialWithBodyWithResponse(ctx context.Context, id AgentId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RegisterAgentCredentialResponse, error) {
+	rsp, err := c.RegisterAgentCredentialWithBody(ctx, id, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRegisterAgentCredentialResponse(rsp)
+}
+
+// RegisterAgentCredentialWithResponse Register a credential of an agent
+//
+// Registers a public key as a credential of the agent, with the
+// environment of the tokens it may obtain and an optional expiry
+// (AID-02, AID-04). The key is given once, as a JWK or as a PEM
+// `PUBLIC KEY`: an ES256 key on P-256, or an EdDSA key on Ed25519.
+// White Tower never holds an agent's private key, so a private key,
+// in either form, is refused (`bad_request`), and so is any other kind
+// of key; the refusal names the kind of key given, and never repeats
+// it. The credential is named by the key's RFC 7638 JWK thumbprint,
+// which is the `kid` of the assertions it signs, and the agent's ID is
+// its client ID. Only a validated, ready, active or suspended agent
+// takes a new credential, with at most 10 active at once, and a key
+// registered already, to this agent or another, is refused
+// (`conflict`). The agent's owners and operators register credentials
+// (`agent.credentials.manage`); a service account never does.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /agents/{id}/credentials (the `RegisterAgentCredential` operationId).
+func (c *ClientWithResponses) RegisterAgentCredentialWithResponse(ctx context.Context, id AgentId, body RegisterAgentCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*RegisterAgentCredentialResponse, error) {
+	rsp, err := c.RegisterAgentCredential(ctx, id, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRegisterAgentCredentialResponse(rsp)
+}
+
+// RevokeAgentCredentialWithResponse Revoke a credential of an agent
+//
+// Revokes the credential at once and for good (AID-05): the token
+// endpoint issues it no more tokens. Tokens issued before stay valid
+// until they expire (AID-03). The agent's owners and operators revoke
+// credentials, and so does a service account with the operator role,
+// since a revocation only restricts. A credential revoked already is
+// refused (`conflict`). Retiring the agent revokes every credential it
+// has.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /agents/{id}/credentials/{thumbprint}/revoke (the `RevokeAgentCredential` operationId).
+func (c *ClientWithResponses) RevokeAgentCredentialWithResponse(ctx context.Context, id AgentId, thumbprint CredentialThumbprint, reqEditors ...RequestEditorFn) (*RevokeAgentCredentialResponse, error) {
+	rsp, err := c.RevokeAgentCredential(ctx, id, thumbprint, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRevokeAgentCredentialResponse(rsp)
+}
+
+// RotateAgentCredentialWithBodyWithResponse Rotate a credential of an agent
+//
+// Registers a new public key in place of the credential, and revokes
+// the credential, in one change that the audit log links (AID-05). The
+// new credential keeps the old one's environment; its key and its
+// expiry are given as for a registration, under the same rules. The
+// old credential stops at once, so for a rotation without downtime,
+// register the new key first, deploy it, then revoke the old one. The
+// agent's owners and operators rotate credentials; a service account
+// never does.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /agents/{id}/credentials/{thumbprint}/rotate (the `RotateAgentCredential` operationId).
+func (c *ClientWithResponses) RotateAgentCredentialWithBodyWithResponse(ctx context.Context, id AgentId, thumbprint CredentialThumbprint, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RotateAgentCredentialResponse, error) {
+	rsp, err := c.RotateAgentCredentialWithBody(ctx, id, thumbprint, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRotateAgentCredentialResponse(rsp)
+}
+
+// RotateAgentCredentialWithResponse Rotate a credential of an agent
+//
+// Registers a new public key in place of the credential, and revokes
+// the credential, in one change that the audit log links (AID-05). The
+// new credential keeps the old one's environment; its key and its
+// expiry are given as for a registration, under the same rules. The
+// old credential stops at once, so for a rotation without downtime,
+// register the new key first, deploy it, then revoke the old one. The
+// agent's owners and operators rotate credentials; a service account
+// never does.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /agents/{id}/credentials/{thumbprint}/rotate (the `RotateAgentCredential` operationId).
+func (c *ClientWithResponses) RotateAgentCredentialWithResponse(ctx context.Context, id AgentId, thumbprint CredentialThumbprint, body RotateAgentCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*RotateAgentCredentialResponse, error) {
+	rsp, err := c.RotateAgentCredential(ctx, id, thumbprint, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRotateAgentCredentialResponse(rsp)
+}
+
 // GetAgentDeclaredToolingWithResponse Get an agent's declared tooling
 //
 // Returns the tooling that people declared for the agent, with the ETag
@@ -19217,6 +20322,138 @@ func ParseGetAgentActionsResponse(rsp *http.Response) (*GetAgentActionsResponse,
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListAgentCredentialsResponse parses an HTTP response from a ListAgentCredentialsWithResponse call
+func ParseListAgentCredentialsResponse(rsp *http.Response) (*ListAgentCredentialsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListAgentCredentialsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest CredentialList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRegisterAgentCredentialResponse parses an HTTP response from a RegisterAgentCredentialWithResponse call
+func ParseRegisterAgentCredentialResponse(rsp *http.Response) (*RegisterAgentCredentialResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RegisterAgentCredentialResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest Credential
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRevokeAgentCredentialResponse parses an HTTP response from a RevokeAgentCredentialWithResponse call
+func ParseRevokeAgentCredentialResponse(rsp *http.Response) (*RevokeAgentCredentialResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RevokeAgentCredentialResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Credential
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRotateAgentCredentialResponse parses an HTTP response from a RotateAgentCredentialWithResponse call
+func ParseRotateAgentCredentialResponse(rsp *http.Response) (*RotateAgentCredentialResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RotateAgentCredentialResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest Credential
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Problem
