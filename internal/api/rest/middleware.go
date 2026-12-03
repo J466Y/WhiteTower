@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"mime"
 	"net/http"
 	"net/netip"
 	"runtime/debug"
@@ -53,7 +54,9 @@ func recoverPanics(next http.Handler, logger *slog.Logger) http.Handler {
 
 // authenticate identifies the caller, and refuses a credential that is not
 // accepted. An anonymous request goes on: authorize decides, operation by
-// operation, whether it may.
+// operation, whether it may. The context of an authenticated request also
+// holds how to authenticate it again, which authorize makes the check of a
+// long operation (recheckOf).
 func authenticate(next http.Handler, a auth.Authenticator) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p, err := a.Authenticate(r)
@@ -64,10 +67,60 @@ func authenticate(next http.Handler, a auth.Authenticator) http.Handler {
 		if p != nil {
 			ctx := auth.WithPrincipal(r.Context(), p)
 			logging.SetPrincipal(ctx, p.ID)
+			signedIn := r
+			ctx = context.WithValue(ctx, reauthenticateKey{}, func(ctx context.Context) (*auth.Principal, error) {
+				return a.Authenticate(signedIn.Clone(ctx))
+			})
 			r = r.WithContext(ctx)
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// reauthenticateKey holds, in the context of an authenticated request, how
+// to authenticate it again with the credential it came with, which never
+// leaves this package.
+type reauthenticateKey struct{}
+
+// recheckKey holds, in the context of an operation that authorize let
+// through, how to check its request again (recheckOf).
+type recheckKey struct{}
+
+// withRecheck puts in ctx the check of a request that a long operation runs
+// between its steps, so that it stops as a new request would be refused: the
+// request's credential, authenticated again, must still be accepted and name
+// the same principal, or the check answers unauthenticated, and that
+// principal must still be allowed the operation, or it answers forbidden.
+// Authenticating a session again slides its idle expiry, as any request does.
+func withRecheck(ctx context.Context, az auth.Authorizer, operation, principal string) context.Context {
+	again, ok := ctx.Value(reauthenticateKey{}).(func(context.Context) (*auth.Principal, error))
+	if !ok {
+		return ctx
+	}
+	return context.WithValue(ctx, recheckKey{}, func(ctx context.Context) error {
+		p, err := again(ctx)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil || p == nil || p.ID != principal {
+			return problem.New(problem.Unauthenticated, "the credentials of the request were not accepted")
+		}
+		if az.Authorize(ctx, p, operation) != nil {
+			return problem.New(problem.Forbidden, "your roles do not permit this operation")
+		}
+		return nil
+	})
+}
+
+// recheckOf returns the check of the request of ctx that withRecheck made.
+// Without one, the check refuses, as a request without a credential is.
+func recheckOf(ctx context.Context) func(context.Context) error {
+	if check, ok := ctx.Value(recheckKey{}).(func(context.Context) error); ok {
+		return check
+	}
+	return func(context.Context) error {
+		return problem.New(problem.Unauthenticated, "this operation needs a session or an API token")
+	}
 }
 
 // csrf validates that state-changing requests on cookie-backed sessions carry a valid CSRF token (ST-13).
@@ -136,8 +189,33 @@ func authorize(az auth.Authorizer) gen.StrictMiddlewareFunc {
 			if !known || az.Authorize(ctx, p, op.ID) != nil {
 				return nil, problem.New(problem.Forbidden, "your roles do not permit this operation")
 			}
-			return next(ctx, w, r, request)
+			return next(withRecheck(ctx, az, op.ID, p.ID), w, r, request)
 		}
+	}
+}
+
+// importReadDeadline bounds how long the client of an import takes to send
+// its file, at most 1 MiB, so that a slow client cannot hold its place in
+// the gate of imports. It is a deadline of the network, on the real time
+// that net/http needs: nothing stores or compares it.
+const importReadDeadline = 30 * time.Second
+
+// importBody prepares the body of an import before the operation reads it,
+// once authorize has let the caller through: a file not sent as
+// application/yaml is refused, and the client has importReadDeadline to send
+// it.
+func importBody(next gen.StrictHandlerFunc, operation string) gen.StrictHandlerFunc {
+	if operation != "ImportAgents" {
+		return next
+	}
+	return func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		if media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || media != "application/yaml" {
+			return nil, problem.New(problem.BadRequest, "the file must be sent as application/yaml")
+		}
+		if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(importReadDeadline)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			return nil, fmt.Errorf("bounding the read of the file: %w", err)
+		}
+		return next(ctx, w, r, request)
 	}
 }
 

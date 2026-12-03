@@ -85,12 +85,14 @@ ORDER BY id DESC
 LIMIT sqlc.arg(page_limit);
 
 -- name: CreateAgent :exec
+-- Inserts an agent as a draft, registered through the API or imported from a
+-- file, as its source says.
 INSERT INTO whitetower.agents (
-  id, slug, name, description, kind, vendor, framework, deployment_location, environments,
+  id, slug, name, description, kind, source, vendor, framework, deployment_location, environments,
   risk_tier, ai_act_classification, data_categories, use_case_id, harness, halt_mode,
   drill_eligible, labels, created_by, created_at, updated_at
 ) VALUES (
-  sqlc.arg(id), sqlc.arg(slug), sqlc.arg(name), sqlc.arg(description), sqlc.arg(kind),
+  sqlc.arg(id), sqlc.arg(slug), sqlc.arg(name), sqlc.arg(description), sqlc.arg(kind), sqlc.arg(source),
   sqlc.narg(vendor), sqlc.narg(framework), sqlc.arg(deployment_location), sqlc.arg(environments),
   sqlc.arg(risk_tier), sqlc.arg(ai_act_classification), sqlc.arg(data_categories),
   sqlc.arg(use_case_id), sqlc.narg(harness), sqlc.arg(halt_mode), sqlc.arg(drill_eligible),
@@ -99,6 +101,10 @@ INSERT INTO whitetower.agents (
 
 -- name: GetAgent :one
 SELECT * FROM whitetower.agents WHERE id = $1;
+
+-- name: AgentIDBySlug :one
+-- The ID of the agent with the slug given: the key of an import.
+SELECT id FROM whitetower.agents WHERE slug = $1;
 
 -- name: UpdateAgent :execrows
 -- Changes an agent's metadata if it is still at the version the caller read.
@@ -432,6 +438,16 @@ WHERE agent_id = sqlc.arg(agent_id);
 -- transaction ends: every selector halt takes it exclusively.
 SELECT pg_advisory_xact_lock_shared(sqlc.arg(lock_key)::bigint);
 
+-- name: TryImportLock :one
+-- Takes the imports' advisory lock for the session, unless another session
+-- holds it: an import holds it on a session of its own, from its first agent
+-- to its last.
+SELECT pg_try_advisory_lock(sqlc.arg(lock_key)::bigint);
+
+-- name: ImportUnlock :exec
+-- Lets go of the imports' advisory lock that the session holds.
+SELECT pg_advisory_unlock(sqlc.arg(lock_key)::bigint);
+
 -- name: AgentHaltIssued :one
 -- Whether the halt is an agent halt of the agent, other than a drill, issued
 -- at the state version given: the transaction's, so that T12 applies only the
@@ -465,6 +481,16 @@ SELECT id FROM whitetower.agents WHERE id = $1 FOR NO KEY UPDATE;
 -- ownership transfer, at the version the caller read when it names one.
 UPDATE whitetower.agents SET updated_at = sqlc.arg(updated_at), version = version + 1
 WHERE id = sqlc.arg(id) AND (sqlc.narg(version)::bigint IS NULL OR version = sqlc.narg(version)::bigint);
+
+-- name: PeopleByEmail :many
+-- The active people whose email address is the one given, exactly as the
+-- identity provider or SCIM gave it, at most two: an import names an owner by
+-- email address, which nothing makes unique, and refuses one that two people
+-- share.
+SELECT id FROM whitetower.principals
+WHERE kind = 'human' AND status = 'active' AND email = sqlc.arg(email)
+ORDER BY id
+LIMIT 2;
 
 -- name: PrincipalForOwnership :one
 -- What decides whether a principal may own an agent: its kind, its status,

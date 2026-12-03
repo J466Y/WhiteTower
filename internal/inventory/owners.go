@@ -271,9 +271,19 @@ func (inv *Inventory) RemoveDelegate(ctx context.Context, caller auth.Principal,
 // the owner role, who must accept it; the offer waits in their inbox. Only
 // the primary owner offers it, and an agent has one pending transfer at most.
 func (inv *Inventory) RequestTransfer(ctx context.Context, caller auth.Principal, agentID, to uuid.UUID) (*Transfer, error) {
+	id, err := inv.requestTransfer(ctx, caller, agentID, to)
+	if err != nil {
+		return nil, err
+	}
+	return inv.loadTransfer(ctx, inventorydb.New(inv.db), agentID, id)
+}
+
+// requestTransfer makes the offer of RequestTransfer, in a transaction of its
+// own, and returns the transfer's ID.
+func (inv *Inventory) requestTransfer(ctx context.Context, caller auth.Principal, agentID, to uuid.UUID) (uuid.UUID, error) {
 	actor, err := uuid.Parse(caller.ID)
 	if err != nil {
-		return nil, fmt.Errorf("the caller's ID %q: %w", caller.ID, err)
+		return uuid.Nil, fmt.Errorf("the caller's ID %q: %w", caller.ID, err)
 	}
 	var id uuid.UUID
 	err = inv.db.InTx(ctx, func(ctx context.Context, tx *db.Tx) error {
@@ -332,9 +342,9 @@ func (inv *Inventory) RequestTransfer(ctx context.Context, caller auth.Principal
 		})
 	})
 	if err != nil {
-		return nil, err
+		return uuid.Nil, err
 	}
-	return inv.loadTransfer(ctx, inventorydb.New(inv.db), agentID, id)
+	return id, nil
 }
 
 // CancelTransfer cancels a pending transfer. The primary owner who offered

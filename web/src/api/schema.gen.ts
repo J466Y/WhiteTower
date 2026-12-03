@@ -375,6 +375,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agents/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import agents from a YAML file
+         * @description Proposes and edits agents in bulk from a YAML file, keyed on their
+         *     slugs, to onboard an existing fleet (INV-10). The file is an
+         *     `AgentImport`, sent as `application/yaml`. An import grants nothing
+         *     that the API's own operations would not, and changes no lifecycle
+         *     state itself:
+         *
+         *     - an agent whose slug is new is proposed as `proposeAgent` proposes
+         *       it: a draft whose primary owner is the caller, with the source
+         *       `imported`;
+         *     - an agent whose slug exists is edited as `editAgent` edits it, at
+         *       the version that the import read: the members that the file gives
+         *       replace the agent's, and the others keep their values. The kind
+         *       never changes.
+         *
+         *     The same permissions, separation of duties and refusals apply, in the
+         *     same words. Only a person with the owner role imports.
+         *
+         *     An agent's `ownerEmail` names the person who should own it. Nobody
+         *     becomes an owner without accepting it: when the email names someone
+         *     other than the agent's primary owner, the import offers them the
+         *     agent's ownership as `requestOwnershipTransfer` does, and they accept
+         *     or decline it in their inbox. An email that does not name exactly one
+         *     active person with the owner role is refused, in the same words
+         *     whatever the reason. A transfer that its recipient declined is
+         *     offered again by each import of the file.
+         *
+         *     The whole file is checked first, and refused with `bad_request` that
+         *     names the agent's position and the line: a file that is not UTF-8 or
+         *     not one YAML document, that has anchors, aliases, tags, duplicate
+         *     keys, unknown members, nulls, a value of the wrong type or nesting
+         *     deeper than the format's, more than 500 agents or a slug twice, or an
+         *     agent that breaks a rule that needs nothing but the file. A member
+         *     that the format does not know is named by its line alone. The body
+         *     must arrive within 30 seconds.
+         *
+         *     Then each agent is imported in a transaction of its own, in the order
+         *     of the file, and the answer gives each one's outcome: `created`,
+         *     `updated`, `unchanged`, or `refused` with the problem that refused
+         *     it. Importing the same file again changes nothing.
+         *
+         *     With `dryRun`, nothing is written: the answer says what the import
+         *     would do, from what the server holds now, and never names the person
+         *     that an email names.
+         *
+         *     A caller runs one import or dry run at a time, and the deployment
+         *     one import: a request beside another is refused with
+         *     `rate_limited`. Each import and each dry run is audited before it
+         *     reads or writes any agent (`whitetower.inventory.imported.v1`), and
+         *     one that cannot be recorded is refused. Before its first agent, and
+         *     then at most once a second, an import checks its request again, and
+         *     stops with `unauthenticated` or `forbidden` once a new request would be
+         *     refused. An import that fails or stops midway keeps the agents it
+         *     imported and answers with a problem: `internal`, or `unavailable` when
+         *     it runs out of its two minutes. Import the same file again to finish
+         *     it.
+         */
+        post: operations["importAgents"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agents/{id}": {
         parameters: {
             query?: never;
@@ -2148,6 +2222,104 @@ export interface components {
             haltMode?: components["schemas"]["HaltMode"];
             drillEligible?: boolean;
         };
+        /**
+         * @description The YAML file that importAgents reads: one document, whose `agents`
+         *     the import proposes or edits, keyed on their slugs. It is read
+         *     strictly. Anchors, aliases, tags, duplicate keys, unknown members and
+         *     nulls are refused, and so is any nesting deeper than this schema's.
+         *     A text member takes a string, so a value that YAML reads as a number,
+         *     a boolean, a date or a null, such as `007`, `true` or `2026-01-01`,
+         *     is quoted.
+         */
+        AgentImport: {
+            /**
+             * @description The version of the format; 1 is the only one.
+             * @enum {integer}
+             */
+            version: 1;
+            agents: components["schemas"]["ImportedAgent"][];
+        };
+        /**
+         * @description An agent of an import, with the members and the bounds of
+         *     ProposeAgentRequest, and the email of the person who should own it.
+         *     A new agent takes the defaults of proposeAgent for the members that
+         *     it does not give; an agent that exists keeps the values of those
+         *     members, as editAgent keeps them, and an empty vendor or framework
+         *     clears it.
+         */
+        ImportedAgent: {
+            /** @description The key of the import. An agent with this slug is edited, and otherwise one is proposed. */
+            slug: string;
+            name: string;
+            description: string;
+            kind: components["schemas"]["AgentKind"];
+            vendor?: string;
+            framework?: string;
+            deploymentLocation: string;
+            environments: string[];
+            riskTier: components["schemas"]["RiskTier"];
+            aiActClassification?: components["schemas"]["AiActClassification"];
+            dataCategories: string[];
+            /**
+             * Format: uuid
+             * @description The use case that justifies the agent, by its ID.
+             */
+            useCaseId: string;
+            /**
+             * @description The email address of the person who should own the agent. When it
+             *     names someone other than the agent's primary owner, the import
+             *     offers them the agent's ownership, which they accept or decline.
+             *     Without it, a new agent's primary owner is the caller, and an
+             *     agent that exists keeps its own.
+             */
+            ownerEmail?: string;
+            labels?: components["schemas"]["Labels"];
+            harness?: components["schemas"]["Harness"];
+            haltMode?: components["schemas"]["HaltMode"];
+            drillEligible?: boolean;
+        };
+        /** @description What an import did, or what a dry run would do, agent by agent. */
+        AgentImportResult: {
+            /** @description Whether the outcomes say what the import would do, having written nothing. */
+            dryRun: boolean;
+            /** @description Each agent's outcome, in the order of the file. */
+            agents: components["schemas"]["AgentImportOutcome"][];
+        };
+        /**
+         * @description What an import did with one agent of the file, or what a dry run would
+         *     do. `id` is absent from a refusal and from an agent that a dry run
+         *     would create, and `changed` lists the members that an update changed,
+         *     by their names in the API.
+         */
+        AgentImportOutcome: {
+            slug: string;
+            /** @enum {string} */
+            outcome: "created" | "updated" | "unchanged" | "refused";
+            /** Format: uuid */
+            id?: string;
+            changed?: string[];
+            transfer?: components["schemas"]["AgentImportTransfer"];
+            problem?: components["schemas"]["AgentImportProblem"];
+        };
+        /**
+         * @description The ownership transfer that the import offered to the person that
+         *     `ownerEmail` names (`offered`), or found pending to them already
+         *     (`pending`), with its ID; or the problem that refused the offer once
+         *     the agent was imported (`refused`). A dry run gives no ID.
+         */
+        AgentImportTransfer: {
+            /** @enum {string} */
+            outcome: "offered" | "pending" | "refused";
+            /** Format: uuid */
+            id?: string;
+            problem?: components["schemas"]["AgentImportProblem"];
+        };
+        /** @description Why the import refused an agent, or an offer of its ownership, with the code and the detail of the problem that the API's own operation answers. */
+        AgentImportProblem: {
+            /** @description The problem's code, as the errors reference lists them. */
+            code: string;
+            detail: string;
+        };
         TransitionRequest: {
             action: components["schemas"]["RequestedAction"];
             /**
@@ -3612,6 +3784,34 @@ export interface operations {
                 content: {
                     "text/csv": string;
                     "application/json": components["schemas"]["Agent"][];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    importAgents: {
+        parameters: {
+            query?: {
+                /** @description Checks the file and says what the import would do, without writing anything. */
+                dryRun?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/yaml": components["schemas"]["AgentImport"];
+            };
+        };
+        responses: {
+            /** @description Each agent's outcome, in the order of the file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentImportResult"];
                 };
             };
             default: components["responses"]["Problem"];

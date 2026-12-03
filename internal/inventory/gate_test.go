@@ -10,7 +10,7 @@ import (
 // caller out does nothing more when it runs again, even once the caller came
 // back in.
 func TestTheGateLetsInOneReadPerCallerAndAFewInAll(t *testing.T) {
-	g := newGate(2)
+	g := newGate(2, searchesBusy)
 	enter := func(caller string) func() {
 		t.Helper()
 		leave, err := g.enter(caller)
