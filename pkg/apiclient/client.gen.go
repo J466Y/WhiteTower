@@ -1144,9 +1144,10 @@ type AgentImport struct {
 // AgentImportVersion The version of the format; 1 is the only one.
 type AgentImportVersion int
 
-// AgentImportOutcome What an import did with one agent of the file. `id` is absent from a
-// refusal, and `changed` lists the members that an update changed, by
-// their names in the API.
+// AgentImportOutcome What an import did with one agent of the file, or what a dry run would
+// do. `id` is absent from a refusal and from an agent that a dry run
+// would create, and `changed` lists the members that an update changed,
+// by their names in the API.
 type AgentImportOutcome struct {
 	Changed *[]string                 `json:"changed,omitempty"`
 	Id      *openapi_types.UUID       `json:"id,omitempty"`
@@ -3529,10 +3530,13 @@ type ClientInterface interface {
 	// one import: a request beside another is refused with
 	// `rate_limited`. Each import and each dry run is audited before it
 	// reads or writes any agent (`whitetower.inventory.imported.v1`), and
-	// one that cannot be recorded is refused. An import that fails midway
-	// keeps the agents it imported and answers `internal`, or `unavailable`
-	// when it runs out of its two minutes: import the same file again to
-	// finish it.
+	// one that cannot be recorded is refused. Before its first agent, and
+	// then at most once a second, an import checks its request again, and
+	// stops with `unauthenticated` or `forbidden` once a new request would be
+	// refused. An import that fails or stops midway keeps the agents it
+	// imported and answers with a problem: `internal`, or `unavailable` when
+	// it runs out of its two minutes. Import the same file again to finish
+	// it.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -5152,10 +5156,13 @@ func (c *Client) ExportAgents(ctx context.Context, params *ExportAgentsParams, r
 // one import: a request beside another is refused with
 // `rate_limited`. Each import and each dry run is audited before it
 // reads or writes any agent (`whitetower.inventory.imported.v1`), and
-// one that cannot be recorded is refused. An import that fails midway
-// keeps the agents it imported and answers `internal`, or `unavailable`
-// when it runs out of its two minutes: import the same file again to
-// finish it.
+// one that cannot be recorded is refused. Before its first agent, and
+// then at most once a second, an import checks its request again, and
+// stops with `unauthenticated` or `forbidden` once a new request would be
+// refused. An import that fails or stops midway keeps the agents it
+// imported and answers with a problem: `internal`, or `unavailable` when
+// it runs out of its two minutes. Import the same file again to finish
+// it.
 //
 // Takes any type of body and a specified content type.
 //
@@ -12055,10 +12062,13 @@ type ClientWithResponsesInterface interface {
 	// one import: a request beside another is refused with
 	// `rate_limited`. Each import and each dry run is audited before it
 	// reads or writes any agent (`whitetower.inventory.imported.v1`), and
-	// one that cannot be recorded is refused. An import that fails midway
-	// keeps the agents it imported and answers `internal`, or `unavailable`
-	// when it runs out of its two minutes: import the same file again to
-	// finish it.
+	// one that cannot be recorded is refused. Before its first agent, and
+	// then at most once a second, an import checks its request again, and
+	// stops with `unauthenticated` or `forbidden` once a new request would be
+	// refused. An import that fails or stops midway keeps the agents it
+	// imported and answers with a problem: `internal`, or `unavailable` when
+	// it runs out of its two minutes. Import the same file again to finish
+	// it.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -17404,10 +17414,13 @@ func (c *ClientWithResponses) ExportAgentsWithResponse(ctx context.Context, para
 // one import: a request beside another is refused with
 // `rate_limited`. Each import and each dry run is audited before it
 // reads or writes any agent (`whitetower.inventory.imported.v1`), and
-// one that cannot be recorded is refused. An import that fails midway
-// keeps the agents it imported and answers `internal`, or `unavailable`
-// when it runs out of its two minutes: import the same file again to
-// finish it.
+// one that cannot be recorded is refused. Before its first agent, and
+// then at most once a second, an import checks its request again, and
+// stops with `unauthenticated` or `forbidden` once a new request would be
+// refused. An import that fails or stops midway keeps the agents it
+// imported and answers with a problem: `internal`, or `unavailable` when
+// it runs out of its two minutes. Import the same file again to finish
+// it.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //

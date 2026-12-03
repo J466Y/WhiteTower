@@ -1145,9 +1145,10 @@ type AgentImport struct {
 // AgentImportVersion The version of the format; 1 is the only one.
 type AgentImportVersion int
 
-// AgentImportOutcome What an import did with one agent of the file. `id` is absent from a
-// refusal, and `changed` lists the members that an update changed, by
-// their names in the API.
+// AgentImportOutcome What an import did with one agent of the file, or what a dry run would
+// do. `id` is absent from a refusal and from an agent that a dry run
+// would create, and `changed` lists the members that an update changed,
+// by their names in the API.
 type AgentImportOutcome struct {
 	Changed *[]string                 `json:"changed,omitempty"`
 	Id      *openapi_types.UUID       `json:"id,omitempty"`

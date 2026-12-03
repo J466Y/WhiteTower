@@ -434,10 +434,13 @@ export interface paths {
          *     one import: a request beside another is refused with
          *     `rate_limited`. Each import and each dry run is audited before it
          *     reads or writes any agent (`whitetower.inventory.imported.v1`), and
-         *     one that cannot be recorded is refused. An import that fails midway
-         *     keeps the agents it imported and answers `internal`, or `unavailable`
-         *     when it runs out of its two minutes: import the same file again to
-         *     finish it.
+         *     one that cannot be recorded is refused. Before its first agent, and
+         *     then at most once a second, an import checks its request again, and
+         *     stops with `unauthenticated` or `forbidden` once a new request would be
+         *     refused. An import that fails or stops midway keeps the agents it
+         *     imported and answers with a problem: `internal`, or `unavailable` when
+         *     it runs out of its two minutes. Import the same file again to finish
+         *     it.
          */
         post: operations["importAgents"];
         delete?: never;
@@ -2282,9 +2285,10 @@ export interface components {
             agents: components["schemas"]["AgentImportOutcome"][];
         };
         /**
-         * @description What an import did with one agent of the file. `id` is absent from a
-         *     refusal, and `changed` lists the members that an update changed, by
-         *     their names in the API.
+         * @description What an import did with one agent of the file, or what a dry run would
+         *     do. `id` is absent from a refusal and from an agent that a dry run
+         *     would create, and `changed` lists the members that an update changed,
+         *     by their names in the API.
          */
         AgentImportOutcome: {
             slug: string;
