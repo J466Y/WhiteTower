@@ -73,6 +73,8 @@ type Agents interface {
 	// IsOwner reports whether the principal is the agent's primary owner or
 	// one of its delegates: the own scope of the permission matrix.
 	IsOwner(ctx context.Context, agentID, principalID uuid.UUID) (bool, error)
+	// IsOwnerIn is IsOwner as tx reads it, on tx's connection.
+	IsOwnerIn(ctx context.Context, tx *db.Tx, agentID, principalID uuid.UUID) (bool, error)
 }
 
 // Options are what the credentials need from the rest of the core.
@@ -157,7 +159,7 @@ func (c *Credentials) List(ctx context.Context, caller auth.Principal, agentID u
 	if size < 1 || size > maxPage {
 		return nil, false, fmt.Errorf("a page of %d credentials: want 1 to %d", size, maxPage)
 	}
-	if _, err := c.mayManage(ctx, agentiddb.New(c.db), caller, agentID, "list"); err != nil {
+	if _, err := c.mayManage(ctx, nil, caller, agentID, "list"); err != nil {
 		return nil, false, err
 	}
 	rows, err := agentiddb.New(c.db).ListAgentCredentials(ctx, agentiddb.ListAgentCredentialsParams{
@@ -185,8 +187,7 @@ func (c *Credentials) List(ctx context.Context, caller auth.Principal, agentID u
 // new credentials, with at most maxActive active at once; a key registered
 // already, to this holder or another, is refused.
 func (c *Credentials) Register(ctx context.Context, caller auth.Principal, agentID uuid.UUID, key KeyInput, environment string, expiresAt *time.Time) (*Credential, error) {
-	q := agentiddb.New(c.db)
-	state, err := c.mayManage(ctx, q, caller, agentID, "register")
+	state, err := c.mayManage(ctx, nil, caller, agentID, "register")
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +208,7 @@ func (c *Credentials) Register(ctx context.Context, caller auth.Principal, agent
 			return err
 		}
 		// The agent's state and its owners may have changed before the lock.
-		state, err := c.mayManage(ctx, q, caller, agentID, "register")
+		state, err := c.mayManage(ctx, tx, caller, agentID, "register")
 		if err != nil {
 			return err
 		}
@@ -265,7 +266,7 @@ func (c *Credentials) RegisterForModule(ctx context.Context, caller auth.Princip
 // manages the agent's credentials revokes one, a service account with the
 // operator role included, since a revocation only restricts.
 func (c *Credentials) Revoke(ctx context.Context, caller auth.Principal, agentID uuid.UUID, thumbprint string) (*Credential, error) {
-	if _, err := c.mayManage(ctx, agentiddb.New(c.db), caller, agentID, "revoke"); err != nil {
+	if _, err := c.mayManage(ctx, nil, caller, agentID, "revoke"); err != nil {
 		return nil, err
 	}
 	h := holder{kind: "agent", id: agentID}
@@ -274,7 +275,7 @@ func (c *Credentials) Revoke(ctx context.Context, caller auth.Principal, agentID
 		if err := lockHolder(ctx, q, agentID); err != nil {
 			return err
 		}
-		if _, err := c.mayManage(ctx, q, caller, agentID, "revoke"); err != nil {
+		if _, err := c.mayManage(ctx, tx, caller, agentID, "revoke"); err != nil {
 			return err
 		}
 		old, err := activeCredential(ctx, q, h, thumbprint)
@@ -295,8 +296,7 @@ func (c *Credentials) Revoke(ctx context.Context, caller auth.Principal, agentID
 // the agent's credentials rotates one, for an agent that takes new
 // credentials.
 func (c *Credentials) Rotate(ctx context.Context, caller auth.Principal, agentID uuid.UUID, thumbprint string, key KeyInput, expiresAt *time.Time) (*Credential, error) {
-	q := agentiddb.New(c.db)
-	state, err := c.mayManage(ctx, q, caller, agentID, "rotate")
+	state, err := c.mayManage(ctx, nil, caller, agentID, "rotate")
 	if err != nil {
 		return nil, err
 	}
@@ -315,7 +315,7 @@ func (c *Credentials) Rotate(ctx context.Context, caller auth.Principal, agentID
 		if err := lockHolder(ctx, q, agentID); err != nil {
 			return err
 		}
-		state, err := c.mayManage(ctx, q, caller, agentID, "rotate")
+		state, err := c.mayManage(ctx, tx, caller, agentID, "rotate")
 		if err != nil {
 			return err
 		}
@@ -342,11 +342,20 @@ func (c *Credentials) Rotate(ctx context.Context, caller auth.Principal, agentID
 
 // mayManage refuses a caller who may not act on the agent's credentials,
 // in the order of the refusals of the inventory's writers, and returns the
-// agent's lifecycle state as q reads it, without a lock: whoever may not see
-// the agent finds none; a service account may only revoke; and the caller
-// needs agent.credentials.manage for the agent, as one of its owners or not,
-// within an API token's scopes and never in a break-glass session.
-func (c *Credentials) mayManage(ctx context.Context, q *agentiddb.Queries, caller auth.Principal, agentID uuid.UUID, verb string) (string, error) {
+// agent's lifecycle state, read without a lock: whoever may not see the
+// agent finds none; a service account may only revoke; and the caller needs
+// agent.credentials.manage for the agent, as one of its owners or not,
+// within an API token's scopes and never in a break-glass session. It reads
+// on the pool before a writer's transaction, when tx is nil, and on tx's
+// connection inside it, so that a transaction that holds a connection and
+// the holder's lock never asks the pool for a second one, which concurrent
+// writers that each hold one could leave it waiting for. The Authorizer
+// reads no database.
+func (c *Credentials) mayManage(ctx context.Context, tx *db.Tx, caller auth.Principal, agentID uuid.UUID, verb string) (string, error) {
+	q := agentiddb.New(c.db)
+	if tx != nil {
+		q = agentiddb.New(tx)
+	}
 	state, err := q.AgentLifecycle(ctx, agentID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", refuse(NotFound, "no agent has this ID")
@@ -366,7 +375,12 @@ func (c *Credentials) mayManage(ctx context.Context, q *agentiddb.Queries, calle
 	if err != nil {
 		return "", fmt.Errorf("the caller's ID %q: %w", caller.ID, err)
 	}
-	own, err := c.agents.IsOwner(ctx, agentID, principal)
+	var own bool
+	if tx != nil {
+		own, err = c.agents.IsOwnerIn(ctx, tx, agentID, principal)
+	} else {
+		own, err = c.agents.IsOwner(ctx, agentID, principal)
+	}
 	if err != nil {
 		return "", err
 	}

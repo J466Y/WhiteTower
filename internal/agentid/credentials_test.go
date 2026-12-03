@@ -872,6 +872,62 @@ func thumbprintOf(t *testing.T, k key) string {
 	return thumbprint
 }
 
+// A writer reads, under the holder's lock, only on its transaction's
+// connection: with a pool of two connections, both held by writers that wait
+// for the agent's lock, the writer that gets the lock needs no third
+// connection, and every writer finishes. A writer that asked the pool for a
+// second connection inside its transaction would leave them all waiting
+// until their deadline, and with them whatever else shares the pool, halts
+// included until plan P1-08 gives them their own.
+func TestConcurrentWritersOfOneAgentNeedNoSecondConnection(t *testing.T) {
+	f := setup(t)
+	held := f.register(t, f.agent, "production")
+	cfg := f.database.Config
+	cfg.MaxConnections = 2
+	small, err := db.Open(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(small.Close)
+	opts := f.opts
+	opts.DB = small
+	opts.Agents = inventory.New(inventory.Options{DB: small, Clock: f.clk, HaltCoverage: inventory.NoHaltCoverage{}})
+	creds := agentid.New(opts)
+
+	release := f.holding(t, advisoryLock(f.agent))
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	done := make(chan error, 3)
+	for _, write := range []func() error{
+		func() error {
+			_, err := creds.Register(ctx, f.olivia, f.agent, newKey(t).input(), "production", nil)
+			return err
+		},
+		func() error {
+			_, err := creds.Register(ctx, f.omar, f.agent, newKey(t).input(), "production", nil)
+			return err
+		},
+		func() error {
+			_, err := creds.Revoke(ctx, f.dave, f.agent, held.Thumbprint)
+			return err
+		},
+	} {
+		go func() { done <- write() }()
+	}
+	// Both connections of the pool wait for the agent's lock; the third
+	// writer waits for a connection.
+	f.awaitLockWaits(t, 2)
+	release()
+	for range 3 {
+		if err := <-done; err != nil {
+			t.Errorf("a writer: %v", err)
+		}
+	}
+	if n := f.count(t, `SELECT count(*) FROM whitetower.machine_credentials WHERE agent_id = $1 AND status = 'active'`, f.agent); n != 2 {
+		t.Errorf("%d active credentials, want the two registered", n)
+	}
+}
+
 // Plan P1-05, decision 7b: the registrations of one agent take turns on its
 // advisory lock, so that together they never pass the bound of its active
 // credentials.
