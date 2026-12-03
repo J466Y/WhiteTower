@@ -123,17 +123,33 @@ type AgentChanges struct {
 // and a use case that is not rejected justifies it (INV-03). The agent gets
 // its first governance state version.
 func (inv *Inventory) Propose(ctx context.Context, caller auth.Principal, in NewAgent) (*Agent, error) {
-	if caller.Kind != auth.Human {
-		return nil, refuse(Forbidden, "only a person can propose an agent, and own it")
-	}
-	if err := inv.authorize(ctx, caller, authz.PermissionAgentPropose, authz.Relationship{}); err != nil {
+	if err := inv.mayPropose(ctx, caller); err != nil {
 		return nil, err
 	}
-	owner, err := uuid.Parse(caller.ID)
+	draft, err := in.draft()
 	if err != nil {
-		return nil, fmt.Errorf("the caller's ID %q: %w", caller.ID, err)
+		return nil, err
 	}
-	draft := Agent{
+	id, err := inv.propose(ctx, caller, draft, "registered")
+	if err != nil {
+		return nil, err
+	}
+	return inv.read(ctx, id)
+}
+
+// mayPropose refuses a proposal to anyone but a person, who becomes the
+// agent's primary owner, with agent.propose within their token's scopes.
+func (inv *Inventory) mayPropose(ctx context.Context, caller auth.Principal) error {
+	if caller.Kind != auth.Human {
+		return refuse(Forbidden, "only a person can propose an agent, and own it")
+	}
+	return inv.authorize(ctx, caller, authz.PermissionAgentPropose, authz.Relationship{})
+}
+
+// draft returns the agent that a proposal describes, with the defaults of its
+// options, once it holds what INV-01 requires within the bounds of the API.
+func (in NewAgent) draft() (*Agent, error) {
+	draft := &Agent{
 		Slug: in.Slug, Name: in.Name, Description: in.Description, Kind: in.Kind,
 		Vendor: in.Vendor, Framework: in.Framework, DeploymentLocation: in.DeploymentLocation,
 		Environments: in.Environments, RiskTier: in.RiskTier, AIActClassification: in.AIActClassification,
@@ -158,7 +174,17 @@ func (inv *Inventory) Propose(ctx context.Context, caller auth.Principal, in New
 	if err := draft.validate(); err != nil {
 		return nil, err
 	}
+	return draft, nil
+}
 
+// propose writes the draft of a caller whom Propose let through, with the
+// source given: registered through the API, or imported from a file. It
+// returns the agent's ID.
+func (inv *Inventory) propose(ctx context.Context, caller auth.Principal, draft *Agent, source string) (uuid.UUID, error) {
+	owner, err := uuid.Parse(caller.ID)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("the caller's ID %q: %w", caller.ID, err)
+	}
 	var id uuid.UUID
 	err = inv.db.InTx(ctx, func(ctx context.Context, tx *db.Tx) error {
 		q := inventorydb.New(tx)
@@ -175,7 +201,7 @@ func (inv *Inventory) Propose(ctx context.Context, caller auth.Principal, in New
 		if id, err = uuid.NewV7(); err != nil {
 			return fmt.Errorf("generating the agent's ID: %w", err)
 		}
-		labelsJSON, harnessJSON, err := encode(&draft)
+		labelsJSON, harnessJSON, err := encode(draft)
 		if err != nil {
 			return err
 		}
@@ -185,7 +211,7 @@ func (inv *Inventory) Propose(ctx context.Context, caller auth.Principal, in New
 			Name:                draft.Name,
 			Description:         draft.Description,
 			Kind:                draft.Kind,
-			Source:              "registered",
+			Source:              source,
 			Vendor:              nonEmpty(draft.Vendor),
 			Framework:           nonEmpty(draft.Framework),
 			DeploymentLocation:  &draft.DeploymentLocation,
@@ -253,9 +279,9 @@ func (inv *Inventory) Propose(ctx context.Context, caller auth.Principal, in New
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return uuid.Nil, err
 	}
-	return inv.read(ctx, id)
+	return id, nil
 }
 
 // Get returns an agent, with its coverage level. Whoever may see only active
