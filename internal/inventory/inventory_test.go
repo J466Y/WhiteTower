@@ -41,6 +41,7 @@ type fixture struct {
 	halts    *selectorHalts
 	tooling  *tooling
 	covered  *haltCoverage
+	retired  *credentials
 	// olivia and otto are owners, alex is on the advisory committee, omar is
 	// an operator and uma a user.
 	olivia, otto, alex, omar, uma auth.Principal
@@ -59,6 +60,7 @@ func setup(t *testing.T) *fixture {
 	halts := &selectorHalts{labels: map[string]uuid.UUID{}}
 	unused := &tooling{unused: map[uuid.UUID][]inventory.UnusedTool{}}
 	covered := &haltCoverage{issued: map[uuid.UUID]time.Time{}}
+	retired := &credentials{}
 	f := &fixture{
 		database: database,
 		pool:     pool,
@@ -67,6 +69,7 @@ func setup(t *testing.T) *fixture {
 		halts:    halts,
 		tooling:  unused,
 		covered:  covered,
+		retired:  retired,
 		opts: inventory.Options{
 			DB:            pool,
 			Clock:         clk,
@@ -77,6 +80,7 @@ func setup(t *testing.T) *fixture {
 			SelectorHalts: halts,
 			Tooling:       unused,
 			HaltCoverage:  covered,
+			Credentials:   retired,
 			RoleMapping: map[string]string{
 				"wt-owner": "owner", "wt-advisory": "advisory", "wt-operator": "operator", "wt-user": "user",
 			},
@@ -158,6 +162,39 @@ func (u *tooling) set(agentID uuid.UUID, unused ...inventory.UnusedTool) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.unused[agentID] = unused
+}
+
+// credentials stands for plan P1-05: it records each retirement whose
+// credentials it is asked to revoke, with the governance state version that
+// its transaction held then, none when it had taken none.
+type credentials struct {
+	mu      sync.Mutex
+	retired []retirement
+}
+
+// retirement is a retirement whose credentials were revoked.
+type retirement struct {
+	agent, by uuid.UUID
+	at        time.Time
+	version   string
+}
+
+func (c *credentials) Retire(ctx context.Context, tx *db.Tx, agentID, by uuid.UUID, at time.Time) error {
+	var version string
+	if err := tx.QueryRow(ctx, "SELECT coalesce(current_setting('whitetower.governance_version', true), '')").Scan(&version); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.retired = append(c.retired, retirement{agent: agentID, by: by, at: at, version: version})
+	return nil
+}
+
+// retirements returns the retirements recorded, oldest first.
+func (c *credentials) retirements() []retirement {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.retired)
 }
 
 // haltCoverage stands for plan P1-08: each agent it holds was covered, each

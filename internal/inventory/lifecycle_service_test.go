@@ -330,6 +330,31 @@ func TestRetiringAProposalWithdrawsIt(t *testing.T) {
 	}
 }
 
+// T14 revokes the agent's credentials through plan P1-05's hook, in its
+// transaction, by the person who retires it, before it takes its version
+// (the design of the halt path, section 2). No other transition, and no
+// refused retirement, asks for it.
+func TestARetirementRevokesTheAgentsCredentialsBeforeItsVersion(t *testing.T) {
+	f := setup(t)
+	a := f.inState(t, "invoice-triage", "active")
+	if _, err := f.act(f.olivia, a, "suspend", "Misbehaves."); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.act(f.olivia, f.get(t, a.ID), "retire", "")
+	refused(t, err, inventory.Invalid)
+	if got := f.retired.retirements(); len(got) != 0 {
+		t.Fatalf("revoked before the retirement: %+v", got)
+	}
+	f.clk.Advance(time.Hour)
+	if _, err := f.act(f.alex, f.get(t, a.ID), "retire", "Replaced."); err != nil {
+		t.Fatal(err)
+	}
+	got := f.retired.retirements()
+	if len(got) != 1 || got[0].agent != a.ID || got[0].by != uuid.MustParse(f.alex.ID) || !got[0].at.Equal(f.clk.Now()) || got[0].version != "" {
+		t.Fatalf("retirements %+v, want Alex's, now, before any version", got)
+	}
+}
+
 // Only people put an agent into service or retire it: a service account
 // takes only suspend, whoever is responsible for it (the maintainer's
 // decision of 2026-11-12). Each action needs its own permission within its

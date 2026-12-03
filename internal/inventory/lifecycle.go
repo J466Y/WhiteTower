@@ -562,9 +562,25 @@ func (t transition) move(a Agent, reason string, now time.Time) Agent {
 	return b
 }
 
+// Credentials revokes the machine credentials of an agent that retires
+// (T14; plan P1-05, step 3), so that a retired agent keeps no live
+// credential, whatever the token endpoint's gate decides. Plan P1-05's
+// agentid implements it.
+type Credentials interface {
+	// Retire revokes, in tx, every active credential of the agent that the
+	// person given retires at the time given, and records each revocation.
+	// The transition calls it once it holds the agent's row, its governance
+	// state and its use case, and before it takes its version: it takes the
+	// agent's credential lock, which only credential writers share, so it
+	// waits at most for one short credential writer, and for nothing while
+	// the transition holds the version counter.
+	Retire(ctx context.Context, tx *db.Tx, agentID, by uuid.UUID, at time.Time) error
+}
+
 // apply moves the agent along t, with its effects on the use case, the
-// decisions, the inbox, the pending ownership transfer and the reviews, and
-// records the transition at the agent's new governance state version.
+// decisions, the inbox, the pending ownership transfer, the reviews and the
+// credentials, and records the transition at the agent's new governance
+// state version.
 func (inv *Inventory) apply(ctx context.Context, tx *db.Tx, caller auth.Principal, actor uuid.UUID, t transition, a *Agent, uc inventorydb.WhitetowerUseCase, comment string) error {
 	q := inventorydb.New(tx)
 	now := inv.clk.Now().UTC()
@@ -602,10 +618,11 @@ func (inv *Inventory) apply(ctx context.Context, tx *db.Tx, caller auth.Principa
 			return err
 		}
 	}
-	// T9 schedules the agent's first review, and T14 cancels its open one,
-	// before the transition takes its version: the settings and the rows of
-	// reviews are never read or written under the version counter (the
-	// design of the halt path, section 2).
+	// T9 schedules the agent's first review, and T14 cancels its open one
+	// and revokes its credentials, before the transition takes its version:
+	// the settings and the rows of reviews and credentials are never read or
+	// written under the version counter (the design of the halt path,
+	// section 2).
 	switch t.action {
 	case "activate":
 		if err := inv.scheduleReview(ctx, tx, a.ID, a.RiskTier, actorOf(caller), now); err != nil {
@@ -614,6 +631,9 @@ func (inv *Inventory) apply(ctx context.Context, tx *db.Tx, caller auth.Principa
 	case "retire":
 		if err := inv.cancelReviews(ctx, tx, a.ID, actorOf(caller), now); err != nil {
 			return err
+		}
+		if err := inv.credentials.Retire(ctx, tx, a.ID, actor, now); err != nil {
+			return fmt.Errorf("revoking the agent's credentials: %w", err)
 		}
 	}
 	version, err := inv.publishState(ctx, tx, a, now)
