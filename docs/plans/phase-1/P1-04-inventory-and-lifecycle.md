@@ -173,7 +173,7 @@ The plan lands in ten pull requests, the fourth in three parts (the maintainer's
 | 6a. Coverage and instances | 8, through P1-08's interface for C3, stubbed: no agent reaches C3; `listAgentInstances`; the setting `inventory.coverage_period_days` and the table `instance_agent_decisions` (migration `00014`) | Done |
 | 6b. Search and export | 9; ST-24, with cells that start after a `;`, with a tab or a carriage return, or after spaces; the filters of `listUseCases`; the bounds of searches and exports; the audit event of an export, `whitetower.inventory.exported.v1` (the maintainer's decision of 2026-12-01) | Done |
 | 7. Inbox and notifications | 10; the dismissal of items that ask for no action, each member their own copy (P1-17 step 4, DC-4); the notices of T4 to T6 and T11; DC-4's notice of a grant of an approval role; ST-90; `inbox_items.agent_id` and `inbox_dismissals` (migration `00017`) | Done |
-| 8. Bulk import | 11, with its operation; at most 100 agents per transaction, one import at a time, each transaction taking the shared form of the selector halts' advisory lock first; the audit event of an import, `whitetower.inventory.imported.v1`; ST-91 | Done |
+| 8. Bulk import | 11, with its operation; one agent per transaction, within the design note's "at most 100"; one import at a time; the shared form of the selector halts' advisory lock where `Propose` and `Edit` take it; the audit event of an import, `whitetower.inventory.imported.v1`; ST-91 | Done |
 
 ### 2026-10-19: API (PR 1)
 

@@ -1133,7 +1133,8 @@ type AgentActions struct {
 // strictly. Anchors, aliases, tags, duplicate keys, unknown members and
 // nulls are refused, and so is any nesting deeper than this schema's.
 // A text member takes a string, so a value that YAML reads as a number,
-// a boolean, a date or a null, such as `007` or `yes`, is quoted.
+// a boolean, a date or a null, such as `007`, `true` or `2026-01-01`,
+// is quoted.
 type AgentImport struct {
 	Agents []ImportedAgent `json:"agents"`
 
