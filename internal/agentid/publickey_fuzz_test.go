@@ -42,7 +42,10 @@ func FuzzParseJWK(f *testing.F) {
 		k.p256JWK, k.edJWK,
 		with(k.p256JWK, "d", "AAAA"), with(k.edJWK, "k", "AAAA"), with(k.p256JWK, "x5c", []any{"AAAA"}),
 		with(k.p256JWK, "alg", "ES256", "use", "sig", "key_ops", []any{"verify"}),
-		{"kty": "RSA", "n": "AQAB", "e": "AQAB"}, {"kty": "EC", "crv": "P-384"}, {"kty": 7}, {},
+		{"kty": "RSA", "n": "AQAB", "e": "AQAB"},
+		{"kty": "EC", "crv": "P-384"},
+		{"kty": 7},
+		{},
 	} {
 		b, err := json.Marshal(seed)
 		if err != nil {

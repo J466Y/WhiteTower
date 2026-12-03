@@ -67,6 +67,16 @@ func newTestKeys(t testing.TB) testKeys {
 
 func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 
+// privateBytes is the private scalar of an EC key, as a JWK's d holds it.
+func privateBytes(t testing.TB, key *ecdsa.PrivateKey) []byte {
+	t.Helper()
+	b, err := key.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
 // pemOf writes one PEM block.
 func pemOf(typ string, der []byte, headers map[string]string) string {
 	return string(pem.EncodeToMemory(&pem.Block{Type: typ, Headers: headers, Bytes: der}))
@@ -98,8 +108,10 @@ func der(t testing.TB, f func() ([]byte, error)) []byte {
 // certificate is a self-signed certificate of key.
 func certificate(t testing.TB, key *ecdsa.PrivateKey) []byte {
 	t.Helper()
-	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "agent"},
-		NotBefore: time.Unix(0, 0), NotAfter: time.Unix(1<<32, 0)}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "agent"},
+		NotBefore: time.Unix(0, 0), NotAfter: time.Unix(1<<32, 0),
+	}
 	return der(t, func() ([]byte, error) { return x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key) })
 }
 
@@ -172,7 +184,8 @@ func TestPrivateKeysAndOtherKindsOfKeyAreRefused(t *testing.T) {
 		"a SEC 1 private key":   {pemOf("EC PRIVATE KEY", der(t, func() ([]byte, error) { return x509.MarshalECPrivateKey(k.p256) }), nil), "a private key"},
 		"a PKCS #1 private key": {pemOf("RSA PRIVATE KEY", x509.MarshalPKCS1PrivateKey(k.rsa), nil), "a private key"},
 		"an OpenSSH private key": {
-			pemOf("OPENSSH PRIVATE KEY", []byte("openssh-key-v1\x00not really"), nil), "a private key"},
+			pemOf("OPENSSH PRIVATE KEY", []byte("openssh-key-v1\x00not really"), nil), "a private key",
+		},
 		"an encrypted private key":     {pemOf("ENCRYPTED PRIVATE KEY", []byte("ciphertext"), nil), "a private key"},
 		"a private key after a public": {p256PEM + pemOf("PRIVATE KEY", der(t, func() ([]byte, error) { return x509.MarshalPKCS8PrivateKey(k.ed) }), nil), "more than one block"},
 		"a certificate":                {pemOf("CERTIFICATE", certificate(t, k.p256), nil), "a certificate"},
@@ -194,7 +207,7 @@ func TestPrivateKeysAndOtherKindsOfKeyAreRefused(t *testing.T) {
 		jwk  map[string]any
 		want string
 	}{
-		"an EC private key":          {with(k.p256JWK, "d", b64(k.p256.D.FillBytes(make([]byte, 32)))), "a private key (the JWK holds d)"},
+		"an EC private key":          {with(k.p256JWK, "d", b64(privateBytes(t, k.p256))), "a private key (the JWK holds d)"},
 		"an Ed25519 private key":     {with(k.edJWK, "d", b64(k.ed.Seed())), "a private key (the JWK holds d)"},
 		"an RSA private key":         {map[string]any{"kty": "RSA", "n": b64(k.rsa.N.Bytes()), "e": "AQAB", "p": b64(k.rsa.Primes[0].Bytes())}, "a private key"},
 		"a symmetric key":            {map[string]any{"kty": "oct", "k": b64([]byte("a shared secret of thirty-two by"))}, "a symmetric key"},

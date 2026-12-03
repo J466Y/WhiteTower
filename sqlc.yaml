@@ -73,3 +73,11 @@ sql:
         <<: *go
         package: catalogdb
         out: internal/catalog/catalogdb
+  - engine: postgresql
+    schema: *schema
+    queries: internal/agentid/queries
+    gen:
+      go:
+        <<: *go
+        package: agentiddb
+        out: internal/agentid/agentiddb
