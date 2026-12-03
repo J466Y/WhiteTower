@@ -595,6 +595,87 @@ paths:
                   $ref: "#/components/schemas/Agent"
         default:
           $ref: "#/components/responses/Problem"
+  /agents/import:
+    post:
+      operationId: importAgents
+      summary: Import agents from a YAML file
+      description: |
+        Proposes and edits agents in bulk from a YAML file, keyed on their
+        slugs, to onboard an existing fleet (INV-10). The file is an
+        `AgentImport`, sent as `application/yaml`. An import grants nothing
+        that the API's own operations would not, and changes no lifecycle
+        state itself:
+
+        - an agent whose slug is new is proposed as `proposeAgent` proposes
+          it: a draft whose primary owner is the caller, with the source
+          `imported`;
+        - an agent whose slug exists is edited as `editAgent` edits it, at
+          the version that the import read: the members that the file gives
+          replace the agent's, and the others keep their values. The kind
+          never changes.
+
+        The same permissions, separation of duties and refusals apply, in the
+        same words. Only a person with the owner role imports.
+
+        An agent's `ownerEmail` names the person who should own it. Nobody
+        becomes an owner without accepting it: when the email names someone
+        other than the agent's primary owner, the import offers them the
+        agent's ownership as `requestOwnershipTransfer` does, and they accept
+        or decline it in their inbox. An email that does not name exactly one
+        active person with the owner role is refused, in the same words
+        whatever the reason. A transfer that its recipient declined is
+        offered again by each import of the file.
+
+        The whole file is checked first, and refused with `bad_request` that
+        names the agent's position and the line: a file that is not UTF-8 or
+        not one YAML document, that has anchors, aliases, tags, duplicate
+        keys, unknown members, nulls, a value of the wrong type or nesting
+        deeper than the format's, more than 500 agents or a slug twice, or an
+        agent that breaks a rule that needs nothing but the file. A member
+        that the format does not know is named by its line alone. The body
+        must arrive within 30 seconds.
+
+        Then each agent is imported in a transaction of its own, in the order
+        of the file, and the answer gives each one's outcome: `created`,
+        `updated`, `unchanged`, or `refused` with the problem that refused
+        it. Importing the same file again changes nothing.
+
+        With `dryRun`, nothing is written: the answer says what the import
+        would do, from what the server holds now, and never names the person
+        that an email names.
+
+        A caller runs one import or dry run at a time, and the deployment
+        one import: a request beside another is refused with
+        `rate_limited`. Each import and each dry run is audited before it
+        reads or writes any agent (`whitetower.inventory.imported.v1`), and
+        one that cannot be recorded is refused. An import that fails midway
+        keeps the agents it imported and answers `internal`, or `unavailable`
+        when it runs out of its two minutes: import the same file again to
+        finish it.
+      tags: [inventory]
+      parameters:
+        - name: dryRun
+          in: query
+          required: false
+          description: Checks the file and says what the import would do, without writing anything.
+          schema:
+            type: boolean
+            default: false
+      requestBody:
+        required: true
+        content:
+          application/yaml:
+            schema:
+              $ref: "#/components/schemas/AgentImport"
+      responses:
+        "200":
+          description: Each agent's outcome, in the order of the file.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentImportResult"
+        default:
+          $ref: "#/components/responses/Problem"
   /agents/{id}:
     get:
       operationId: getAgent
@@ -3288,6 +3369,171 @@ components:
           $ref: "#/components/schemas/HaltMode"
         drillEligible:
           type: boolean
+    AgentImport:
+      type: object
+      additionalProperties: false
+      description: |
+        The YAML file that importAgents reads: one document, whose `agents`
+        the import proposes or edits, keyed on their slugs. It is read
+        strictly. Anchors, aliases, tags, duplicate keys, unknown members and
+        nulls are refused, and so is any nesting deeper than this schema's.
+        A text member takes a string, so a value that YAML reads as a number,
+        a boolean, a date or a null, such as `007` or `yes`, is quoted.
+      required: [version, agents]
+      properties:
+        version:
+          type: integer
+          description: The version of the format; 1 is the only one.
+          enum: [1]
+        agents:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items:
+            $ref: "#/components/schemas/ImportedAgent"
+    ImportedAgent:
+      type: object
+      additionalProperties: false
+      description: |
+        An agent of an import, with the members and the bounds of
+        ProposeAgentRequest, and the email of the person who should own it.
+        A new agent takes the defaults of proposeAgent for the members that
+        it does not give; an agent that exists keeps the values of those
+        members, as editAgent keeps them, and an empty vendor or framework
+        clears it.
+      required: [slug, name, description, kind, deploymentLocation, environments, riskTier, dataCategories, useCaseId]
+      properties:
+        slug:
+          type: string
+          pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+          description: The key of the import. An agent with this slug is edited, and otherwise one is proposed.
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: string
+          minLength: 1
+          maxLength: 4000
+        kind:
+          $ref: "#/components/schemas/AgentKind"
+        vendor:
+          type: string
+          maxLength: 200
+        framework:
+          type: string
+          maxLength: 200
+        deploymentLocation:
+          type: string
+          minLength: 1
+          maxLength: 200
+        environments:
+          type: array
+          minItems: 1
+          maxItems: 16
+          items:
+            type: string
+            pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+        riskTier:
+          $ref: "#/components/schemas/RiskTier"
+        aiActClassification:
+          $ref: "#/components/schemas/AiActClassification"
+        dataCategories:
+          type: array
+          minItems: 1
+          maxItems: 32
+          items:
+            type: string
+            maxLength: 63
+        useCaseId:
+          type: string
+          format: uuid
+          description: The use case that justifies the agent, by its ID.
+        ownerEmail:
+          type: string
+          maxLength: 320
+          description: |
+            The email address of the person who should own the agent. When it
+            names someone other than the agent's primary owner, the import
+            offers them the agent's ownership, which they accept or decline.
+            Without it, a new agent's primary owner is the caller, and an
+            agent that exists keeps its own.
+        labels:
+          $ref: "#/components/schemas/Labels"
+        harness:
+          $ref: "#/components/schemas/Harness"
+        haltMode:
+          $ref: "#/components/schemas/HaltMode"
+        drillEligible:
+          type: boolean
+    AgentImportResult:
+      type: object
+      additionalProperties: false
+      description: What an import did, or what a dry run would do, agent by agent.
+      required: [dryRun, agents]
+      properties:
+        dryRun:
+          type: boolean
+          description: Whether the outcomes say what the import would do, having written nothing.
+        agents:
+          type: array
+          description: Each agent's outcome, in the order of the file.
+          items:
+            $ref: "#/components/schemas/AgentImportOutcome"
+    AgentImportOutcome:
+      type: object
+      additionalProperties: false
+      description: |
+        What an import did with one agent of the file. `id` is absent from a
+        refusal, and `changed` lists the members that an update changed, by
+        their names in the API.
+      required: [slug, outcome]
+      properties:
+        slug:
+          type: string
+        outcome:
+          type: string
+          enum: [created, updated, unchanged, refused]
+        id:
+          type: string
+          format: uuid
+        changed:
+          type: array
+          items:
+            type: string
+        transfer:
+          $ref: "#/components/schemas/AgentImportTransfer"
+        problem:
+          $ref: "#/components/schemas/AgentImportProblem"
+    AgentImportTransfer:
+      type: object
+      additionalProperties: false
+      description: |
+        The ownership transfer that the import offered to the person that
+        `ownerEmail` names (`offered`), or found pending to them already
+        (`pending`), with its ID; or the problem that refused the offer once
+        the agent was imported (`refused`). A dry run gives no ID.
+      required: [outcome]
+      properties:
+        outcome:
+          type: string
+          enum: [offered, pending, refused]
+        id:
+          type: string
+          format: uuid
+        problem:
+          $ref: "#/components/schemas/AgentImportProblem"
+    AgentImportProblem:
+      type: object
+      additionalProperties: false
+      description: Why the import refused an agent, or an offer of its ownership, with the code and the detail of the problem that the API's own operation answers.
+      required: [code, detail]
+      properties:
+        code:
+          type: string
+          description: The problem's code, as the errors reference lists them.
+        detail:
+          type: string
     TransitionRequest:
       type: object
       additionalProperties: false

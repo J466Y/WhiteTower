@@ -1,0 +1,17 @@
+{
+  "specversion": "1.0",
+  "id": "0192f1d0-3c5a-7e21-8a4b-000000000041",
+  "source": "/core",
+  "type": "whitetower.inventory.imported.v1",
+  "time": "2026-12-03T09:41:27.305Z",
+  "datacontenttype": "application/json",
+  "data": {
+    "actor": {
+      "type": "human",
+      "id": "0192f1c2-7a3b-7c4d-8e5f-0000000000a1"
+    },
+    "dry_run": false,
+    "file_sha256": "3f9a2c41d7e8b5061c4f2a9e7d3b8c1056e4f7a2b9c3d8e1f0a6b5c4d3e2f1a0",
+    "agents": 42
+  }
+}

@@ -74,6 +74,10 @@ func (az *Authorizer) registerDefaults() {
 	// against the agent: ownership, an active agent, a sign-off.
 	az.operations["listAgents"] = PermissionInventoryView
 	az.operations["proposeAgent"] = PermissionAgentPropose
+	// An import proposes the agents whose slugs are new, so it needs the
+	// owner role, as proposing does; the inventory checks each edit and
+	// each offer of ownership as editAgent and requestOwnershipTransfer do.
+	az.operations["importAgents"] = PermissionAgentPropose
 	az.operations["exportAgents"] = PermissionInventoryView
 	az.operations["getAgent"] = PermissionInventoryView
 	az.operations["editAgent"] = PermissionAgentMetadataEdit

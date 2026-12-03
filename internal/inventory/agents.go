@@ -185,6 +185,7 @@ func (inv *Inventory) Propose(ctx context.Context, caller auth.Principal, in New
 			Name:                draft.Name,
 			Description:         draft.Description,
 			Kind:                draft.Kind,
+			Source:              "registered",
 			Vendor:              nonEmpty(draft.Vendor),
 			Framework:           nonEmpty(draft.Framework),
 			DeploymentLocation:  &draft.DeploymentLocation,

@@ -213,6 +213,11 @@ func (s Server) ProposeAgent(ctx context.Context, request gen.ProposeAgentReques
 	return gen.ProposeAgent201JSONResponse{Body: agentOf(a), Headers: gen.ProposeAgent201ResponseHeaders{ETag: ETag(a.Version)}}, nil
 }
 
+// ImportAgents proposes and edits agents from a YAML file (P1-04, step 11).
+func (s Server) ImportAgents(context.Context, gen.ImportAgentsRequestObject) (gen.ImportAgentsResponseObject, error) {
+	return nil, notBuilt()
+}
+
 // GetAgent returns an agent, with its ETag (P1-04, step 2).
 func (s Server) GetAgent(ctx context.Context, request gen.GetAgentRequestObject) (gen.GetAgentResponseObject, error) {
 	p, err := s.inventoryCaller(ctx)
