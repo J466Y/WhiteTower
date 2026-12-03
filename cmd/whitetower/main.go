@@ -347,6 +347,10 @@ func serve(ctx context.Context, cfg config.Config, stdout io.Writer) error {
 		Agents: inv, Logger: logger,
 	})
 
+	// The credentials of agents, which the inventory tells the owners of,
+	// and of modules, which plan P1-07 registers when it approves one.
+	creds := agentid.New(agentid.Options{DB: database, Clock: clock.System, Writer: writer, Authorizer: authorizer, Agents: inv})
+
 	api := rest.Handler(rest.Options{
 		Logger:        logger,
 		Authenticator: authenticator,
@@ -361,6 +365,7 @@ func serve(ctx context.Context, cfg config.Config, stdout io.Writer) error {
 		AuditLog:      auditLog,
 		Inventory:     inv,
 		Catalog:       cat,
+		Credentials:   creds,
 	})
 	drain := server.NewDrain()
 	ready := health.NewReadiness(logger)
