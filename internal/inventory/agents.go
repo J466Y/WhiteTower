@@ -177,7 +177,7 @@ func (in NewAgent) draft() (*Agent, error) {
 	return draft, nil
 }
 
-// propose writes the draft of a caller whom Propose let through, with the
+// propose writes the draft of a caller whom mayPropose let through, with the
 // source given: registered through the API, or imported from a file. It
 // returns the agent's ID.
 func (inv *Inventory) propose(ctx context.Context, caller auth.Principal, draft *Agent, source string) (uuid.UUID, error) {

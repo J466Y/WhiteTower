@@ -71,8 +71,7 @@ type Inventory struct {
 	// imports bounds the imports and dry runs that run at once on this
 	// replica.
 	imports *gate
-	// importDeadline bounds each import: importDeadline, which tests
-	// shorten.
+	// importDeadline bounds each import; tests shorten it.
 	importDeadline time.Duration
 }
 
