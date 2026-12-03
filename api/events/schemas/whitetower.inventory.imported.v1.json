@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Inventory imported",
+  "description": "A person imported agents from a YAML file, or checked one in a dry run, which writes nothing (INV-10; plan P1-04, step 11). It is recorded once the whole file passed its checks, and for an import once it holds the deployment's one place for imports, before the import reads or writes any agent, so that an import that stops midway is recorded too, and one that cannot be recorded is refused. Each agent that the import proposes, edits or offers carries its own event, with the same request ID. The file is named only by the SHA-256 of its bytes, since it may name people by email address (NFR-20).",
+  "type": "object",
+  "required": [
+    "actor",
+    "dry_run",
+    "file_sha256",
+    "agents"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "actor": {
+      "$ref": "common.schema.json#/$defs/actor"
+    },
+    "dry_run": {
+      "description": "Whether the request was a dry run, which writes nothing.",
+      "type": "boolean"
+    },
+    "file_sha256": {
+      "description": "The SHA-256 of the file's bytes, as the request sent them.",
+      "$ref": "common.schema.json#/$defs/sha256"
+    },
+    "agents": {
+      "description": "How many agents the file holds.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 500
+    }
+  }
+}

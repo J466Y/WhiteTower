@@ -363,17 +363,22 @@ func timedOut(ctx context.Context, err error) bool {
 	return ctx.Err() == nil && errors.As(err, &pgErr) && pgErr.Code == "57014"
 }
 
-// gate bounds the costly reads of one kind that run at once on a replica:
-// one per caller, and at most limit in all, so that neither one caller nor a
-// few hold the connections of the pool.
+// gate bounds the costly requests of one kind that run at once on a
+// replica: one per caller, and at most limit in all, so that neither one
+// caller nor a few hold the connections of the pool.
 type gate struct {
-	limit   int
+	limit int
+	// busy is the detail of a refusal at the gate.
+	busy    string
 	mu      sync.Mutex
 	running map[string]bool
 }
 
-func newGate(limit int) *gate {
-	return &gate{limit: limit, running: map[string]bool{}}
+// searchesBusy is the refusal of the gates of searches and exports.
+const searchesBusy = "another of your searches or exports runs, or too many do: retry in a moment"
+
+func newGate(limit int, busy string) *gate {
+	return &gate{limit: limit, busy: busy, running: map[string]bool{}}
 }
 
 // enter lets the caller in, unless a read of theirs already runs, or the
@@ -383,7 +388,7 @@ func (g *gate) enter(caller string) (func(), error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.running[caller] || len(g.running) >= g.limit {
-		return nil, refuse(Busy, "another of your searches or exports runs, or too many do: retry in a moment")
+		return nil, refuse(Busy, "%s", g.busy)
 	}
 	g.running[caller] = true
 	var once sync.Once

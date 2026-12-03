@@ -64,6 +64,66 @@ func (e AgentSource) Valid() bool {
 	}
 }
 
+// Defines values for AgentImportVersion.
+const (
+	N1 AgentImportVersion = 1
+)
+
+// Valid indicates whether the value is a known member of the AgentImportVersion enum.
+func (e AgentImportVersion) Valid() bool {
+	switch e {
+	case N1:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AgentImportOutcomeOutcome.
+const (
+	AgentImportOutcomeOutcomeCreated   AgentImportOutcomeOutcome = "created"
+	AgentImportOutcomeOutcomeRefused   AgentImportOutcomeOutcome = "refused"
+	AgentImportOutcomeOutcomeUnchanged AgentImportOutcomeOutcome = "unchanged"
+	AgentImportOutcomeOutcomeUpdated   AgentImportOutcomeOutcome = "updated"
+)
+
+// Valid indicates whether the value is a known member of the AgentImportOutcomeOutcome enum.
+func (e AgentImportOutcomeOutcome) Valid() bool {
+	switch e {
+	case AgentImportOutcomeOutcomeCreated:
+		return true
+	case AgentImportOutcomeOutcomeRefused:
+		return true
+	case AgentImportOutcomeOutcomeUnchanged:
+		return true
+	case AgentImportOutcomeOutcomeUpdated:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AgentImportTransferOutcome.
+const (
+	AgentImportTransferOutcomeOffered AgentImportTransferOutcome = "offered"
+	AgentImportTransferOutcomePending AgentImportTransferOutcome = "pending"
+	AgentImportTransferOutcomeRefused AgentImportTransferOutcome = "refused"
+)
+
+// Valid indicates whether the value is a known member of the AgentImportTransferOutcome enum.
+func (e AgentImportTransferOutcome) Valid() bool {
+	switch e {
+	case AgentImportTransferOutcomeOffered:
+		return true
+	case AgentImportTransferOutcomePending:
+		return true
+	case AgentImportTransferOutcomeRefused:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AgentKind.
 const (
 	InHouse    AgentKind = "in_house"
@@ -1144,6 +1204,77 @@ type AgentActions struct {
 	LifecycleState LifecycleState `json:"lifecycleState"`
 }
 
+// AgentImport The YAML file that importAgents reads: one document, whose `agents`
+// the import proposes or edits, keyed on their slugs. It is read
+// strictly. Anchors, aliases, tags, duplicate keys, unknown members and
+// nulls are refused, and so is any nesting deeper than this schema's.
+// A text member takes a string, so a value that YAML reads as a number,
+// a boolean, a date or a null, such as `007`, `true` or `2026-01-01`,
+// is quoted.
+type AgentImport struct {
+	Agents []ImportedAgent `json:"agents"`
+
+	// Version The version of the format; 1 is the only one.
+	Version AgentImportVersion `json:"version"`
+}
+
+// AgentImportVersion The version of the format; 1 is the only one.
+type AgentImportVersion int
+
+// AgentImportOutcome What an import did with one agent of the file, or what a dry run would
+// do. `id` is absent from a refusal and from an agent that a dry run
+// would create, and `changed` lists the members that an update changed,
+// by their names in the API.
+type AgentImportOutcome struct {
+	Changed *[]string                 `json:"changed,omitempty"`
+	Id      *openapi_types.UUID       `json:"id,omitempty"`
+	Outcome AgentImportOutcomeOutcome `json:"outcome"`
+
+	// Problem Why the import refused an agent, or an offer of its ownership, with the code and the detail of the problem that the API's own operation answers.
+	Problem *AgentImportProblem `json:"problem,omitempty"`
+	Slug    string              `json:"slug"`
+
+	// Transfer The ownership transfer that the import offered to the person that
+	// `ownerEmail` names (`offered`), or found pending to them already
+	// (`pending`), with its ID; or the problem that refused the offer once
+	// the agent was imported (`refused`). A dry run gives no ID.
+	Transfer *AgentImportTransfer `json:"transfer,omitempty"`
+}
+
+// AgentImportOutcomeOutcome defines model for AgentImportOutcome.Outcome.
+type AgentImportOutcomeOutcome string
+
+// AgentImportProblem Why the import refused an agent, or an offer of its ownership, with the code and the detail of the problem that the API's own operation answers.
+type AgentImportProblem struct {
+	// Code The problem's code, as the errors reference lists them.
+	Code   string `json:"code"`
+	Detail string `json:"detail"`
+}
+
+// AgentImportResult What an import did, or what a dry run would do, agent by agent.
+type AgentImportResult struct {
+	// Agents Each agent's outcome, in the order of the file.
+	Agents []AgentImportOutcome `json:"agents"`
+
+	// DryRun Whether the outcomes say what the import would do, having written nothing.
+	DryRun bool `json:"dryRun"`
+}
+
+// AgentImportTransfer The ownership transfer that the import offered to the person that
+// `ownerEmail` names (`offered`), or found pending to them already
+// (`pending`), with its ID; or the problem that refused the offer once
+// the agent was imported (`refused`). A dry run gives no ID.
+type AgentImportTransfer struct {
+	Id      *openapi_types.UUID        `json:"id,omitempty"`
+	Outcome AgentImportTransferOutcome `json:"outcome"`
+
+	// Problem Why the import refused an agent, or an offer of its ownership, with the code and the detail of the problem that the API's own operation answers.
+	Problem *AgentImportProblem `json:"problem,omitempty"`
+}
+
+// AgentImportTransferOutcome defines model for AgentImportTransfer.Outcome.
+type AgentImportTransferOutcome string
+
 // AgentKind Whether the organization builds the agent, or uses a third party's (INV-01).
 type AgentKind string
 
@@ -1946,6 +2077,62 @@ type HaltMode string
 // section 5.1.1).
 type Harness struct {
 	Description string `json:"description"`
+}
+
+// ImportedAgent An agent of an import, with the members and the bounds of
+// ProposeAgentRequest, and the email of the person who should own it.
+// A new agent takes the defaults of proposeAgent for the members that
+// it does not give; an agent that exists keeps the values of those
+// members, as editAgent keeps them, and an empty vendor or framework
+// clears it.
+type ImportedAgent struct {
+	// AiActClassification The classification under the EU AI Act. A use case classified `prohibited` is never validated.
+	AiActClassification *AiActClassification `json:"aiActClassification,omitempty"`
+	DataCategories      []string             `json:"dataCategories"`
+	DeploymentLocation  string               `json:"deploymentLocation"`
+	Description         string               `json:"description"`
+	DrillEligible       *bool                `json:"drillEligible,omitempty"`
+	Environments        []string             `json:"environments"`
+	Framework           *string              `json:"framework,omitempty"`
+
+	// HaltMode How the agent's enforcement points stop it when it is halted (module contracts, section 5).
+	HaltMode *HaltMode `json:"haltMode,omitempty"`
+
+	// Harness The declaration of what confines the agent where it runs. White Tower
+	// records it in the MVP, and enforces it from Phase 2 (requirements,
+	// section 5.1.1).
+	Harness *Harness `json:"harness,omitempty"`
+
+	// Kind Whether the organization builds the agent, or uses a third party's (INV-01).
+	Kind AgentKind `json:"kind"`
+
+	// Labels Labels, which filters, selector halts and policies use; policies see
+	// them as Cedar tags. At most 64, as the decision profile allows
+	// (CORE-17): keys have 1 to 63 lowercase letters, digits and inner `.`,
+	// `_`, `-` and `/`, and values at most 255 characters. Enforcement points
+	// receive them with the agent's governance state, so they never hold
+	// personal data (CORE-9).
+	Labels *Labels `json:"labels,omitempty"`
+	Name   string  `json:"name"`
+
+	// OwnerEmail The email address of the person who should own the agent. When it
+	// names someone other than the agent's primary owner, the import
+	// offers them the agent's ownership, which they accept or decline.
+	// Without it, a new agent's primary owner is the caller, and an
+	// agent that exists keeps its own.
+	OwnerEmail *string `json:"ownerEmail,omitempty"`
+
+	// RiskTier The agent's risk tier. It sets how often the agent is reviewed,
+	// whether its reviews need a sign-off, and the lease of its enforcement
+	// points.
+	RiskTier RiskTier `json:"riskTier"`
+
+	// Slug The key of the import. An agent with this slug is edited, and otherwise one is proposed.
+	Slug string `json:"slug"`
+
+	// UseCaseId The use case that justifies the agent, by its ID.
+	UseCaseId openapi_types.UUID `json:"useCaseId"`
+	Vendor    *string            `json:"vendor,omitempty"`
 }
 
 // InboxItem Work or a notice for the caller, addressed to them or to one of their roles.
@@ -2853,6 +3040,12 @@ type ExportAgentsParams struct {
 // ExportAgentsParamsFormat defines parameters for ExportAgents.
 type ExportAgentsParamsFormat string
 
+// ImportAgentsParams defines parameters for ImportAgents.
+type ImportAgentsParams struct {
+	// DryRun Checks the file and says what the import would do, without writing anything.
+	DryRun *bool `form:"dryRun,omitempty" json:"dryRun,omitempty"`
+}
+
 // EditAgentParams defines parameters for EditAgent.
 type EditAgentParams struct {
 	// IfMatch The ETag of the version the change applies to (API-03). A change
@@ -3338,6 +3531,9 @@ type ServerInterface interface {
 	// ExportAgents Export agents
 	// (GET /agents/export)
 	ExportAgents(w http.ResponseWriter, r *http.Request, params ExportAgentsParams)
+	// ImportAgents Import agents from a YAML file
+	// (POST /agents/import)
+	ImportAgents(w http.ResponseWriter, r *http.Request, params ImportAgentsParams)
 	// GetAgent Get an agent
 	// (GET /agents/{id})
 	GetAgent(w http.ResponseWriter, r *http.Request, id AgentId)
@@ -3873,6 +4069,39 @@ func (siw *ServerInterfaceWrapper) ExportAgents(w http.ResponseWriter, r *http.R
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ExportAgents(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ImportAgents operation middleware
+func (siw *ServerInterfaceWrapper) ImportAgents(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ImportAgentsParams
+
+	// ------------- Optional query parameter "dryRun" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "dryRun", r.URL.Query(), &params.DryRun, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "dryRun"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "dryRun", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ImportAgents(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -6997,6 +7226,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/agents", wrapper.ListAgents)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/agents", wrapper.ProposeAgent)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/agents/export", wrapper.ExportAgents)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/agents/import", wrapper.ImportAgents)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/agents/{id}", wrapper.GetAgent)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/agents/{id}", wrapper.EditAgent)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/agents/{id}/actions", wrapper.GetAgentActions)
@@ -7211,6 +7441,46 @@ type ExportAgentsdefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response ExportAgentsdefaultApplicationProblemPlusJSONResponse) VisitExportAgentsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ImportAgentsRequestObject struct {
+	Params ImportAgentsParams
+	Body   io.Reader
+}
+
+type ImportAgentsResponseObject interface {
+	VisitImportAgentsResponse(w http.ResponseWriter) error
+}
+
+type ImportAgents200JSONResponse AgentImportResult
+
+func (response ImportAgents200JSONResponse) VisitImportAgentsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ImportAgentsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ImportAgentsdefaultApplicationProblemPlusJSONResponse) VisitImportAgentsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -10308,6 +10578,9 @@ type StrictServerInterface interface {
 	// ExportAgents Export agents
 	// (GET /agents/export)
 	ExportAgents(ctx context.Context, request ExportAgentsRequestObject) (ExportAgentsResponseObject, error)
+	// ImportAgents Import agents from a YAML file
+	// (POST /agents/import)
+	ImportAgents(ctx context.Context, request ImportAgentsRequestObject) (ImportAgentsResponseObject, error)
 	// GetAgent Get an agent
 	// (GET /agents/{id})
 	GetAgent(ctx context.Context, request GetAgentRequestObject) (GetAgentResponseObject, error)
@@ -10644,6 +10917,34 @@ func (sh *strictHandler) ExportAgents(w http.ResponseWriter, r *http.Request, pa
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ExportAgentsResponseObject); ok {
 		if err := validResponse.VisitExportAgentsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ImportAgents operation middleware
+func (sh *strictHandler) ImportAgents(w http.ResponseWriter, r *http.Request, params ImportAgentsParams) {
+	var request ImportAgentsRequestObject
+
+	request.Params = params
+
+	request.Body = r.Body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ImportAgents(ctx, request.(ImportAgentsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ImportAgents")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ImportAgentsResponseObject); ok {
+		if err := validResponse.VisitImportAgentsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

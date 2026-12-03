@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | **Phase** | 1 Core MVP |
-| **Status** | In progress (11 of 12 pull requests) |
+| **Status** | Done (12 of 12 pull requests; see [progress notes](#progress-notes)) |
 | **Size** | L |
 | **Depends on** | P1-03 (and the P1-02 writer); the first pull request of P1-07.1 for pull requests 4 to 8 |
 | **Unblocks** | P1-05, P1-06, P1-08, P1-10.2, P1-16 (steps 1 to 4) |
@@ -138,7 +138,7 @@ A YAML format for agents (with references to use cases and owners by email), a d
 - A third-party agent can be registered at coverage C0 and appears in the inventory.
 - The OpenAPI document is updated, the generated clients compile, and the console side has agreed to the API.
 - A review lists the enabled tooling that the agent has not used within `lifecycle.review_unused_tooling_days`, through the interface P1-16 implements (CAT-09).
-- The security tests assigned to this plan in the [security test catalog](../../security/security-tests.md#p1-04-inventory-and-lifecycle) pass: ST-23, ST-24 and ST-90.
+- The security tests assigned to this plan in the [security test catalog](../../security/security-tests.md#p1-04-inventory-and-lifecycle) pass: ST-23, ST-24, ST-90 and ST-91.
 
 ## Risks and open questions
 
@@ -173,7 +173,7 @@ The plan lands in ten pull requests, the fourth in three parts (the maintainer's
 | 6a. Coverage and instances | 8, through P1-08's interface for C3, stubbed: no agent reaches C3; `listAgentInstances`; the setting `inventory.coverage_period_days` and the table `instance_agent_decisions` (migration `00014`) | Done |
 | 6b. Search and export | 9; ST-24, with cells that start after a `;`, with a tab or a carriage return, or after spaces; the filters of `listUseCases`; the bounds of searches and exports; the audit event of an export, `whitetower.inventory.exported.v1` (the maintainer's decision of 2026-12-01) | Done |
 | 7. Inbox and notifications | 10; the dismissal of items that ask for no action, each member their own copy (P1-17 step 4, DC-4); the notices of T4 to T6 and T11; DC-4's notice of a grant of an approval role; ST-90; `inbox_items.agent_id` and `inbox_dismissals` (migration `00017`) | Done |
-| 8. Bulk import | 11, with its operation; at most 100 agents per transaction, one import at a time, each transaction taking the shared form of the selector halts' advisory lock first | Not started |
+| 8. Bulk import | 11, with its operation; one agent per transaction, within the design note's "at most 100"; one import at a time; the shared form of the selector halts' advisory lock where `Propose` and `Edit` take it; the audit event of an import, `whitetower.inventory.imported.v1`; ST-91 | Done |
 
 ### 2026-10-19: API (PR 1)
 
@@ -723,3 +723,63 @@ A person who keeps only the user role after they were offered a transfer of an a
 - P1-16: a job that declines, in batches and off the agent's locks, the pending requests to enable tooling of agents that were rejected or retired.
 - P1-06: the notices of T7 and T8 to the primary owner, written before the version head is taken, or by a job off the head.
 - P1-17 pull request 3: the kind `setting_changed`, in a migration that also gives it to the trigger `check_inbox_dismissal`, and in the inventory's `dismissible`; and `audit.Writer.RecordID`, to name the change's event.
+
+### 2026-12-03: bulk import (PR 8)
+
+**Decisions of 2026-12-03.** The agent of pull request 8 proposed a design before writing code, and the maintainer and the review decided:
+
+| Question | Decided by | Decision |
+| --- | --- | --- |
+| How many pull requests | The maintainer | One, in commits by area, each built and tested |
+| A request or a job | The review | A request: it runs the whole import and answers each agent's outcome. The caller's authorization stays live, and the request's ID links the import's event to each agent's |
+| The operation | The review | `importAgents`, `POST /agents/import`, with the file as a body of `application/yaml` only, and an optional `dryRun`, false by default. It maps to `agent.propose`: no new permission |
+| The answer | The review | Each agent's slug, outcome (`created`, `updated`, `unchanged` or `refused`), ID, the members that an update changed, the offer of its ownership and the problem that refused it; never the whole agent |
+| The file and its reader | The review | A reader of its own over `yaml.Node`, with the format of `ImportedAgent`. It refuses anchors, aliases, tags, duplicate keys, unknown members, nulls, values of the wrong type, NUL characters and nesting deeper than the format's. A refusal names the agent's position, the line and the member, but quotes a member's name only when it is one of the format's own: an unknown member and a label key are named by their line alone, so that nothing a client wrote is echoed back (T-10). A test keeps the reader's members equal to the schema's |
+| The bounds | The review | 500 agents, the listener's 1 MiB, 30 seconds to send the file and two minutes for the whole import. A gate of one import or dry run per caller and two per replica is taken before the body is read |
+| What refuses the whole file | The review | Every rule that needs nothing but the file, for every agent, before anything else |
+| An agent whose slug exists | The review | Patch semantics: the members that the file gives replace the agent's, and the others keep their values, as `editAgent` keeps them. Edit's checks in Edit's order; an agent that the file does not change opens no transaction; the new refusal "an agent's kind never changes" |
+| Owners named by email | The review | An exact match on `principals.email`, at most two, then `canOwn`, and one refusal for every failure, in the same words. Nobody becomes an owner except through a transfer they accept: an import never reassigns, even for a caller who holds `agent.ownership.reassign` |
+| References to use cases | The review | By `useCaseId` only |
+| What the audit log keeps | The review | One new core event type, `whitetower.inventory.imported.v1`: the actor, `dry_run`, `file_sha256` and the number of agents, without a subject. It is recorded in a transaction of its own, after the whole file passed its checks and, for an import, once it holds the imports' lock, before it reads or writes any agent; an import that cannot be recorded is refused. Dry runs are recorded too. The email addresses never reach an event or a log |
+| How many agents per transaction | The review (the halt path) | One, through exactly the writers of `proposeAgent`, `editAgent` and `requestOwnershipTransfer`: within the design note's "at most 100", and the least time on the version head |
+| The selector halts' lock | The review (the halt path) | The rule of `govstate.SelectorHaltsLock`: a transaction that creates an agent, or changes its labels or its risk tier, takes its shared form first, after the checks of the caller that need no lock. An offer of ownership, or an edit of other members, does not take it |
+| One import at a time | The review (the halt path) | A session-level `pg_try_advisory_lock` on a session of its own (`db.Connect`), in the one-key form, under the named key `importLock`. An import beside another is refused with `rate_limited`; the session is pinged before each agent, and the import stops if it was lost; the lock is let go of, and the session closed, on every path. Dry runs do not take it |
+| A failure midway | The review | The import stops: no partial answer. An error answers `internal`, logged under the request's ID with the agent at which the import stopped, or `unavailable` with `Retry-After` at the deadline. Importing the same file again finishes it |
+| T7 after an edit of the harness | The review | As `editAgent`: the import changes no lifecycle state itself |
+| The caller during a long import | The review | Before the first agent, then at most once a second on the inventory's clock, the import authenticates its request again, through a check that rest's `authenticate` middleware puts in the context; the inventory never holds the credential. A credential revoked, expired or signed out, or an inactive principal, answers `unauthenticated`, and roles that no longer allow `importAgents` answer `forbidden`, as a new request would |
+| A security test | The review | ST-91, of the kind `integration`, since the catalog's check reads one kind per entry; the reader's fuzz test carries its marker too |
+
+**What pull request 8 builds:**
+
+- **The contracts.** The operation `importAgents` and the schemas of the file (`AgentImport`, `ImportedAgent`) and of the answer (`AgentImportResult`, `AgentImportOutcome`, `AgentImportTransfer`, `AgentImportProblem`). The authorizer maps the operation to `agent.propose`, which break-glass sessions, users, auditors and tokens without the scope lack. The event type `whitetower.inventory.imported.v1`, with its schema, example, catalog entry, facts rule and line of the golden file. `CreateAgent` takes the agent's source, `registered` for a proposal and `imported` for an import, and new queries find an agent by its slug, find the active people who hold an email address, and take and let go of the imports' lock. ST-91 in the security test catalog. No migration.
+- **The reader** (`readImport`): one document of UTF-8 text, at most 1 MiB, a mapping of `version: 1` and 1 to 500 agents, each read strictly as the decisions say, then checked as a proposal would check it, in its words (`NewAgent.draft`, which `Propose` now shares). An owner's address that cannot be one, and a slug twice, refuse the file. A file names a vendor or a framework for every agent, the agents that it edits too.
+- **The import** (`Inventory.Import`). In order: the caller's checks (`mayPropose`, which `Propose` now shares), the deadline, the gate of imports, the file read and checked whole, the imports' lock for an import, the event, then each agent in the order of the file, after the ping of the lock's session and, when due, the check of the request.
+  - **An agent whose slug is new** is checked first: its data categories, its use case, the person that its email names, and the caller's right to offer its ownership, so that an agent whose offer would be refused is not created. It is then proposed by `propose`, the write of `Propose`, with the source `imported`, and its ownership is offered by `requestTransfer`, the write of `RequestTransfer`, in a transaction of its own. An address that names the caller offers nothing.
+  - **An agent whose slug exists** is read without a lock, then checked as Edit checks it: a caller who may not see it gets the words of a slug that a proposal finds taken, then `mayEdit`, then `checkEdit` (Edit's checks after the version, which Edit now shares), then the kind. Only the members that differ from the agent's are edited, by `edit`, the write of `Edit`, at the version that the import read, so that the edit takes the selector halts' lock only when they hold the labels or the risk tier. Its ownership is offered when its email names someone other than its primary owner and the recipient of its pending transfer, with the refusals of `requestOwnershipTransfer`, checked before the edit. A refusal of the offer once the agent is imported, which only a race allows, is the offer's outcome, and a refusal about the person keeps the words of an address that names no one.
+  - **A dry run** makes the same checks and reads, writes nothing, takes no lock, and gives no ID of a transfer.
+- **The halt path.** Every refusal of an agent comes from plain reads before its transactions take any lock. Each transaction holds one agent, takes the selector halts' shared lock only as `Propose` and `Edit` do, and takes the version head as one proposal or one edit does. An offer writes its recipient's inbox in a transaction that takes no version. The imports' lock is nothing that a halt takes.
+- **Through the API.** A strict middleware, inside `authorize`, refuses a body not sent as `application/yaml` and gives the client 30 seconds to send it. A body over the listener's bound answers `payload_too_large`, and one that does not arrive in time `bad_request`. The answer gives each refusal as the code and the detail of the problem that the API's own operation answers. The errors reference widens `bad_request`, `rate_limited` and `unavailable`.
+
+**Tests:**
+
+- The reader: a file with every member and one with only those it must give, as a proposal and as an edit read them; each refusal of the format, at its position and line, and never echoing what the file wrote (ST-91): text that is not UTF-8, no document or two, YAML that does not parse, anchors, aliases and an alias bomb, tags, nulls, numbers, booleans and dates for text, deeper nesting, unknown members, members and label keys twice, NUL, a huge text, a missing member, a malformed use case, owner's address, slug, kind or risk tier, neither a vendor nor a framework, 501 agents and a slug twice; a file over 1 MiB; the reader's members, requirements and bound against the OpenAPI document's; and a fuzz test with ST-91's marker, seeded with deep nesting, an alias bomb, anchors, several documents, duplicate keys, huge scalars, nulls, bytes that are not UTF-8 and a byte order mark, run for 60 seconds.
+- The import: three agents proposed as drafts of the importer, with the source `imported`, a version each, one offered to the person that its email names, whose inbox holds the offer, and none for an address that names the caller; the import's event, with its digest, and every event under the request's ID, none holding an address. Importing the same file again: every agent unchanged, the offer pending, and no new version, change or offer. An edit of the members that differ, keeping those that the file leaves out. Each refusal in the words of the API's own operation, compared with what it answers (ST-91): another owner's agent, a retired agent, the use case of a proposed agent, a kind changed, a rejected or missing use case, a category the setting lacks, a pending transfer to someone else, and an address that names no one, two people, an inactive person, a user, or a person only in another case, all in the same words; nothing of a refused agent changes, while the file's other agent is imported. An operator who also holds the owner role edits another's agent and offers it to no one (ST-91). A dry run that writes nothing, names no one and says what the import then does. Every caller but a person with the owner role, a token without the scope and a break-glass session among them, refused before the file is read (ST-91). An import refused while another holds the lock, beside a dry run that runs and a malformed file refused as such, then the import once the lock is free; the gate of imports. An import that fails at its second agent, keeps the first, and is finished by the same file; one that runs out of time. The request checked once while the clock stands still, and an import stopped by the third check, one second of the clock per agent, keeping the agents before it. While another session holds the selector halts' lock and an agent's row, an import of refused agents answers at once, and an edit of the name does not wait, while a creation and an edit of the labels wait (ST-91). Offers that write the inbox in transactions that take no version.
+- Through the API: each member of the answer, a dry run without IDs, a refusal's problem, and an agent read back with its source and its pending transfer; another type than YAML, an anchor, an unknown member named by its line alone, a file over 1 MiB, and the user role refused (ST-91); and an import stopped before its first agent by a revoked session or a credential that names someone else (`unauthenticated`), or a token whose scopes no longer allow it (`forbidden`), having imported nothing (ST-91).
+
+**Differences from the plan:**
+
+- Step 11 names references to use cases and owners by email: use cases are named by ID, since they have no key that people read and their titles are not unique.
+- A file names a vendor or a framework for every agent, the agents it edits too, which `editAgent` does not ask: the import checks the whole file before it reads which agents exist.
+
+**Known limits:**
+
+- White Tower does not check `email_verified`, and email addresses are unique nowhere, so an address resolves to whoever holds it at the identity provider. The transfer still needs that person's acceptance, and an address that two people hold is refused.
+- Each import of a file offers again a transfer that its recipient declined.
+- A dry run tells whether an address names exactly one active person with the owner role, and whether that person is the agent's primary owner or the recipient of its pending transfer, without naming them. Dry runs are recorded in the audit log, as imports are.
+- Checking the request again slides a session's idle expiry, as any request does.
+
+**Follow-ups:**
+
+- P1-03: keep the identity provider's `email_verified`, and resolve only verified addresses.
+- P1-11: `wtctl import`, through `importAgents`. P1-10.2: the console's upload of a file.
+- Delegates named by email in the file.

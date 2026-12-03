@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -70,6 +71,11 @@ type Inventory struct {
 	searches *gate
 	// exports bounds the exports that run at once on this replica.
 	exports *gate
+	// imports bounds the imports and dry runs that run at once on this
+	// replica.
+	imports *gate
+	// importDeadline bounds each import; tests shorten it.
+	importDeadline time.Duration
 }
 
 // New returns the inventory.
@@ -86,8 +92,11 @@ func New(opts Options) *Inventory {
 		stoppable:   opts.HaltCoverage,
 		credentials: opts.Credentials,
 		roleMapping: opts.RoleMapping,
-		searches:    newGate(searchesAtOnce),
-		exports:     newGate(exportsAtOnce),
+		searches:    newGate(searchesAtOnce, searchesBusy),
+		exports:     newGate(exportsAtOnce, searchesBusy),
+		imports:     newGate(importsAtOnce, importsBusy),
+
+		importDeadline: importDeadline,
 	}
 }
 

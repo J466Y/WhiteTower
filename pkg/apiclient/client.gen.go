@@ -63,6 +63,66 @@ func (e AgentSource) Valid() bool {
 	}
 }
 
+// Defines values for AgentImportVersion.
+const (
+	N1 AgentImportVersion = 1
+)
+
+// Valid indicates whether the value is a known member of the AgentImportVersion enum.
+func (e AgentImportVersion) Valid() bool {
+	switch e {
+	case N1:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AgentImportOutcomeOutcome.
+const (
+	AgentImportOutcomeOutcomeCreated   AgentImportOutcomeOutcome = "created"
+	AgentImportOutcomeOutcomeRefused   AgentImportOutcomeOutcome = "refused"
+	AgentImportOutcomeOutcomeUnchanged AgentImportOutcomeOutcome = "unchanged"
+	AgentImportOutcomeOutcomeUpdated   AgentImportOutcomeOutcome = "updated"
+)
+
+// Valid indicates whether the value is a known member of the AgentImportOutcomeOutcome enum.
+func (e AgentImportOutcomeOutcome) Valid() bool {
+	switch e {
+	case AgentImportOutcomeOutcomeCreated:
+		return true
+	case AgentImportOutcomeOutcomeRefused:
+		return true
+	case AgentImportOutcomeOutcomeUnchanged:
+		return true
+	case AgentImportOutcomeOutcomeUpdated:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AgentImportTransferOutcome.
+const (
+	AgentImportTransferOutcomeOffered AgentImportTransferOutcome = "offered"
+	AgentImportTransferOutcomePending AgentImportTransferOutcome = "pending"
+	AgentImportTransferOutcomeRefused AgentImportTransferOutcome = "refused"
+)
+
+// Valid indicates whether the value is a known member of the AgentImportTransferOutcome enum.
+func (e AgentImportTransferOutcome) Valid() bool {
+	switch e {
+	case AgentImportTransferOutcomeOffered:
+		return true
+	case AgentImportTransferOutcomePending:
+		return true
+	case AgentImportTransferOutcomeRefused:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AgentKind.
 const (
 	InHouse    AgentKind = "in_house"
@@ -1143,6 +1203,77 @@ type AgentActions struct {
 	LifecycleState LifecycleState `json:"lifecycleState"`
 }
 
+// AgentImport The YAML file that importAgents reads: one document, whose `agents`
+// the import proposes or edits, keyed on their slugs. It is read
+// strictly. Anchors, aliases, tags, duplicate keys, unknown members and
+// nulls are refused, and so is any nesting deeper than this schema's.
+// A text member takes a string, so a value that YAML reads as a number,
+// a boolean, a date or a null, such as `007`, `true` or `2026-01-01`,
+// is quoted.
+type AgentImport struct {
+	Agents []ImportedAgent `json:"agents"`
+
+	// Version The version of the format; 1 is the only one.
+	Version AgentImportVersion `json:"version"`
+}
+
+// AgentImportVersion The version of the format; 1 is the only one.
+type AgentImportVersion int
+
+// AgentImportOutcome What an import did with one agent of the file, or what a dry run would
+// do. `id` is absent from a refusal and from an agent that a dry run
+// would create, and `changed` lists the members that an update changed,
+// by their names in the API.
+type AgentImportOutcome struct {
+	Changed *[]string                 `json:"changed,omitempty"`
+	Id      *openapi_types.UUID       `json:"id,omitempty"`
+	Outcome AgentImportOutcomeOutcome `json:"outcome"`
+
+	// Problem Why the import refused an agent, or an offer of its ownership, with the code and the detail of the problem that the API's own operation answers.
+	Problem *AgentImportProblem `json:"problem,omitempty"`
+	Slug    string              `json:"slug"`
+
+	// Transfer The ownership transfer that the import offered to the person that
+	// `ownerEmail` names (`offered`), or found pending to them already
+	// (`pending`), with its ID; or the problem that refused the offer once
+	// the agent was imported (`refused`). A dry run gives no ID.
+	Transfer *AgentImportTransfer `json:"transfer,omitempty"`
+}
+
+// AgentImportOutcomeOutcome defines model for AgentImportOutcome.Outcome.
+type AgentImportOutcomeOutcome string
+
+// AgentImportProblem Why the import refused an agent, or an offer of its ownership, with the code and the detail of the problem that the API's own operation answers.
+type AgentImportProblem struct {
+	// Code The problem's code, as the errors reference lists them.
+	Code   string `json:"code"`
+	Detail string `json:"detail"`
+}
+
+// AgentImportResult What an import did, or what a dry run would do, agent by agent.
+type AgentImportResult struct {
+	// Agents Each agent's outcome, in the order of the file.
+	Agents []AgentImportOutcome `json:"agents"`
+
+	// DryRun Whether the outcomes say what the import would do, having written nothing.
+	DryRun bool `json:"dryRun"`
+}
+
+// AgentImportTransfer The ownership transfer that the import offered to the person that
+// `ownerEmail` names (`offered`), or found pending to them already
+// (`pending`), with its ID; or the problem that refused the offer once
+// the agent was imported (`refused`). A dry run gives no ID.
+type AgentImportTransfer struct {
+	Id      *openapi_types.UUID        `json:"id,omitempty"`
+	Outcome AgentImportTransferOutcome `json:"outcome"`
+
+	// Problem Why the import refused an agent, or an offer of its ownership, with the code and the detail of the problem that the API's own operation answers.
+	Problem *AgentImportProblem `json:"problem,omitempty"`
+}
+
+// AgentImportTransferOutcome defines model for AgentImportTransfer.Outcome.
+type AgentImportTransferOutcome string
+
 // AgentKind Whether the organization builds the agent, or uses a third party's (INV-01).
 type AgentKind string
 
@@ -1945,6 +2076,62 @@ type HaltMode string
 // section 5.1.1).
 type Harness struct {
 	Description string `json:"description"`
+}
+
+// ImportedAgent An agent of an import, with the members and the bounds of
+// ProposeAgentRequest, and the email of the person who should own it.
+// A new agent takes the defaults of proposeAgent for the members that
+// it does not give; an agent that exists keeps the values of those
+// members, as editAgent keeps them, and an empty vendor or framework
+// clears it.
+type ImportedAgent struct {
+	// AiActClassification The classification under the EU AI Act. A use case classified `prohibited` is never validated.
+	AiActClassification *AiActClassification `json:"aiActClassification,omitempty"`
+	DataCategories      []string             `json:"dataCategories"`
+	DeploymentLocation  string               `json:"deploymentLocation"`
+	Description         string               `json:"description"`
+	DrillEligible       *bool                `json:"drillEligible,omitempty"`
+	Environments        []string             `json:"environments"`
+	Framework           *string              `json:"framework,omitempty"`
+
+	// HaltMode How the agent's enforcement points stop it when it is halted (module contracts, section 5).
+	HaltMode *HaltMode `json:"haltMode,omitempty"`
+
+	// Harness The declaration of what confines the agent where it runs. White Tower
+	// records it in the MVP, and enforces it from Phase 2 (requirements,
+	// section 5.1.1).
+	Harness *Harness `json:"harness,omitempty"`
+
+	// Kind Whether the organization builds the agent, or uses a third party's (INV-01).
+	Kind AgentKind `json:"kind"`
+
+	// Labels Labels, which filters, selector halts and policies use; policies see
+	// them as Cedar tags. At most 64, as the decision profile allows
+	// (CORE-17): keys have 1 to 63 lowercase letters, digits and inner `.`,
+	// `_`, `-` and `/`, and values at most 255 characters. Enforcement points
+	// receive them with the agent's governance state, so they never hold
+	// personal data (CORE-9).
+	Labels *Labels `json:"labels,omitempty"`
+	Name   string  `json:"name"`
+
+	// OwnerEmail The email address of the person who should own the agent. When it
+	// names someone other than the agent's primary owner, the import
+	// offers them the agent's ownership, which they accept or decline.
+	// Without it, a new agent's primary owner is the caller, and an
+	// agent that exists keeps its own.
+	OwnerEmail *string `json:"ownerEmail,omitempty"`
+
+	// RiskTier The agent's risk tier. It sets how often the agent is reviewed,
+	// whether its reviews need a sign-off, and the lease of its enforcement
+	// points.
+	RiskTier RiskTier `json:"riskTier"`
+
+	// Slug The key of the import. An agent with this slug is edited, and otherwise one is proposed.
+	Slug string `json:"slug"`
+
+	// UseCaseId The use case that justifies the agent, by its ID.
+	UseCaseId openapi_types.UUID `json:"useCaseId"`
+	Vendor    *string            `json:"vendor,omitempty"`
 }
 
 // InboxItem Work or a notice for the caller, addressed to them or to one of their roles.
@@ -2852,6 +3039,12 @@ type ExportAgentsParams struct {
 // ExportAgentsParamsFormat defines parameters for ExportAgents.
 type ExportAgentsParamsFormat string
 
+// ImportAgentsParams defines parameters for ImportAgents.
+type ImportAgentsParams struct {
+	// DryRun Checks the file and says what the import would do, without writing anything.
+	DryRun *bool `form:"dryRun,omitempty" json:"dryRun,omitempty"`
+}
+
 // EditAgentParams defines parameters for EditAgent.
 type EditAgentParams struct {
 	// IfMatch The ETag of the version the change applies to (API-03). A change
@@ -3481,6 +3674,69 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /agents/export (the `ExportAgents` operationId).
 	ExportAgents(ctx context.Context, params *ExportAgentsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ImportAgentsWithBody Import agents from a YAML file
+	//
+	// Proposes and edits agents in bulk from a YAML file, keyed on their
+	// slugs, to onboard an existing fleet (INV-10). The file is an
+	// `AgentImport`, sent as `application/yaml`. An import grants nothing
+	// that the API's own operations would not, and changes no lifecycle
+	// state itself:
+	//
+	// - an agent whose slug is new is proposed as `proposeAgent` proposes
+	//   it: a draft whose primary owner is the caller, with the source
+	//   `imported`;
+	// - an agent whose slug exists is edited as `editAgent` edits it, at
+	//   the version that the import read: the members that the file gives
+	//   replace the agent's, and the others keep their values. The kind
+	//   never changes.
+	//
+	// The same permissions, separation of duties and refusals apply, in the
+	// same words. Only a person with the owner role imports.
+	//
+	// An agent's `ownerEmail` names the person who should own it. Nobody
+	// becomes an owner without accepting it: when the email names someone
+	// other than the agent's primary owner, the import offers them the
+	// agent's ownership as `requestOwnershipTransfer` does, and they accept
+	// or decline it in their inbox. An email that does not name exactly one
+	// active person with the owner role is refused, in the same words
+	// whatever the reason. A transfer that its recipient declined is
+	// offered again by each import of the file.
+	//
+	// The whole file is checked first, and refused with `bad_request` that
+	// names the agent's position and the line: a file that is not UTF-8 or
+	// not one YAML document, that has anchors, aliases, tags, duplicate
+	// keys, unknown members, nulls, a value of the wrong type or nesting
+	// deeper than the format's, more than 500 agents or a slug twice, or an
+	// agent that breaks a rule that needs nothing but the file. A member
+	// that the format does not know is named by its line alone. The body
+	// must arrive within 30 seconds.
+	//
+	// Then each agent is imported in a transaction of its own, in the order
+	// of the file, and the answer gives each one's outcome: `created`,
+	// `updated`, `unchanged`, or `refused` with the problem that refused
+	// it. Importing the same file again changes nothing.
+	//
+	// With `dryRun`, nothing is written: the answer says what the import
+	// would do, from what the server holds now, and never names the person
+	// that an email names.
+	//
+	// A caller runs one import or dry run at a time, and the deployment
+	// one import: a request beside another is refused with
+	// `rate_limited`. Each import and each dry run is audited before it
+	// reads or writes any agent (`whitetower.inventory.imported.v1`), and
+	// one that cannot be recorded is refused. Before its first agent, and
+	// then at most once a second, an import checks its request again, and
+	// stops with `unauthenticated` or `forbidden` once a new request would be
+	// refused. An import that fails or stops midway keeps the agents it
+	// imported and answers with a problem: `internal`, or `unavailable` when
+	// it runs out of its two minutes. Import the same file again to finish
+	// it.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /agents/import (the `ImportAgents` operationId).
+	ImportAgentsWithBody(ctx context.Context, params *ImportAgentsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetAgent Get an agent
 	//
@@ -5135,6 +5391,79 @@ func (c *Client) ProposeAgent(ctx context.Context, body ProposeAgentJSONRequestB
 // Corresponds with GET /agents/export (the `ExportAgents` operationId).
 func (c *Client) ExportAgents(ctx context.Context, params *ExportAgentsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewExportAgentsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ImportAgentsWithBody Import agents from a YAML file
+//
+// Proposes and edits agents in bulk from a YAML file, keyed on their
+// slugs, to onboard an existing fleet (INV-10). The file is an
+// `AgentImport`, sent as `application/yaml`. An import grants nothing
+// that the API's own operations would not, and changes no lifecycle
+// state itself:
+//
+//   - an agent whose slug is new is proposed as `proposeAgent` proposes
+//     it: a draft whose primary owner is the caller, with the source
+//     `imported`;
+//   - an agent whose slug exists is edited as `editAgent` edits it, at
+//     the version that the import read: the members that the file gives
+//     replace the agent's, and the others keep their values. The kind
+//     never changes.
+//
+// The same permissions, separation of duties and refusals apply, in the
+// same words. Only a person with the owner role imports.
+//
+// An agent's `ownerEmail` names the person who should own it. Nobody
+// becomes an owner without accepting it: when the email names someone
+// other than the agent's primary owner, the import offers them the
+// agent's ownership as `requestOwnershipTransfer` does, and they accept
+// or decline it in their inbox. An email that does not name exactly one
+// active person with the owner role is refused, in the same words
+// whatever the reason. A transfer that its recipient declined is
+// offered again by each import of the file.
+//
+// The whole file is checked first, and refused with `bad_request` that
+// names the agent's position and the line: a file that is not UTF-8 or
+// not one YAML document, that has anchors, aliases, tags, duplicate
+// keys, unknown members, nulls, a value of the wrong type or nesting
+// deeper than the format's, more than 500 agents or a slug twice, or an
+// agent that breaks a rule that needs nothing but the file. A member
+// that the format does not know is named by its line alone. The body
+// must arrive within 30 seconds.
+//
+// Then each agent is imported in a transaction of its own, in the order
+// of the file, and the answer gives each one's outcome: `created`,
+// `updated`, `unchanged`, or `refused` with the problem that refused
+// it. Importing the same file again changes nothing.
+//
+// With `dryRun`, nothing is written: the answer says what the import
+// would do, from what the server holds now, and never names the person
+// that an email names.
+//
+// A caller runs one import or dry run at a time, and the deployment
+// one import: a request beside another is refused with
+// `rate_limited`. Each import and each dry run is audited before it
+// reads or writes any agent (`whitetower.inventory.imported.v1`), and
+// one that cannot be recorded is refused. Before its first agent, and
+// then at most once a second, an import checks its request again, and
+// stops with `unauthenticated` or `forbidden` once a new request would be
+// refused. An import that fails or stops midway keeps the agents it
+// imported and answers with a problem: `internal`, or `unavailable` when
+// it runs out of its two minutes. Import the same file again to finish
+// it.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /agents/import (the `ImportAgents` operationId).
+func (c *Client) ImportAgentsWithBody(ctx context.Context, params *ImportAgentsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewImportAgentsRequestWithBody(c.Server, params, contentType, body)
 	if err != nil {
 		return nil, err
 	}
@@ -8085,6 +8414,62 @@ func NewExportAgentsRequest(server string, params *ExportAgentsParams) (*http.Re
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewImportAgentsRequestWithBody constructs an http.Request for the ImportAgents method, with any body, and a specified content type
+func NewImportAgentsRequestWithBody(server string, params *ImportAgentsParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/agents/import")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.DryRun != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "dryRun", *params.DryRun, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -12297,6 +12682,69 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /agents/export (the `ExportAgents` operationId).
 	ExportAgentsWithResponse(ctx context.Context, params *ExportAgentsParams, reqEditors ...RequestEditorFn) (*ExportAgentsResponse, error)
 
+	// ImportAgentsWithBodyWithResponse Import agents from a YAML file
+	//
+	// Proposes and edits agents in bulk from a YAML file, keyed on their
+	// slugs, to onboard an existing fleet (INV-10). The file is an
+	// `AgentImport`, sent as `application/yaml`. An import grants nothing
+	// that the API's own operations would not, and changes no lifecycle
+	// state itself:
+	//
+	// - an agent whose slug is new is proposed as `proposeAgent` proposes
+	//   it: a draft whose primary owner is the caller, with the source
+	//   `imported`;
+	// - an agent whose slug exists is edited as `editAgent` edits it, at
+	//   the version that the import read: the members that the file gives
+	//   replace the agent's, and the others keep their values. The kind
+	//   never changes.
+	//
+	// The same permissions, separation of duties and refusals apply, in the
+	// same words. Only a person with the owner role imports.
+	//
+	// An agent's `ownerEmail` names the person who should own it. Nobody
+	// becomes an owner without accepting it: when the email names someone
+	// other than the agent's primary owner, the import offers them the
+	// agent's ownership as `requestOwnershipTransfer` does, and they accept
+	// or decline it in their inbox. An email that does not name exactly one
+	// active person with the owner role is refused, in the same words
+	// whatever the reason. A transfer that its recipient declined is
+	// offered again by each import of the file.
+	//
+	// The whole file is checked first, and refused with `bad_request` that
+	// names the agent's position and the line: a file that is not UTF-8 or
+	// not one YAML document, that has anchors, aliases, tags, duplicate
+	// keys, unknown members, nulls, a value of the wrong type or nesting
+	// deeper than the format's, more than 500 agents or a slug twice, or an
+	// agent that breaks a rule that needs nothing but the file. A member
+	// that the format does not know is named by its line alone. The body
+	// must arrive within 30 seconds.
+	//
+	// Then each agent is imported in a transaction of its own, in the order
+	// of the file, and the answer gives each one's outcome: `created`,
+	// `updated`, `unchanged`, or `refused` with the problem that refused
+	// it. Importing the same file again changes nothing.
+	//
+	// With `dryRun`, nothing is written: the answer says what the import
+	// would do, from what the server holds now, and never names the person
+	// that an email names.
+	//
+	// A caller runs one import or dry run at a time, and the deployment
+	// one import: a request beside another is refused with
+	// `rate_limited`. Each import and each dry run is audited before it
+	// reads or writes any agent (`whitetower.inventory.imported.v1`), and
+	// one that cannot be recorded is refused. Before its first agent, and
+	// then at most once a second, an import checks its request again, and
+	// stops with `unauthenticated` or `forbidden` once a new request would be
+	// refused. An import that fails or stops midway keeps the agents it
+	// imported and answers with a problem: `internal`, or `unavailable` when
+	// it runs out of its two minutes. Import the same file again to finish
+	// it.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /agents/import (the `ImportAgents` operationId).
+	ImportAgentsWithBodyWithResponse(ctx context.Context, params *ImportAgentsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ImportAgentsResponse, error)
+
 	// GetAgentWithResponse Get an agent
 	//
 	// Returns an agent, with the ETag that a change to it must send back.
@@ -14074,6 +14522,54 @@ func (r ExportAgentsResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ExportAgentsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ImportAgentsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AgentImportResult
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ImportAgentsResponse) GetJSON200() *AgentImportResult {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ImportAgentsResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ImportAgentsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ImportAgentsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ImportAgentsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ImportAgentsResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -17834,6 +18330,75 @@ func (c *ClientWithResponses) ExportAgentsWithResponse(ctx context.Context, para
 	return ParseExportAgentsResponse(rsp)
 }
 
+// ImportAgentsWithBodyWithResponse Import agents from a YAML file
+//
+// Proposes and edits agents in bulk from a YAML file, keyed on their
+// slugs, to onboard an existing fleet (INV-10). The file is an
+// `AgentImport`, sent as `application/yaml`. An import grants nothing
+// that the API's own operations would not, and changes no lifecycle
+// state itself:
+//
+//   - an agent whose slug is new is proposed as `proposeAgent` proposes
+//     it: a draft whose primary owner is the caller, with the source
+//     `imported`;
+//   - an agent whose slug exists is edited as `editAgent` edits it, at
+//     the version that the import read: the members that the file gives
+//     replace the agent's, and the others keep their values. The kind
+//     never changes.
+//
+// The same permissions, separation of duties and refusals apply, in the
+// same words. Only a person with the owner role imports.
+//
+// An agent's `ownerEmail` names the person who should own it. Nobody
+// becomes an owner without accepting it: when the email names someone
+// other than the agent's primary owner, the import offers them the
+// agent's ownership as `requestOwnershipTransfer` does, and they accept
+// or decline it in their inbox. An email that does not name exactly one
+// active person with the owner role is refused, in the same words
+// whatever the reason. A transfer that its recipient declined is
+// offered again by each import of the file.
+//
+// The whole file is checked first, and refused with `bad_request` that
+// names the agent's position and the line: a file that is not UTF-8 or
+// not one YAML document, that has anchors, aliases, tags, duplicate
+// keys, unknown members, nulls, a value of the wrong type or nesting
+// deeper than the format's, more than 500 agents or a slug twice, or an
+// agent that breaks a rule that needs nothing but the file. A member
+// that the format does not know is named by its line alone. The body
+// must arrive within 30 seconds.
+//
+// Then each agent is imported in a transaction of its own, in the order
+// of the file, and the answer gives each one's outcome: `created`,
+// `updated`, `unchanged`, or `refused` with the problem that refused
+// it. Importing the same file again changes nothing.
+//
+// With `dryRun`, nothing is written: the answer says what the import
+// would do, from what the server holds now, and never names the person
+// that an email names.
+//
+// A caller runs one import or dry run at a time, and the deployment
+// one import: a request beside another is refused with
+// `rate_limited`. Each import and each dry run is audited before it
+// reads or writes any agent (`whitetower.inventory.imported.v1`), and
+// one that cannot be recorded is refused. Before its first agent, and
+// then at most once a second, an import checks its request again, and
+// stops with `unauthenticated` or `forbidden` once a new request would be
+// refused. An import that fails or stops midway keeps the agents it
+// imported and answers with a problem: `internal`, or `unavailable` when
+// it runs out of its two minutes. Import the same file again to finish
+// it.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /agents/import (the `ImportAgents` operationId).
+func (c *ClientWithResponses) ImportAgentsWithBodyWithResponse(ctx context.Context, params *ImportAgentsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ImportAgentsResponse, error) {
+	rsp, err := c.ImportAgentsWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseImportAgentsResponse(rsp)
+}
+
 // GetAgentWithResponse Get an agent
 //
 // Returns an agent, with the ETag that a change to it must send back.
@@ -20205,6 +20770,39 @@ func ParseExportAgentsResponse(rsp *http.Response) (*ExportAgentsResponse, error
 			headers.ContentDisposition = &value
 		}
 		response.Headers200 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseImportAgentsResponse parses an HTTP response from a ImportAgentsWithResponse call
+func ParseImportAgentsResponse(rsp *http.Response) (*ImportAgentsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ImportAgentsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AgentImportResult
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
 	}
 
 	return response, nil

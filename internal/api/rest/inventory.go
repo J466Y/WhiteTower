@@ -3,6 +3,8 @@ package rest
 import (
 	"context"
 	"errors"
+	"net/http"
+	"os"
 	"time"
 
 	"github.com/google/uuid"
@@ -211,6 +213,57 @@ func (s Server) ProposeAgent(ctx context.Context, request gen.ProposeAgentReques
 		return nil, inventoryError(err)
 	}
 	return gen.ProposeAgent201JSONResponse{Body: agentOf(a), Headers: gen.ProposeAgent201ResponseHeaders{ETag: ETag(a.Version)}}, nil
+}
+
+// ImportAgents proposes and edits agents from a YAML file, or says what it
+// would do with them (P1-04, step 11). importBody has checked the body's type
+// and bounded how long the client takes to send it; the inventory reads it.
+func (s Server) ImportAgents(ctx context.Context, request gen.ImportAgentsRequestObject) (gen.ImportAgentsResponseObject, error) {
+	p, err := s.inventoryCaller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	dryRun := request.Params.DryRun != nil && *request.Params.DryRun
+	res, err := s.inventory.Import(ctx, *p, request.Body, dryRun, recheckOf(ctx))
+	switch {
+	case errors.As(err, new(*http.MaxBytesError)):
+		return nil, problem.New(problem.PayloadTooLarge, "the request body is larger than the server accepts")
+	case errors.Is(err, os.ErrDeadlineExceeded):
+		return nil, problem.New(problem.BadRequest, "the file did not arrive within 30 seconds")
+	case err != nil:
+		return nil, inventoryError(err)
+	}
+	out := gen.ImportAgents200JSONResponse{DryRun: res.DryRun, Agents: make([]gen.AgentImportOutcome, len(res.Agents))}
+	for i, a := range res.Agents {
+		o := gen.AgentImportOutcome{Slug: a.Slug, Outcome: gen.AgentImportOutcomeOutcome(a.Outcome), Problem: importProblemOf(a.Refusal)}
+		if a.ID != uuid.Nil {
+			o.Id = &a.ID
+		}
+		if len(a.Changed) > 0 {
+			o.Changed = &a.Changed
+		}
+		if t := a.Transfer; t != nil {
+			o.Transfer = &gen.AgentImportTransfer{Outcome: gen.AgentImportTransferOutcome(t.Outcome), Problem: importProblemOf(t.Refusal)}
+			if t.ID != uuid.Nil {
+				o.Transfer.Id = &t.ID
+			}
+		}
+		out.Agents[i] = o
+	}
+	return out, nil
+}
+
+// importProblemOf is the problem that the API's own operation answers to a
+// refusal of the inventory, as an import's answer gives it for one agent.
+func importProblemOf(r *inventory.Refusal) *gen.AgentImportProblem {
+	if r == nil {
+		return nil
+	}
+	var p *problem.Problem
+	if !errors.As(inventoryError(r), &p) {
+		return nil
+	}
+	return &gen.AgentImportProblem{Code: string(p.Code), Detail: p.Detail}
 }
 
 // GetAgent returns an agent, with its ETag (P1-04, step 2).

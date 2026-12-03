@@ -96,6 +96,18 @@ func (q *Queries) AgentHaltIssued(ctx context.Context, arg AgentHaltIssuedParams
 	return exists, err
 }
 
+const agentIDBySlug = `-- name: AgentIDBySlug :one
+SELECT id FROM whitetower.agents WHERE slug = $1
+`
+
+// The ID of the agent with the slug given: the key of an import.
+func (q *Queries) AgentIDBySlug(ctx context.Context, slug string) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, agentIDBySlug, slug)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const agentsToSuspend = `-- name: AgentsToSuspend :many
 SELECT c.id, c.owner_inactive, c.review_overdue FROM (
   SELECT a.id,
@@ -308,15 +320,15 @@ func (q *Queries) CoverageFacts(ctx context.Context, arg CoverageFactsParams) ([
 
 const createAgent = `-- name: CreateAgent :exec
 INSERT INTO whitetower.agents (
-  id, slug, name, description, kind, vendor, framework, deployment_location, environments,
+  id, slug, name, description, kind, source, vendor, framework, deployment_location, environments,
   risk_tier, ai_act_classification, data_categories, use_case_id, harness, halt_mode,
   drill_eligible, labels, created_by, created_at, updated_at
 ) VALUES (
-  $1, $2, $3, $4, $5,
-  $6, $7, $8, $9,
-  $10, $11, $12,
-  $13, $14, $15, $16,
-  $17, $18, $19, $19
+  $1, $2, $3, $4, $5, $6,
+  $7, $8, $9, $10,
+  $11, $12, $13,
+  $14, $15, $16, $17,
+  $18, $19, $20, $20
 )
 `
 
@@ -326,6 +338,7 @@ type CreateAgentParams struct {
 	Name                string
 	Description         string
 	Kind                string
+	Source              string
 	Vendor              *string
 	Framework           *string
 	DeploymentLocation  *string
@@ -342,6 +355,8 @@ type CreateAgentParams struct {
 	CreatedAt           time.Time
 }
 
+// Inserts an agent as a draft, registered through the API or imported from a
+// file, as its source says.
 func (q *Queries) CreateAgent(ctx context.Context, arg CreateAgentParams) error {
 	_, err := q.db.Exec(ctx, createAgent,
 		arg.ID,
@@ -349,6 +364,7 @@ func (q *Queries) CreateAgent(ctx context.Context, arg CreateAgentParams) error 
 		arg.Name,
 		arg.Description,
 		arg.Kind,
+		arg.Source,
 		arg.Vendor,
 		arg.Framework,
 		arg.DeploymentLocation,
@@ -767,6 +783,16 @@ func (q *Queries) HasOpenReview(ctx context.Context, agentID uuid.UUID) (bool, e
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const importUnlock = `-- name: ImportUnlock :exec
+SELECT pg_advisory_unlock($1::bigint)
+`
+
+// Lets go of the imports' advisory lock that the session holds.
+func (q *Queries) ImportUnlock(ctx context.Context, lockKey int64) error {
+	_, err := q.db.Exec(ctx, importUnlock, lockKey)
+	return err
 }
 
 const inboxItems = `-- name: InboxItems :many
@@ -1606,6 +1632,37 @@ func (q *Queries) PendingTransfers(ctx context.Context, agentIds []uuid.UUID) ([
 	return items, nil
 }
 
+const peopleByEmail = `-- name: PeopleByEmail :many
+SELECT id FROM whitetower.principals
+WHERE kind = 'human' AND status = 'active' AND email = $1
+ORDER BY id
+LIMIT 2
+`
+
+// The active people whose email address is the one given, exactly as the
+// identity provider or SCIM gave it, at most two: an import names an owner by
+// email address, which nothing makes unique, and refuses one that two people
+// share.
+func (q *Queries) PeopleByEmail(ctx context.Context, email *string) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, peopleByEmail, email)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const primaryAssignment = `-- name: PrimaryAssignment :one
 SELECT id, agent_id, principal_id, role, assigned_by, assigned_at, ended_by, ended_at, end_reason FROM whitetower.agent_owners
 WHERE agent_id = $1 AND role = 'primary' AND ended_at IS NULL
@@ -2133,6 +2190,20 @@ func (q *Queries) TouchAgent(ctx context.Context, arg TouchAgentParams) (int64, 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const tryImportLock = `-- name: TryImportLock :one
+SELECT pg_try_advisory_lock($1::bigint)
+`
+
+// Takes the imports' advisory lock for the session, unless another session
+// holds it: an import holds it on a session of its own, from its first agent
+// to its last.
+func (q *Queries) TryImportLock(ctx context.Context, lockKey int64) (bool, error) {
+	row := q.db.QueryRow(ctx, tryImportLock, lockKey)
+	var pg_try_advisory_lock bool
+	err := row.Scan(&pg_try_advisory_lock)
+	return pg_try_advisory_lock, err
 }
 
 const updateAgent = `-- name: UpdateAgent :execrows

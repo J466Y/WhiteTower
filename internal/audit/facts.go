@@ -54,6 +54,7 @@ var rules = map[string]rule{
 	"whitetower.review.changed.v1":          {actor: "actor", action: "change"},
 	"whitetower.review.reminded.v1":         {actor: "actor"},
 	"whitetower.inventory.exported.v1":      {actor: "actor", fixed: "success"},
+	"whitetower.inventory.imported.v1":      {actor: "actor", fixed: "success"},
 	"whitetower.inbox.item_dismissed.v1":    {actor: "actor", fixed: "success"},
 	"whitetower.credential.registered.v1":   {actor: "actor"},
 	"whitetower.credential.revoked.v1":      {actor: "actor", reason: "reason"},

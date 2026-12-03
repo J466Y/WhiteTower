@@ -195,6 +195,13 @@
     "outcome": "success",
     "reason": ""
   },
+  "whitetower.inventory.imported.v1": {
+    "action": "inventory.imported",
+    "actor_id": "0192f1c2-7a3b-7c4d-8e5f-0000000000a1",
+    "actor_type": "human",
+    "outcome": "success",
+    "reason": ""
+  },
   "whitetower.lease.expired.v1": {
     "action": "lease.expired",
     "actor_id": "0192f1c2-7a3b-7c4d-8e5f-000000000001",
