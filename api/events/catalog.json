@@ -206,6 +206,26 @@
       "example": "examples/whitetower.inbox.item_dismissed.v1.json"
     },
     {
+      "type": "whitetower.credential.registered.v1",
+      "summary": "A person registered a public key as a credential of an agent or a module, with its environment (AID-02, AID-06). The key is named by its JWK thumbprint.",
+      "emitters": [
+        "core"
+      ],
+      "subject": "optional",
+      "schema": "schemas/whitetower.credential.registered.v1.json",
+      "example": "examples/whitetower.credential.registered.v1.json"
+    },
+    {
+      "type": "whitetower.credential.revoked.v1",
+      "summary": "A credential of an agent or a module was revoked, by a person or a service account, by a rotation or by the agent's retirement (AID-05). The key is named by its JWK thumbprint.",
+      "emitters": [
+        "core"
+      ],
+      "subject": "optional",
+      "schema": "schemas/whitetower.credential.revoked.v1.json",
+      "example": "examples/whitetower.credential.revoked.v1.json"
+    },
+    {
       "type": "whitetower.policy.version_approved.v1",
       "summary": "A committee approved a policy version. The subject is the agent for agent-specific policies.",
       "emitters": [

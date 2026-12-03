@@ -20,6 +20,7 @@ import (
 	"go.opentelemetry.io/otel"
 
 	"github.com/J466Y/WhiteTower/api/events"
+	"github.com/J466Y/WhiteTower/internal/agentid"
 	"github.com/J466Y/WhiteTower/internal/api/moduleapi"
 	"github.com/J466Y/WhiteTower/internal/api/rest"
 	"github.com/J466Y/WhiteTower/internal/audit"
@@ -332,6 +333,8 @@ func serve(ctx context.Context, cfg config.Config, stdout io.Writer) error {
 		// Until plan P1-08 brings halts and drills, none covers an agent, so
 		// no agent reaches coverage C3.
 		HaltCoverage: inventory.NoHaltCoverage{},
+		// Retiring an agent revokes every credential it has (T14).
+		Credentials: agentid.NewRetirement(writer),
 	})
 	// The catalog of MCP servers, tools and models. The tooling reports that
 	// fill it arrive through the module API once plan P1-07 wires them. No
@@ -343,6 +346,10 @@ func serve(ctx context.Context, cfg config.Config, stdout io.Writer) error {
 		DB: database, Clock: clock.System, Writer: writer, Policies: catalog.NoPolicies{}, Authorizer: authorizer,
 		Agents: inv, Logger: logger,
 	})
+
+	// The credentials of agents, which the inventory tells the owners of,
+	// and of modules, which plan P1-07 registers when it approves one.
+	creds := agentid.New(agentid.Options{DB: database, Clock: clock.System, Writer: writer, Authorizer: authorizer, Agents: inv})
 
 	api := rest.Handler(rest.Options{
 		Logger:        logger,
@@ -358,6 +365,7 @@ func serve(ctx context.Context, cfg config.Config, stdout io.Writer) error {
 		AuditLog:      auditLog,
 		Inventory:     inv,
 		Catalog:       cat,
+		Credentials:   creds,
 	})
 	drain := server.NewDrain()
 	ready := health.NewReadiness(logger)

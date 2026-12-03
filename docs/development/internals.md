@@ -34,7 +34,7 @@ flowchart LR
 
 Below it, `internal/platform` imports nothing above it (rule `platform`).
 
-Between domains, imports go one way. The catalog imports the inventory, for the `inventory.Tooling` that it implements and the `inventory.UnusedTool` that it returns; the inventory never imports the catalog, and reaches it only through the interfaces that `cmd/whitetower/main.go` wires. The catalog reads ownership and separation of duties through an interface of its own, `catalog.Agents`, which `*inventory.Inventory` satisfies.
+Between domains, imports go one way. The catalog imports the inventory, for the `inventory.Tooling` that it implements and the `inventory.UnusedTool` that it returns; the inventory never imports the catalog, and reaches it only through the interfaces that `cmd/whitetower/main.go` wires. The catalog reads ownership and separation of duties through an interface of its own, `catalog.Agents`, which `*inventory.Inventory` satisfies. The identity domain, `agentid`, and the inventory import neither each other: `agentid.Retirement` implements `inventory.Credentials`, which revokes a retiring agent's credentials, and `agentid.Credentials` reads ownership through `agentid.Agents`, which `*inventory.Inventory` satisfies.
 
 ### State changes run inside InTx, with their audit event
 

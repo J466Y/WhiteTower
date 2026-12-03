@@ -20,15 +20,23 @@ func (f *fixture) credential(t *testing.T, agentID uuid.UUID, status string, las
 	t.Helper()
 	id := uuid.Must(uuid.NewV7())
 	var revoked *time.Time
+	var reason *string
 	if status == "revoked" {
-		revoked = &epoch
+		revoked, reason = &epoch, new("revoked")
 	}
 	f.set(t, `INSERT INTO whitetower.machine_credentials (id, agent_id, key_id, public_jwk, algorithm, thumbprint,
-		  environment, status, created_by, created_at, expires_at, revoked_at, last_used_at)
-		VALUES ($1, $2, 'key-1', '{"kty": "OKP"}', 'EdDSA', $3, 'production', $4, $5, $6, $7, $8, $9)`,
-		id, agentID, id.String(), status, uuid.MustParse(f.omar.ID), epoch.Add(-365*day), optionalTime(expires), revoked,
-		optionalTime(lastUsed))
+		  environment, status, created_by, created_at, expires_at, revoked_at, revocation_reason, last_used_at)
+		VALUES ($1, $2, $3, '{"kty": "OKP", "crv": "Ed25519", "x": "unchecked"}', 'EdDSA', $3, 'production', $4, $5, $6, $7,
+		  $8, $9, $10)`,
+		id, agentID, thumbprintOf(id), status, uuid.MustParse(f.omar.ID), epoch.Add(-365*day), optionalTime(expires), revoked,
+		reason, optionalTime(lastUsed))
 	return id
+}
+
+// thumbprintOf is a thumbprint, unique to the ID given, of the form that the
+// database requires of a credential's.
+func thumbprintOf(id uuid.UUID) string {
+	return strings.ReplaceAll(id.String(), "-", "") + "AAAAAAAAAAA"
 }
 
 // optionalTime is nil for the zero time.
@@ -151,7 +159,8 @@ func TestEachCoverageLevelIsReachedAndLost(t *testing.T) {
 	f.level(t, a.ID, inventory.C2)
 	f.set(t, `UPDATE whitetower.module_instances SET status = 'lost' WHERE id = $1`, ep)
 	f.level(t, a.ID, inventory.C1)
-	f.set(t, `UPDATE whitetower.machine_credentials SET status = 'revoked', revoked_at = $2 WHERE id = $1`, credential, epoch)
+	f.set(t, `UPDATE whitetower.machine_credentials SET status = 'revoked', revoked_at = $2, revocation_reason = 'revoked'
+		WHERE id = $1`, credential, epoch)
 	f.level(t, a.ID, inventory.C0)
 
 	// An enforcement point that authenticates as its module governs an
@@ -211,10 +220,12 @@ func TestFactsThatDoNotHoldGiveNoLevel(t *testing.T) {
 				  capabilities, contract_versions, registered_by)
 				VALUES ($1, 'm-' || $2, 'Guard', 'Example', '1.0.0', '{}', sha256(convert_to($2, 'UTF8')),
 				  '{enforcement-point}', '{v1alpha1}', $3)`, agent, agent.String(), uuid.MustParse(f.omar.ID))
+			id := uuid.Must(uuid.NewV7())
 			f.set(t, `INSERT INTO whitetower.machine_credentials (id, module_id, key_id, public_jwk, algorithm, thumbprint,
-				  status, created_by, last_used_at)
-				VALUES ($1, $2, 'key-1', '{"kty": "OKP"}', 'EdDSA', $3, 'active', $4, $5)`,
-				uuid.Must(uuid.NewV7()), agent, uuid.NewString(), uuid.MustParse(f.omar.ID), recently)
+				  environment, status, created_by, last_used_at)
+				VALUES ($1, $2, $3, '{"kty": "OKP", "crv": "Ed25519", "x": "unchecked"}', 'EdDSA', $3, 'production', 'active', $4,
+				  $5)`,
+				id, agent, thumbprintOf(id), uuid.MustParse(f.omar.ID), recently)
 		}},
 		{"a disconnected enforcement point", reporting(moduleInstance{status: "disconnected"})},
 		{"a lost enforcement point", reporting(moduleInstance{status: "lost"})},

@@ -481,7 +481,21 @@ func (inv *Inventory) mayEdit(ctx context.Context, q *inventorydb.Queries, calle
 // its delegates: the `own` scope of the permission matrix. The domains that
 // act on agents check ownership with it (plan P1-16).
 func (inv *Inventory) IsOwner(ctx context.Context, agentID, principalID uuid.UUID) (bool, error) {
-	own, err := inventorydb.New(inv.db).IsOwner(ctx, inventorydb.IsOwnerParams{AgentID: agentID, PrincipalID: principalID})
+	return isOwner(ctx, inventorydb.New(inv.db), agentID, principalID)
+}
+
+// IsOwnerIn is IsOwner as tx reads it, on tx's connection: a domain that
+// checks ownership again inside its own transaction, under its locks, asks
+// the pool for no second connection, which concurrent transactions that
+// each hold one could leave it waiting for (plan P1-05).
+func (inv *Inventory) IsOwnerIn(ctx context.Context, tx *db.Tx, agentID, principalID uuid.UUID) (bool, error) {
+	return isOwner(ctx, inventorydb.New(tx), agentID, principalID)
+}
+
+// isOwner reports, as q reads it, whether the principal is the agent's
+// primary owner or one of its delegates.
+func isOwner(ctx context.Context, q *inventorydb.Queries, agentID, principalID uuid.UUID) (bool, error) {
+	own, err := q.IsOwner(ctx, inventorydb.IsOwnerParams{AgentID: agentID, PrincipalID: principalID})
 	if err != nil {
 		return false, fmt.Errorf("reading the agent's owners: %w", err)
 	}

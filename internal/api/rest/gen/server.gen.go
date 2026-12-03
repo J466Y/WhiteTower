@@ -367,6 +367,81 @@ func (e CoverageLevel) Valid() bool {
 	}
 }
 
+// Defines values for CredentialAlgorithm.
+const (
+	ES256 CredentialAlgorithm = "ES256"
+	EdDSA CredentialAlgorithm = "EdDSA"
+)
+
+// Valid indicates whether the value is a known member of the CredentialAlgorithm enum.
+func (e CredentialAlgorithm) Valid() bool {
+	switch e {
+	case ES256:
+		return true
+	case EdDSA:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CredentialRevocationReason.
+const (
+	CredentialRevocationReasonAgentRetired CredentialRevocationReason = "agent_retired"
+	CredentialRevocationReasonRevoked      CredentialRevocationReason = "revoked"
+	CredentialRevocationReasonRotated      CredentialRevocationReason = "rotated"
+)
+
+// Valid indicates whether the value is a known member of the CredentialRevocationReason enum.
+func (e CredentialRevocationReason) Valid() bool {
+	switch e {
+	case CredentialRevocationReasonAgentRetired:
+		return true
+	case CredentialRevocationReasonRevoked:
+		return true
+	case CredentialRevocationReasonRotated:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CredentialStatus.
+const (
+	CredentialStatusActive  CredentialStatus = "active"
+	CredentialStatusRevoked CredentialStatus = "revoked"
+)
+
+// Valid indicates whether the value is a known member of the CredentialStatus enum.
+func (e CredentialStatus) Valid() bool {
+	switch e {
+	case CredentialStatusActive:
+		return true
+	case CredentialStatusRevoked:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CredentialEnvironment.
+const (
+	NonProduction CredentialEnvironment = "non_production"
+	Production    CredentialEnvironment = "production"
+)
+
+// Valid indicates whether the value is a known member of the CredentialEnvironment enum.
+func (e CredentialEnvironment) Valid() bool {
+	switch e {
+	case NonProduction:
+		return true
+	case Production:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DeclaredServerTransport.
 const (
 	DeclaredServerTransportHttp  DeclaredServerTransport = "http"
@@ -1759,6 +1834,70 @@ type CreatedToken struct {
 	TokenPrefix string `json:"tokenPrefix"`
 }
 
+// Credential A public key that the agent authenticates with at the token
+// endpoint, named by its RFC 7638 JWK thumbprint, the `kid` of the
+// assertions it signs. An expired credential stays active until it is
+// revoked, but obtains no token.
+type Credential struct {
+	// Algorithm The algorithm of the assertions the key signs.
+	Algorithm CredentialAlgorithm `json:"algorithm"`
+	CreatedAt time.Time           `json:"createdAt"`
+
+	// CreatedBy Who made a change, by pseudonymous principal ID. The system is White Tower itself.
+	CreatedBy Actor `json:"createdBy"`
+
+	// Environment The environment of the tokens a credential may obtain: a production
+	// credential only for an active agent, a non-production one from
+	// `validated` on (AID-04).
+	Environment CredentialEnvironment `json:"environment"`
+	ExpiresAt   *time.Time            `json:"expiresAt,omitempty"`
+
+	// LastUsedAt When it last obtained a token, within an hour.
+	LastUsedAt *time.Time `json:"lastUsedAt,omitempty"`
+
+	// PublicJwk The public key, as a JWK with the members that its thumbprint hashes.
+	PublicJwk map[string]string `json:"publicJwk"`
+
+	// RevocationReason Why it was revoked, by whoever revokedBy names; a retirement is the agent's (T14).
+	RevocationReason *CredentialRevocationReason `json:"revocationReason,omitempty"`
+	RevokedAt        *time.Time                  `json:"revokedAt,omitempty"`
+
+	// RevokedBy Who made a change, by pseudonymous principal ID. The system is White Tower itself.
+	RevokedBy  *Actor           `json:"revokedBy,omitempty"`
+	Status     CredentialStatus `json:"status"`
+	Thumbprint string           `json:"thumbprint"`
+}
+
+// CredentialAlgorithm The algorithm of the assertions the key signs.
+type CredentialAlgorithm string
+
+// CredentialRevocationReason Why it was revoked, by whoever revokedBy names; a retirement is the agent's (T14).
+type CredentialRevocationReason string
+
+// CredentialStatus defines model for Credential.Status.
+type CredentialStatus string
+
+// CredentialEnvironment The environment of the tokens a credential may obtain: a production
+// credential only for an active agent, a non-production one from
+// `validated` on (AID-04).
+type CredentialEnvironment string
+
+// CredentialJwk A public key as a JWK (RFC 7517): `kty` `EC` with `crv` `P-256`,
+// `x` and `y`, or `kty` `OKP` with `crv` `Ed25519` and `x`. It may
+// also carry `alg` (`ES256` or `EdDSA`), `use` (`sig`), `key_ops`
+// (`["verify"]`) and `kid`, which must then be its thumbprint, and
+// nothing else.
+type CredentialJwk map[string]interface{}
+
+// CredentialList defines model for CredentialList.
+type CredentialList struct {
+	Credentials []Credential `json:"credentials"`
+	NextCursor  *string      `json:"nextCursor,omitempty"`
+}
+
+// CredentialPem A public key as a PEM `PUBLIC KEY` block (a SubjectPublicKeyInfo), and nothing else.
+type CredentialPem = string
+
 // DataCategoryList defines model for DataCategoryList.
 type DataCategoryList struct {
 	DataCategories []string `json:"dataCategories"`
@@ -2287,6 +2426,27 @@ type ReassignOwnerRequest struct {
 	Reason      string             `json:"reason"`
 }
 
+// RegisterCredentialRequest A public key, given once, as a JWK or as a PEM text, with the environment of its tokens.
+type RegisterCredentialRequest struct {
+	// Environment The environment of the tokens a credential may obtain: a production
+	// credential only for an active agent, a non-production one from
+	// `validated` on (AID-04).
+	Environment CredentialEnvironment `json:"environment"`
+
+	// ExpiresAt When the credential expires, after now; none when absent.
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+
+	// Jwk A public key as a JWK (RFC 7517): `kty` `EC` with `crv` `P-256`,
+	// `x` and `y`, or `kty` `OKP` with `crv` `Ed25519` and `x`. It may
+	// also carry `alg` (`ES256` or `EdDSA`), `use` (`sig`), `key_ops`
+	// (`["verify"]`) and `kid`, which must then be its thumbprint, and
+	// nothing else.
+	Jwk *CredentialJwk `json:"jwk,omitempty"`
+
+	// Pem A public key as a PEM `PUBLIC KEY` block (a SubjectPublicKeyInfo), and nothing else.
+	Pem *CredentialPem `json:"pem,omitempty"`
+}
+
 // RequestAgentToolingRequest defines model for RequestAgentToolingRequest.
 type RequestAgentToolingRequest struct {
 	Entry  ToolingEntrySelector `json:"entry"`
@@ -2377,6 +2537,22 @@ type ReviewStatus string
 // whether its reviews need a sign-off, and the lease of its enforcement
 // points.
 type RiskTier string
+
+// RotateCredentialRequest The new public key, given once, as a JWK or as a PEM text.
+type RotateCredentialRequest struct {
+	// ExpiresAt When the new credential expires, after now; none when absent.
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+
+	// Jwk A public key as a JWK (RFC 7517): `kty` `EC` with `crv` `P-256`,
+	// `x` and `y`, or `kty` `OKP` with `crv` `Ed25519` and `x`. It may
+	// also carry `alg` (`ES256` or `EdDSA`), `use` (`sig`), `key_ops`
+	// (`["verify"]`) and `kid`, which must then be its thumbprint, and
+	// nothing else.
+	Jwk *CredentialJwk `json:"jwk,omitempty"`
+
+	// Pem A public key as a PEM `PUBLIC KEY` block (a SubjectPublicKeyInfo), and nothing else.
+	Pem *CredentialPem `json:"pem,omitempty"`
+}
 
 // RunState Whether the agent may act now, or a halt of the agent or of the fleet
 // stops it, whatever its lifecycle state (lifecycle, section 2).
@@ -2757,6 +2933,9 @@ type CatalogStatusFilter = []CatalogStatus
 // CatalogToolId defines model for CatalogToolId.
 type CatalogToolId = openapi_types.UUID
 
+// CredentialThumbprint defines model for CredentialThumbprint.
+type CredentialThumbprint = string
+
 // Cursor defines model for Cursor.
 type Cursor = string
 
@@ -2874,6 +3053,15 @@ type EditAgentParams struct {
 	// ETag that is no longer current with `precondition_failed` (threat
 	// model, T-08).
 	IfMatch *IfMatch `json:"If-Match,omitempty"`
+}
+
+// ListAgentCredentialsParams defines parameters for ListAgentCredentials.
+type ListAgentCredentialsParams struct {
+	// Cursor Where the page starts, as the previous page returned it in `nextCursor`.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Limit The page size.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
 // DeclareAgentToolingParams defines parameters for DeclareAgentTooling.
@@ -3242,6 +3430,12 @@ type ProposeAgentJSONRequestBody = ProposeAgentRequest
 // EditAgentJSONRequestBody defines body for EditAgent for application/json ContentType.
 type EditAgentJSONRequestBody = EditAgentRequest
 
+// RegisterAgentCredentialJSONRequestBody defines body for RegisterAgentCredential for application/json ContentType.
+type RegisterAgentCredentialJSONRequestBody = RegisterCredentialRequest
+
+// RotateAgentCredentialJSONRequestBody defines body for RotateAgentCredential for application/json ContentType.
+type RotateAgentCredentialJSONRequestBody = RotateCredentialRequest
+
 // DeclareAgentToolingJSONRequestBody defines body for DeclareAgentTooling for application/json ContentType.
 type DeclareAgentToolingJSONRequestBody = DeclareToolingRequest
 
@@ -3349,6 +3543,18 @@ type ServerInterface interface {
 	// GetAgentActions Get the lifecycle actions open to the caller
 	// (GET /agents/{id}/actions)
 	GetAgentActions(w http.ResponseWriter, r *http.Request, id AgentId)
+	// ListAgentCredentials List an agent's credentials
+	// (GET /agents/{id}/credentials)
+	ListAgentCredentials(w http.ResponseWriter, r *http.Request, id AgentId, params ListAgentCredentialsParams)
+	// RegisterAgentCredential Register a credential of an agent
+	// (POST /agents/{id}/credentials)
+	RegisterAgentCredential(w http.ResponseWriter, r *http.Request, id AgentId)
+	// RevokeAgentCredential Revoke a credential of an agent
+	// (POST /agents/{id}/credentials/{thumbprint}/revoke)
+	RevokeAgentCredential(w http.ResponseWriter, r *http.Request, id AgentId, thumbprint CredentialThumbprint)
+	// RotateAgentCredential Rotate a credential of an agent
+	// (POST /agents/{id}/credentials/{thumbprint}/rotate)
+	RotateAgentCredential(w http.ResponseWriter, r *http.Request, id AgentId, thumbprint CredentialThumbprint)
 	// GetAgentDeclaredTooling Get an agent's declared tooling
 	// (GET /agents/{id}/declared-tooling)
 	GetAgentDeclaredTooling(w http.ResponseWriter, r *http.Request, id AgentId)
@@ -3998,6 +4204,157 @@ func (siw *ServerInterfaceWrapper) GetAgentActions(w http.ResponseWriter, r *htt
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetAgentActions(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListAgentCredentials operation middleware
+func (siw *ServerInterfaceWrapper) ListAgentCredentials(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id AgentId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListAgentCredentialsParams
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAgentCredentials(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RegisterAgentCredential operation middleware
+func (siw *ServerInterfaceWrapper) RegisterAgentCredential(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id AgentId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RegisterAgentCredential(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RevokeAgentCredential operation middleware
+func (siw *ServerInterfaceWrapper) RevokeAgentCredential(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id AgentId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "thumbprint" -------------
+	var thumbprint CredentialThumbprint
+
+	err = runtime.BindStyledParameterWithOptions("simple", "thumbprint", r.PathValue("thumbprint"), &thumbprint, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "thumbprint", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RevokeAgentCredential(w, r, id, thumbprint)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RotateAgentCredential operation middleware
+func (siw *ServerInterfaceWrapper) RotateAgentCredential(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id AgentId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "thumbprint" -------------
+	var thumbprint CredentialThumbprint
+
+	err = runtime.BindStyledParameterWithOptions("simple", "thumbprint", r.PathValue("thumbprint"), &thumbprint, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "thumbprint", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RotateAgentCredential(w, r, id, thumbprint)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -6885,6 +7242,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/agents/{id}/ownership-transfers/{transferId}/accept", wrapper.AcceptOwnershipTransfer)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/agents/{id}/ownership-transfers/{transferId}/decline", wrapper.DeclineOwnershipTransfer)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/agents/{id}/reviews", wrapper.ListAgentReviews)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/agents/{id}/credentials", wrapper.ListAgentCredentials)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/agents/{id}/credentials", wrapper.RegisterAgentCredential)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/agents/{id}/credentials/{thumbprint}/revoke", wrapper.RevokeAgentCredential)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/agents/{id}/credentials/{thumbprint}/rotate", wrapper.RotateAgentCredential)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/use-cases", wrapper.ListUseCases)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/use-cases", wrapper.CreateUseCase)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/use-cases/{id}", wrapper.GetUseCase)
@@ -7255,6 +7616,167 @@ type GetAgentActionsdefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response GetAgentActionsdefaultApplicationProblemPlusJSONResponse) VisitGetAgentActionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAgentCredentialsRequestObject struct {
+	Id     AgentId `json:"id"`
+	Params ListAgentCredentialsParams
+}
+
+type ListAgentCredentialsResponseObject interface {
+	VisitListAgentCredentialsResponse(w http.ResponseWriter) error
+}
+
+type ListAgentCredentials200JSONResponse CredentialList
+
+func (response ListAgentCredentials200JSONResponse) VisitListAgentCredentialsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAgentCredentialsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListAgentCredentialsdefaultApplicationProblemPlusJSONResponse) VisitListAgentCredentialsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterAgentCredentialRequestObject struct {
+	Id   AgentId `json:"id"`
+	Body *RegisterAgentCredentialJSONRequestBody
+}
+
+type RegisterAgentCredentialResponseObject interface {
+	VisitRegisterAgentCredentialResponse(w http.ResponseWriter) error
+}
+
+type RegisterAgentCredential201JSONResponse Credential
+
+func (response RegisterAgentCredential201JSONResponse) VisitRegisterAgentCredentialResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterAgentCredentialdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RegisterAgentCredentialdefaultApplicationProblemPlusJSONResponse) VisitRegisterAgentCredentialResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeAgentCredentialRequestObject struct {
+	Id         AgentId              `json:"id"`
+	Thumbprint CredentialThumbprint `json:"thumbprint"`
+}
+
+type RevokeAgentCredentialResponseObject interface {
+	VisitRevokeAgentCredentialResponse(w http.ResponseWriter) error
+}
+
+type RevokeAgentCredential200JSONResponse Credential
+
+func (response RevokeAgentCredential200JSONResponse) VisitRevokeAgentCredentialResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeAgentCredentialdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RevokeAgentCredentialdefaultApplicationProblemPlusJSONResponse) VisitRevokeAgentCredentialResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RotateAgentCredentialRequestObject struct {
+	Id         AgentId              `json:"id"`
+	Thumbprint CredentialThumbprint `json:"thumbprint"`
+	Body       *RotateAgentCredentialJSONRequestBody
+}
+
+type RotateAgentCredentialResponseObject interface {
+	VisitRotateAgentCredentialResponse(w http.ResponseWriter) error
+}
+
+type RotateAgentCredential201JSONResponse Credential
+
+func (response RotateAgentCredential201JSONResponse) VisitRotateAgentCredentialResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RotateAgentCredentialdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RotateAgentCredentialdefaultApplicationProblemPlusJSONResponse) VisitRotateAgentCredentialResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -10068,6 +10590,18 @@ type StrictServerInterface interface {
 	// GetAgentActions Get the lifecycle actions open to the caller
 	// (GET /agents/{id}/actions)
 	GetAgentActions(ctx context.Context, request GetAgentActionsRequestObject) (GetAgentActionsResponseObject, error)
+	// ListAgentCredentials List an agent's credentials
+	// (GET /agents/{id}/credentials)
+	ListAgentCredentials(ctx context.Context, request ListAgentCredentialsRequestObject) (ListAgentCredentialsResponseObject, error)
+	// RegisterAgentCredential Register a credential of an agent
+	// (POST /agents/{id}/credentials)
+	RegisterAgentCredential(ctx context.Context, request RegisterAgentCredentialRequestObject) (RegisterAgentCredentialResponseObject, error)
+	// RevokeAgentCredential Revoke a credential of an agent
+	// (POST /agents/{id}/credentials/{thumbprint}/revoke)
+	RevokeAgentCredential(ctx context.Context, request RevokeAgentCredentialRequestObject) (RevokeAgentCredentialResponseObject, error)
+	// RotateAgentCredential Rotate a credential of an agent
+	// (POST /agents/{id}/credentials/{thumbprint}/rotate)
+	RotateAgentCredential(ctx context.Context, request RotateAgentCredentialRequestObject) (RotateAgentCredentialResponseObject, error)
 	// GetAgentDeclaredTooling Get an agent's declared tooling
 	// (GET /agents/{id}/declared-tooling)
 	GetAgentDeclaredTooling(ctx context.Context, request GetAgentDeclaredToolingRequestObject) (GetAgentDeclaredToolingResponseObject, error)
@@ -10497,6 +11031,127 @@ func (sh *strictHandler) GetAgentActions(w http.ResponseWriter, r *http.Request,
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetAgentActionsResponseObject); ok {
 		if err := validResponse.VisitGetAgentActionsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListAgentCredentials operation middleware
+func (sh *strictHandler) ListAgentCredentials(w http.ResponseWriter, r *http.Request, id AgentId, params ListAgentCredentialsParams) {
+	var request ListAgentCredentialsRequestObject
+
+	request.Id = id
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListAgentCredentials(ctx, request.(ListAgentCredentialsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListAgentCredentials")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListAgentCredentialsResponseObject); ok {
+		if err := validResponse.VisitListAgentCredentialsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RegisterAgentCredential operation middleware
+func (sh *strictHandler) RegisterAgentCredential(w http.ResponseWriter, r *http.Request, id AgentId) {
+	var request RegisterAgentCredentialRequestObject
+
+	request.Id = id
+
+	var body RegisterAgentCredentialJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RegisterAgentCredential(ctx, request.(RegisterAgentCredentialRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RegisterAgentCredential")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RegisterAgentCredentialResponseObject); ok {
+		if err := validResponse.VisitRegisterAgentCredentialResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RevokeAgentCredential operation middleware
+func (sh *strictHandler) RevokeAgentCredential(w http.ResponseWriter, r *http.Request, id AgentId, thumbprint CredentialThumbprint) {
+	var request RevokeAgentCredentialRequestObject
+
+	request.Id = id
+	request.Thumbprint = thumbprint
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RevokeAgentCredential(ctx, request.(RevokeAgentCredentialRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RevokeAgentCredential")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RevokeAgentCredentialResponseObject); ok {
+		if err := validResponse.VisitRevokeAgentCredentialResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RotateAgentCredential operation middleware
+func (sh *strictHandler) RotateAgentCredential(w http.ResponseWriter, r *http.Request, id AgentId, thumbprint CredentialThumbprint) {
+	var request RotateAgentCredentialRequestObject
+
+	request.Id = id
+	request.Thumbprint = thumbprint
+
+	var body RotateAgentCredentialJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RotateAgentCredential(ctx, request.(RotateAgentCredentialRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RotateAgentCredential")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RotateAgentCredentialResponseObject); ok {
+		if err := validResponse.VisitRotateAgentCredentialResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

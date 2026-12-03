@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/J466Y/WhiteTower/api/events"
+	"github.com/J466Y/WhiteTower/internal/agentid"
 	"github.com/J466Y/WhiteTower/internal/api/rest/gen"
 	"github.com/J466Y/WhiteTower/internal/api/rest/problem"
 	"github.com/J466Y/WhiteTower/internal/audit"
@@ -82,13 +83,15 @@ func inventoryStoreWith(t *testing.T, people map[string]string, covered inventor
 	clk := clocktest.New(time.Date(2026, 10, 19, 9, 0, 0, 0, time.UTC))
 	opts := options(io.Discard)
 	opts.Authorizer = authz.NewAuthorizer()
+	writer := audit.NewWriter(eventCatalog, clk)
 	opts.Inventory = inventory.New(inventory.Options{
-		DB: pool, Clock: clk, Writer: audit.NewWriter(eventCatalog, clk), Authorizer: opts.Authorizer,
+		DB: pool, Clock: clk, Writer: writer, Authorizer: opts.Authorizer,
 		Versions:      govstate.NewVersions(notify.NewMemory(), opts.Logger),
 		Policies:      inventory.NoAgentPolicies{},
 		SelectorHalts: inventory.NoSelectorHalts{},
 		Tooling:       catalog.NewUsage(catalog.UsageOptions{DB: pool, Clock: clk, Logger: opts.Logger}),
 		HaltCoverage:  covered,
+		Credentials:   agentid.NewRetirement(writer),
 		RoleMapping:   map[string]string{"wt-owner": "owner"},
 	})
 	return opts, pool
@@ -759,8 +762,8 @@ func TestInstancesAndCoverageThroughTheAPI(t *testing.T) {
 	// A credential of the agent's own, used within the period, gives it C1.
 	set(`INSERT INTO whitetower.machine_credentials (id, agent_id, key_id, public_jwk, algorithm, thumbprint, environment,
 		  created_by, last_used_at)
-		VALUES ($1, $2, 'key-1', '{"kty": "OKP"}', 'EdDSA', 'thumbprint-1', 'production', $3, $4)`,
-		uuid.New(), agent.Id, uuid.MustParse(olivia), now.Add(-time.Hour))
+		VALUES ($1, $2, $5, '{"kty": "OKP", "crv": "Ed25519", "x": "unchecked"}', 'EdDSA', $5, 'production', $3, $4)`,
+		uuid.New(), agent.Id, uuid.MustParse(olivia), now.Add(-time.Hour), strings.Repeat("A", 43))
 	if res = send(http.MethodGet, "/agents/"+agent.Id.String(), olivia, "", nil); res.status != http.StatusOK ||
 		json.Unmarshal(res.body, &agent) != nil || agent.Coverage != gen.C1 {
 		t.Errorf("getAgent: %d %s", res.status, res.body)

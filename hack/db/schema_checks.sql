@@ -254,4 +254,56 @@ SELECT pg_temp.must_fail('a lifecycle transition at a version its transaction di
     VALUES (gen_random_uuid(), '00000000-0000-7000-8000-000000000020', 'create', 'draft', 'system', -1)$$, '23000');
 RESET ROLE;
 
+-- 7. Machine credentials hold one public key of the kinds the core accepts,
+-- named by its thumbprint, with an environment; they keep their key, and a
+-- revocation is final (plan P1-05).
+SET ROLE wt_app;
+INSERT INTO whitetower.machine_credentials (id, agent_id, key_id, public_jwk, algorithm, thumbprint, environment, created_by)
+  VALUES ('00000000-0000-7000-8000-000000000060', '00000000-0000-7000-8000-000000000020',
+          'kPrK_qmxVWaYVA9wwBF6Iuo3vVzz7TxHCTwXBygrS4k',
+          '{"kty":"OKP","crv":"Ed25519","x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"}', 'EdDSA',
+          'kPrK_qmxVWaYVA9wwBF6Iuo3vVzz7TxHCTwXBygrS4k', 'production', '00000000-0000-7000-8000-000000000001');
+SELECT pg_temp.must_fail('a symmetric key stored as a credential',
+  $$INSERT INTO whitetower.machine_credentials (id, agent_id, key_id, public_jwk, algorithm, thumbprint, environment, created_by)
+    VALUES (gen_random_uuid(), '00000000-0000-7000-8000-000000000020', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+            '{"kty":"OKP","crv":"Ed25519","x":"abc","k":"secret"}', 'EdDSA', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+            'production', '00000000-0000-7000-8000-000000000001')$$, '23514');
+SELECT pg_temp.must_fail('an RSA key stored as an EdDSA credential',
+  $$INSERT INTO whitetower.machine_credentials (id, agent_id, key_id, public_jwk, algorithm, thumbprint, environment, created_by)
+    VALUES (gen_random_uuid(), '00000000-0000-7000-8000-000000000020', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+            '{"kty":"RSA","n":"abc","e":"AQAB"}', 'EdDSA', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+            'production', '00000000-0000-7000-8000-000000000001')$$, '23514');
+SELECT pg_temp.must_fail('a credential whose kid is not its thumbprint',
+  $$INSERT INTO whitetower.machine_credentials (id, agent_id, key_id, public_jwk, algorithm, thumbprint, environment, created_by)
+    VALUES (gen_random_uuid(), '00000000-0000-7000-8000-000000000020', 'my-key',
+            '{"kty":"EC","crv":"P-256","x":"abc","y":"def"}', 'ES256', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+            'production', '00000000-0000-7000-8000-000000000001')$$, '23514');
+SELECT pg_temp.must_fail('a module credential without an environment',
+  $$INSERT INTO whitetower.machine_credentials (id, module_id, key_id, public_jwk, algorithm, thumbprint, created_by)
+    VALUES (gen_random_uuid(), '00000000-0000-7000-8000-000000000050', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+            '{"kty":"EC","crv":"P-256","x":"abc","y":"def"}', 'ES256', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+            '00000000-0000-7000-8000-000000000003')$$, '23502');
+SELECT pg_temp.must_fail('a revocation without its reason',
+  $$UPDATE whitetower.machine_credentials SET status = 'revoked', revoked_at = now()
+    WHERE id = '00000000-0000-7000-8000-000000000060'$$, '23514');
+SELECT pg_temp.must_fail('a credential given another key',
+  $$UPDATE whitetower.machine_credentials SET public_jwk = '{"kty":"OKP","crv":"Ed25519","x":"other"}'
+    WHERE id = '00000000-0000-7000-8000-000000000060'$$, '42501');
+SELECT pg_temp.must_fail('a credential moved to another environment',
+  $$UPDATE whitetower.machine_credentials SET environment = 'non_production'
+    WHERE id = '00000000-0000-7000-8000-000000000060'$$, '42501');
+UPDATE whitetower.machine_credentials SET status = 'revoked', revoked_at = now(), revocation_reason = 'revoked',
+  revoked_by = '00000000-0000-7000-8000-000000000003' WHERE id = '00000000-0000-7000-8000-000000000060';
+SELECT pg_temp.must_fail('a revoked credential made active again',
+  $$UPDATE whitetower.machine_credentials SET status = 'active', revoked_at = NULL, revocation_reason = NULL,
+    revoked_by = NULL WHERE id = '00000000-0000-7000-8000-000000000060'$$, '42501');
+SELECT pg_temp.must_fail('a revocation rewritten',
+  $$UPDATE whitetower.machine_credentials SET revocation_reason = 'agent_retired'
+    WHERE id = '00000000-0000-7000-8000-000000000060'$$, '42501');
+SELECT pg_temp.must_fail('runtime role deletes a credential',
+  $$DELETE FROM whitetower.machine_credentials$$, '42501');
+RESET ROLE;
+SELECT pg_temp.must_fail('owner deletes a credential',
+  $$DELETE FROM whitetower.machine_credentials$$, '42501');
+
 \echo 'All schema checks passed.'

@@ -47,6 +47,8 @@ type Options struct {
 	// HaltCoverage tells which agents a halt or a drill covered, which
 	// coverage C3 needs.
 	HaltCoverage HaltCoverage
+	// Credentials revokes the credentials of an agent that retires (T14).
+	Credentials Credentials
 	// RoleMapping maps IdP groups to roles, as the authentication does: it
 	// tells who holds the owner role, which owning an agent needs.
 	RoleMapping map[string]string
@@ -63,6 +65,7 @@ type Inventory struct {
 	halts       SelectorHalts
 	tooling     Tooling
 	stoppable   HaltCoverage
+	credentials Credentials
 	roleMapping map[string]string
 	// searches bounds the searches that run at once on this replica.
 	searches *gate
@@ -87,6 +90,7 @@ func New(opts Options) *Inventory {
 		halts:       opts.SelectorHalts,
 		tooling:     opts.Tooling,
 		stoppable:   opts.HaltCoverage,
+		credentials: opts.Credentials,
 		roleMapping: opts.RoleMapping,
 		searches:    newGate(searchesAtOnce, searchesBusy),
 		exports:     newGate(exportsAtOnce, searchesBusy),
