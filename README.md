@@ -2,7 +2,7 @@
 
 **An open source, modular, self-hosted control plane for centralized AI agent governance.**
 
-> **Status:** pre-alpha. Nothing here is production-ready yet. Phase 0 (foundations) is closing: the module contracts v0.1 are accepted provisionally, and their last parts are being brought into the code before they are tagged. Phase 1, the core MVP, is under way: see [where the project stands](#where-the-project-stands). Feedback and contributors are welcome.
+> **Status:** pre-alpha. Nothing here is production-ready yet. Phase 0 (foundations) is done but for one step: the module contracts v0.1, accepted provisionally, are in the code, and two independent stacks pass every vector of their conformance kit; their tag, `contracts/v0.1.0`, remains. Phase 1, the core MVP, is under way: see [where the project stands](#where-the-project-stands). Feedback and contributors are welcome.
 
 ---
 
@@ -26,16 +26,31 @@ White Tower does **not** try to reimplement every capability. It provides a smal
 | **Discovery of agents nobody registered** (shadow AI) | 3 |
 | **People's identity and access:** sign-in through the organization's identity provider (OIDC, or SAML through a broker), roles from its groups, separation of duties, break-glass, and the erasure of a person on request | 1, the MVP |
 | **Agent identity** with short-lived credentials | 1, the MVP |
-| Per-task credentials, delegated on behalf of a user | 2 |
+| Per-task credentials, delegated on behalf of a user or of another agent, for multi-agent systems | 2 |
 | **Two-level policies:** organization-wide and agent-specific | 1, the MVP |
 | **Lifecycle, monitoring and a kill switch**, per agent and fleet-wide | 1, the MVP |
-| **Control of agents' tooling:** a catalog of the MCP servers, tools and models each agent may use, approved or blocked for the whole organization and enabled agent by agent, with usage rules in policies | 1, the MVP |
+| **Anomaly detection:** each agent's behavior compared with its own history, by a module that can halt or suspend the agent | 2 |
+| **Control of agents' tooling:** a catalog of the MCP servers, tools and models each agent may use, from any provider, hosted or self-hosted, approved or blocked for the whole organization and enabled agent by agent, with usage rules in policies | 1, the MVP |
 | **Audit and evidence:** a tamper-evident log of every decision and governance change, exported to the organization's SIEM; evidence bundles that an auditor verifies offline; and a [mapping](docs/security/framework-mapping.md) of what the MVP provides to the EU AI Act, ISO/IEC 42001, the GDPR and the OWASP Top 10 for Agentic Applications | 1, the MVP |
 | **Resource control:** token quotas, cost, GPU and local inference | 2 |
 | **Per-agent execution harness** (sandbox) | 2 |
 | A compliance module and GRC export | 3 |
 | **Unified UI and public API** | 1, the MVP |
 | A public SDK for building modules | 3 |
+
+## Identity, actions and context
+
+Governing an agent means knowing who it is, what it is trying to do, and whether doing it makes sense where and when it asks. White Tower answers the three questions on every model call, tool call and offer of a tool that an agent makes through its enforcement point, and decides each one locally, against policies the core distributes.
+
+| Pillar | The question | In the MVP | Later |
+| --- | --- | --- | --- |
+| **Identity** | Who is this agent, and who answers for it? | An inventory entry with an accountable owner and a validated use case; the agent's own identity, with credentials whose private keys White Tower never holds and short-lived tokens, five minutes by default; modules with identities of their own | Per-task tokens on behalf of a user or of another agent (Phase 2) |
+| **Actions** | What is it trying to do? | Each call is a decision request: the action, and the tool or the model as the catalog describes it, never as the agent says. Every decision, and every change of governance, is evidence in a tamper-evident audit log | Gateways for agents that run no enforcement point (Phase 2) |
+| **Context** | Does it make sense now? | Every decision carries what the agent is (its risk tier, data categories, environment, owner and labels, from the inventory and never from the agent); the moment (time, task, trace, and the arguments that the catalog declares, such as the domain an email goes to); and the governance state (lifecycle, halts, suspensions and blocks), checked before any policy | Who the task is for, and the chain of agents behind it; rules over a task's history, such as sequences of calls, counts and data flowing between tools; anomaly detection against each agent's own history (all Phase 2) |
+
+Policies combine the three. For example, an agent of high risk in production may send email only to the organization's own domain, and only in business hours. On purpose, White Tower never sees the agents' prompts, nor the content of their inputs and outputs: policies see only the arguments that the catalog declares, and the audit log records arguments by name or as an HMAC, never their values. Content inspection belongs to guardrails in front of the models, such as an LLM gateway.
+
+**Multi-agent and multi-model systems.** Each agent has its own identity, catalog and policies, whichever model it runs on: the catalog approves models from any provider, self-hosted ones by the digest of their weights, and enables them agent by agent. When one agent calls another, the call is a tool that the caller's catalog must enable, the other agent decides what it does with its own policies, and, when the frameworks pass the trace on, the audit log links both decisions. What the MVP cannot do yet is let an agent's policies see which agent asked, and on whose behalf: Phase 2 adds the chain of agents to delegated tokens and to decisions ([open question Q11](docs/requirements/mvp-requirements.md#12-open-questions)).
 
 ## Architecture
 
@@ -110,11 +125,13 @@ These are the first components we plan to integrate or build. None of them is fi
 | --- | --- |
 | **Works today** | The core's platform: TLS listeners, configuration, structured logs, metrics and traces, PostgreSQL with forward-only migrations and a runtime role that cannot change the schema, and background jobs |
 | | The tamper-evident audit log: every change of the core recorded in the transaction that makes it, sealed into a Merkle tree under signed checkpoints, searchable through the API, exported over OpenTelemetry and JSON Lines, kept by a retention that leaves the rest verifiable, and checked by a verification library that third parties can use ([`pkg/auditverify`](pkg/auditverify/)) |
-| | People's identity and access: sign-in through OIDC, whose tokens never reach the browser, sessions, roles from the identity provider's groups, a permission matrix with separation of duties, API tokens, SCIM deprovisioning, break-glass, and SAML through a broker |
-| | The first part of the inventory: agents, use cases and their owners, through the API |
+| | People's identity and access: sign-in through OIDC, whose tokens never reach the browser, sessions, roles from the identity provider's groups, a permission matrix with separation of duties, API tokens, SCIM deprovisioning, break-glass, an emergency revocation of every session and token, and SAML through a broker |
+| | The inventory and the agents' lifecycle, through the API: agents, use cases, owners, delegates and ownership transfers; the lifecycle from proposal to retirement, with its approvals and periodic reviews; search, filters and export; an inbox of the notices and requests each person must see; and bulk import |
+| | Agents' credentials: public keys, whose private halves White Tower never holds, registered, rotated and revoked by owners and operators, and revoked when an agent retires |
+| | The first parts of the catalog of MCP servers, tools and models: its entries and their review, enabling them agent by agent with a second person, the tooling that people declare, and the handling of what agents will report through the module API, with the secrets in references redacted |
 | | Container images, an evaluation stack with sample data, and a Helm chart |
 | | The module contracts in machine-readable form, and their conformance kit: test vectors that two independent stacks, in Go and in Python, check alike |
-| **Next** | The agents' lifecycle, identities and policies; the module API; the kill switch; the enforcement point for Python agents; the catalog of MCP servers, tools and models; network quarantine; the console and the CLI. Then hardening, release v0.1.0 and the pilot |
+| **Next** | The agents' signing keys and tokens; module registration and the module API; policies and their bundles, with the catalog's usage rules; settings; the kill switch; the enforcement point for Python agents; network quarantine; the console and the CLI. Then hardening, release v0.1.0 and the pilot |
 
 The [plans index](docs/plans/README.md) tracks the status of every plan, and the work queue of [AGENTS.md](AGENTS.md) what comes next.
 
@@ -124,7 +141,7 @@ The [plans index](docs/plans/README.md) tracks the status of every plan, and the
 | --- | --- | --- |
 | **0: Foundations** | Module contracts, data model, threat model | Contracts v0.1 reviewed |
 | **1: Core MVP** | Inventory and identity, audit and evidence, basic UI, control of the MCP servers, tools and models of agents, kill switch through White Tower's enforcement point and network quarantine | Pilot with real agents |
-| **2: Key modules** | LLM gateway and quotas, MCP gateway, per-agent harness | One use case in production |
+| **2: Key modules** | LLM gateway and quotas, MCP gateway, per-agent harness, anomaly detection, and delegation on behalf of users and of other agents | One use case in production |
 | **3: Ecosystem** | Shadow AI discovery, compliance module, third-party module SDK, public release | First third-party module |
 
 The pilot runs on Windows, macOS and Linux, and includes an external security review. Once a pilot passes, external security audits follow, each from its own angle.
@@ -147,6 +164,7 @@ All of them are open for review.
 - Building a new agent framework. LangChain, CrewAI, OpenClaw and others are integrated instead.
 - Serving models. vLLM, llama.cpp, Foundry Local or external APIs are integrated instead.
 - Replacing your IdP, SIEM or EDR. The project integrates with them.
+- Reading agents' prompts and content. White Tower governs what agents may do, and with what; content guardrails sit in front of the models.
 
 ## Contributing
 
