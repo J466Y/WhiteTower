@@ -56,10 +56,12 @@ func registeredInstance(t *testing.T, pool *db.DB, by uuid.UUID) uuid.UUID {
 	t.Helper()
 	ctx := context.Background()
 	module, instance := uuid.New(), uuid.New()
-	if _, err := pool.Exec(ctx, `INSERT INTO whitetower.modules (id, slug, name, vendor, module_version, manifest, manifest_sha256,
-		capabilities, contract_versions, status, registered_by)
-		VALUES ($1, $3, 'EP', 'Acme', '1.0.0', '{}', sha256('{}'), '{enforcement-point}', '{v1alpha1}', 'approved', $2)`,
-		module, by, "ep-"+module.String()[:8]); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO whitetower.modules (id, slug, identity, agents, registered_by, registered_at, updated_at)
+		VALUES ($1, $3, 'module', 'bound', $2, now(), now())`, module, by, "ep-"+module.String()[:8]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE whitetower.modules SET status = 'approved', approved_by = $2, approved_at = now()
+		WHERE id = $1`, module, by); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO whitetower.module_instances (id, module_id, instance_key, identity_kind, module_version,

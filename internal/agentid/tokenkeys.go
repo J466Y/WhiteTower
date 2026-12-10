@@ -78,8 +78,9 @@ const (
 // keyLockClass marks the transaction-level advisory lock that serializes
 // the changes of the token keys: "WTky" in ASCII. Only the rotation job and
 // the withdrawal take it. Like the credentials' ("WTcr"), the catalog's
-// ("WTct") and the jobs' ("WTjb"), it takes the two-key form, whose second
-// key here is 0. Nothing on the halt path takes it.
+// ("WTct"), the modules' ("WTmd", internal/modules) and the jobs' ("WTjb"),
+// it takes the two-key form, whose second key here is 0. Nothing on the halt
+// path takes it.
 const keyLockClass int32 = 0x57546b79
 
 // KeysChannel is the channel on which a change of the signing keys is

@@ -360,9 +360,9 @@ WHERE agent_id = ANY(sqlc.arg(agent_ids)::uuid[]) AND run_state = 'halted';
 -- that starts at since, both times from the application's clock. identified:
 -- an active credential of the agent's own, unexpired, was used, a condition
 -- that the index machine_credentials_key_id serves. governed: a connected
--- instance of an approved module that declares the enforcement-point
--- capability serves the agent and reported decisions on it, as that same
--- pair. A read without a lock.
+-- instance of an approved module with an approved manifest that declares
+-- the enforcement-point capability serves the agent and reported decisions
+-- on it, as that same pair. A read without a lock.
 SELECT a.id,
   EXISTS (
     SELECT 1 FROM whitetower.machine_credentials c
@@ -376,7 +376,11 @@ SELECT a.id,
     JOIN whitetower.module_instances i ON i.id = d.instance_id
     JOIN whitetower.modules m ON m.id = i.module_id
     WHERE d.agent_id = a.id AND d.last_decision_at >= sqlc.arg(since)::timestamptz
-      AND i.status = 'connected' AND m.status = 'approved' AND 'enforcement-point' = ANY(m.capabilities)
+      AND i.status = 'connected' AND m.status = 'approved'
+      AND EXISTS (
+        SELECT 1 FROM whitetower.module_manifests mm
+        WHERE mm.module_id = m.id AND mm.status = 'approved' AND 'enforcement-point' = ANY(mm.capabilities)
+      )
   ) AS governed
 FROM whitetower.agents a
 WHERE a.id = ANY(sqlc.arg(agent_ids)::uuid[]);

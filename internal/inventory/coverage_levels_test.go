@@ -86,11 +86,22 @@ func (f *fixture) instance(t *testing.T, agentID uuid.UUID, in moduleInstance) u
 	if in.status == "disconnected" {
 		disconnectedAt = &in.connectedAt
 	}
-	f.set(t, `INSERT INTO whitetower.modules (id, slug, name, vendor, module_version, manifest, manifest_sha256,
-		  capabilities, contract_versions, status, registered_by, approved_by, approved_at, revoked_by, revoked_at)
-		VALUES ($1, 'm-' || $2, 'Guard', 'Example', '1.0.0', '{}', sha256(convert_to($2, 'UTF8')),
-		  ARRAY[$3], '{v1alpha1}', $4, $5, $6, $7, $8, $9)`,
-		module, module.String(), in.capability, in.moduleStatus, operator, approvedBy, approvedAt, revokedBy, revokedAt)
+	f.set(t, `INSERT INTO whitetower.modules (id, slug, identity, agents, registered_by, registered_at, updated_at)
+		VALUES ($1, 'm-' || $2, 'module', 'bound', $3, $4, $4)`, module, module.String(), operator, in.connectedAt)
+	f.set(t, `INSERT INTO whitetower.module_manifests (id, module_id, sha256, canonical, module_version, vendor, capabilities,
+		  contract_versions, emits, status, uploaded_by, uploaded_at)
+		VALUES ($1, $2, sha256(convert_to('{}', 'UTF8')), convert_to('{}', 'UTF8'), '1.0.0', 'Example', ARRAY[$3],
+		  '{v1alpha1}', '{}', 'pending', $4, $5)`, uuid.Must(uuid.NewV7()), module, in.capability, operator, in.connectedAt)
+	if approvedAt != nil {
+		f.set(t, `UPDATE whitetower.module_manifests SET status = 'approved', decided_by = $2, decided_at = $3 WHERE module_id = $1`,
+			module, approvedBy, approvedAt)
+		f.set(t, `UPDATE whitetower.modules SET status = 'approved', approved_by = $2, approved_at = $3 WHERE id = $1`,
+			module, approvedBy, approvedAt)
+	}
+	if revokedAt != nil {
+		f.set(t, `UPDATE whitetower.modules SET status = 'revoked', revoked_by = $2, revoked_at = $3 WHERE id = $1`,
+			module, revokedBy, revokedAt)
+	}
 	f.set(t, `INSERT INTO whitetower.module_instances (id, module_id, instance_key, identity_kind, module_version,
 		  contract_version, host, status, lease_ttl_seconds, connected_at, last_seen_at, disconnected_at)
 		VALUES ($1, $2, 'pod-' || $3, 'module', '1.0.0', 'v1alpha1', $4, $5, 30, $6, $6, $7)`,
@@ -216,10 +227,8 @@ func TestFactsThatDoNotHoldGiveNoLevel(t *testing.T) {
 		{"an expired credential", func(t *testing.T, agent uuid.UUID) { f.credential(t, agent, "active", recently, epoch) }},
 		{"a credential never used", func(t *testing.T, agent uuid.UUID) { f.credential(t, agent, "active", time.Time{}, time.Time{}) }},
 		{"a credential of a module whose ID is the agent's", func(t *testing.T, agent uuid.UUID) {
-			f.set(t, `INSERT INTO whitetower.modules (id, slug, name, vendor, module_version, manifest, manifest_sha256,
-				  capabilities, contract_versions, registered_by)
-				VALUES ($1, 'm-' || $2, 'Guard', 'Example', '1.0.0', '{}', sha256(convert_to($2, 'UTF8')),
-				  '{enforcement-point}', '{v1alpha1}', $3)`, agent, agent.String(), uuid.MustParse(f.omar.ID))
+			f.set(t, `INSERT INTO whitetower.modules (id, slug, identity, agents, registered_by, registered_at, updated_at)
+				VALUES ($1, 'm-' || $2, 'module', 'bound', $3, $4, $4)`, agent, agent.String(), uuid.MustParse(f.omar.ID), epoch)
 			id := uuid.Must(uuid.NewV7())
 			f.set(t, `INSERT INTO whitetower.machine_credentials (id, module_id, key_id, public_jwk, algorithm, thumbprint,
 				  environment, status, created_by, last_used_at)
@@ -232,6 +241,13 @@ func TestFactsThatDoNotHoldGiveNoLevel(t *testing.T) {
 		{"an enforcement point of a module waiting for approval", reporting(moduleInstance{moduleStatus: "pending"})},
 		{"an enforcement point of a revoked module", reporting(moduleInstance{moduleStatus: "revoked"})},
 		{"a runtime-control module", reporting(moduleInstance{capability: "runtime-control"})},
+		{"an enforcement point whose manifest was retired", func(t *testing.T, agent uuid.UUID) {
+			id := f.instance(t, agent, moduleInstance{})
+			f.set(t, `UPDATE whitetower.module_manifests SET status = 'retired', retired_by = $2, retired_at = $3
+				WHERE module_id = (SELECT module_id FROM whitetower.module_instances WHERE id = $1)`,
+				id, uuid.MustParse(f.omar.ID), epoch)
+			f.decided(t, id, agent, recently)
+		}},
 		{"an enforcement point that reported no decision", func(t *testing.T, agent uuid.UUID) { f.instance(t, agent, moduleInstance{}) }},
 		{"decisions from an enforcement point that serves another agent", func(t *testing.T, agent uuid.UUID) {
 			other := f.propose(t, "other-"+agent.String())
