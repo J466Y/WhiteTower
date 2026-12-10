@@ -328,6 +328,46 @@ func TestTheNewestNextKeySupersedesTheOlderOnes(t *testing.T) {
 		"changed change=retired key_id="+b+" replaced_by="+c)
 }
 
+// Keys that one turn publishes share their creation. The one promoted, the
+// greater ID by the rotation or the one that a withdrawal names, supersedes
+// the others, so that no later turn promotes one of them in its place.
+func TestKeysPublishedTogetherAreSupersededByTheOnePromoted(t *testing.T) {
+	f := setupKeys(t)
+	a, b := f.addKeyFile(t, "a.pem"), f.addKeyFile(t, "b.pem")
+	f.rotate(t)
+	lesser, greater := min(a, b), max(a, b)
+	if got := f.statuses(t, greater, lesser); !slices.Equal(got, []string{"active", "retired"}) {
+		t.Fatalf("statuses %v, want the greater key ID active and the other superseded", got)
+	}
+	f.expectEvents(t, 0,
+		"changed change=published key_id="+lesser,
+		"changed change=published key_id="+greater,
+		"changed change=activated key_id="+greater+" cause=no_active_key",
+		"changed change=retired key_id="+lesser+" replaced_by="+greater)
+	f.clk.Advance(agentid.PromotionDelay)
+	f.rotate(t)
+	f.expectEvents(t, 4)
+
+	c, d := f.addKeyFile(t, "c.pem"), f.addKeyFile(t, "d.pem")
+	f.rotate(t)
+	named, other := min(c, d), max(c, d)
+	if err := f.tokens.Withdraw(context.Background(), agentid.Withdrawal{
+		KeyID: greater, Reason: "compromised", Host: "core-0", Promote: named, Held: f.held(t),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.statuses(t, named, other); !slices.Equal(got, []string{"active", "retired"}) {
+		t.Fatalf("statuses %v, want the key named active and the other superseded", got)
+	}
+	f.expectEvents(t, 6,
+		"withdrawn key_id="+greater+" previous_status=active reason=compromised host=core-0 promoted="+named,
+		"changed change=activated key_id="+named+" cause=withdrawal replaces="+greater,
+		"changed change=retired key_id="+other+" replaced_by="+named)
+	f.clk.Advance(agentid.PromotionDelay)
+	f.rotate(t)
+	f.expectEvents(t, 9)
+}
+
 // Plan P1-05, decision 2: whoever can write the database, and holds no key
 // file, makes no key active, and a key that the database knows already is
 // never published again, whatever its status.

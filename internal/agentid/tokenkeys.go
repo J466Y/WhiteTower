@@ -160,9 +160,10 @@ type rotationRow = agentiddb.TokenKeysToRotateRow
 // Rotate publishes as next each key held that the database does not know,
 // then makes a next key active: the newest one held, at once when no key is
 // active, and otherwise the newest one held that has been published for
-// promotionDelay. The active key it replaces is retired, and so are the next
-// keys older than it, which it supersedes. A key that the database knows
-// already, of any purpose and status, is never published again.
+// promotionDelay. The active key it replaces is retired, and so are the
+// other next keys that are not newer than it, which it supersedes. A key
+// that the database knows already, of any purpose and status, is never
+// published again.
 func (t *TokenKeys) Rotate(ctx context.Context, held map[string]keys.DirKey) error {
 	changed := false
 	err := t.db.InTx(ctx, func(ctx context.Context, tx *db.Tx) error {
@@ -280,13 +281,15 @@ func (t *TokenKeys) publish(ctx context.Context, tx *db.Tx, key keys.ES256, now 
 }
 
 // promote makes a next key active, in place of the key it replaces, if
-// any, and retires the next keys older than it, which it supersedes.
+// any, and retires the other next keys that are not newer than it, which it
+// supersedes: those published in the same turn too, which share its
+// creation, or a later turn would promote one of them in its place.
 func (t *TokenKeys) promote(ctx context.Context, tx *db.Tx, promoted rotationRow, replaces string, next []rotationRow, cause string, at time.Time) error {
 	if err := t.activate(ctx, tx, promoted.KeyID, cause, replaces, at); err != nil {
 		return err
 	}
 	for _, r := range next {
-		if r.KeyID != promoted.KeyID && r.CreatedAt.Before(promoted.CreatedAt) {
+		if r.KeyID != promoted.KeyID && !r.CreatedAt.After(promoted.CreatedAt) {
 			if err := t.retire(ctx, tx, r.KeyID, promoted.KeyID, at); err != nil {
 				return err
 			}
@@ -371,10 +374,10 @@ type keyWithdrawal struct {
 
 // Withdraw takes a token key out of service and out of every replica's
 // JWKS, for good. Withdrawing the active key takes a choice: a next key to
-// make active in its place, which supersedes the next keys older than it,
-// or, when no key is next, no replacement. Keys in one directory may leak
-// together, so no other key is trusted in its place unless the caller names
-// it.
+// make active in its place, which supersedes the other next keys that are
+// not newer than it, or, when no key is next, no replacement. Keys in one
+// directory may leak together, so no other key is trusted in its place
+// unless the caller names it.
 func (t *TokenKeys) Withdraw(ctx context.Context, w Withdrawal) error {
 	if !slices.Contains(withdrawalReasons, w.Reason) {
 		return refuse(Invalid, "the reason %q is not one of %s", w.Reason, strings.Join(withdrawalReasons, ", "))

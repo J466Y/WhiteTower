@@ -76,16 +76,21 @@ func TestTheServerPublishesItsTokenKey(t *testing.T) {
 	}
 }
 
-// keyDir writes keys into a directory of the test's own, and returns it
-// with the keys' IDs, by file name.
-func keyDir(t *testing.T, names ...string) (string, map[string]string) {
+// keyFile writes to dir/name the first new key whose ID accept takes, and
+// returns its ID.
+func keyFile(t *testing.T, dir, name string, accept func(kid string) bool) string {
 	t.Helper()
-	dir := t.TempDir()
-	kids := map[string]string{}
-	for _, name := range names {
+	for {
 		private, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		if err != nil {
 			t.Fatal(err)
+		}
+		kid, err := keys.Thumbprint(&private.PublicKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !accept(kid) {
+			continue
 		}
 		der, err := x509.MarshalPKCS8PrivateKey(private)
 		if err != nil {
@@ -94,11 +99,8 @@ func keyDir(t *testing.T, names ...string) (string, map[string]string) {
 		if err := os.WriteFile(filepath.Join(dir, name), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if kids[name], err = keys.Thumbprint(&private.PublicKey); err != nil {
-			t.Fatal(err)
-		}
+		return kid
 	}
-	return dir, kids
 }
 
 // Plan P1-05, decisions 5 and 6: whitetower keys lists the token keys, with
@@ -107,7 +109,13 @@ func keyDir(t *testing.T, names ...string) (string, map[string]string) {
 // with the host's name. Both need the database and the key directory only.
 func TestTheKeysCommandsListAndWithdrawTokenKeys(t *testing.T) {
 	d := dbtest.New(t)
-	dir, kids := keyDir(t, "a.pem", "b.pem")
+	// The active key's ID starts with a dash, as one in 64 does, which the
+	// command takes only after --.
+	dir := t.TempDir()
+	kids := map[string]string{
+		"a.pem": keyFile(t, dir, "a.pem", func(kid string) bool { return strings.HasPrefix(kid, "-") }),
+		"b.pem": keyFile(t, dir, "b.pem", func(string) bool { return true }),
+	}
 	eventCatalog, err := audit.LoadCatalog(events.Files)
 	if err != nil {
 		t.Fatal(err)
@@ -117,17 +125,17 @@ func TestTheKeysCommandsListAndWithdrawTokenKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	pool := d.Open(t)
-	if err := agentid.NewTokenKeys(agentid.TokenKeysOptions{
+	tokens := agentid.NewTokenKeys(agentid.TokenKeysOptions{
 		DB: pool, Clock: clock.System, Writer: audit.NewWriter(eventCatalog, clock.System), Bus: notify.NewMemory(),
 		Logger: slog.New(slog.DiscardHandler),
-	}).Rotate(context.Background(), held); err != nil {
-		t.Fatal(err)
-	}
-	// The key with the greater ID is active, and the other next.
+	})
+	// a.pem's key is published first, and made active; b.pem's next.
 	active, next := kids["a.pem"], kids["b.pem"]
 	activeFile, nextFile := "a.pem", "b.pem"
-	if active < next {
-		active, next, activeFile, nextFile = next, active, nextFile, activeFile
+	for _, turn := range []map[string]keys.DirKey{{active: held[active]}, held} {
+		if err := tokens.Rotate(context.Background(), turn); err != nil {
+			t.Fatal(err)
+		}
 	}
 	env := append(databaseEnv(d), "WT_MACHINE_IDENTITY_TOKEN_KEY_DIR="+dir)
 	keysCommand := func(args ...string) (int, string, string) {
@@ -156,21 +164,23 @@ func TestTheKeysCommandsListAndWithdrawTokenKeys(t *testing.T) {
 		t.Errorf("the next key: %v", r)
 	}
 
+	// So the key comes after --, and the key promoted after --promote=, as
+	// the command's help says.
 	for _, tt := range []struct {
 		args []string
 		want string
 	}{
-		{[]string{"withdraw", active}, `required flag(s) "reason" not set`},
-		{[]string{"withdraw", active, "--reason", "rotated"}, "refused: the reason"},
-		{[]string{"withdraw", active, "--reason", "compromised"}, "refused: the key " + active + " is active: name the next key"},
-		{[]string{"withdraw", active, "--reason", "compromised", "--no-replacement"}, "the next keys are " + next},
+		{[]string{"withdraw", "--", active}, `required flag(s) "reason" not set`},
+		{[]string{"withdraw", "--reason", "rotated", "--", active}, "refused: the reason"},
+		{[]string{"withdraw", "--reason", "compromised", "--", active}, "refused: the key " + active + " is active: name the next key"},
+		{[]string{"withdraw", "--reason", "compromised", "--no-replacement", "--", active}, "the next keys are " + next},
 	} {
 		if code, _, stderr := keysCommand(tt.args...); code == 0 || !strings.Contains(stderr, tt.want) {
 			t.Errorf("%v: exit code %d, stderr %q, want it to say %q", tt.args, code, stderr, tt.want)
 		}
 	}
 
-	code, out, stderr := keysCommand("withdraw", active, "--reason", "compromised", "--promote", next)
+	code, out, stderr := keysCommand("withdraw", "--reason", "compromised", "--promote="+next, "--", active)
 	if code != 0 || !strings.Contains(out, "Withdrew the key "+active+" (compromised).") || !strings.Contains(out, "The key "+next+" is active in its place.") {
 		t.Fatalf("keys withdraw: exit code %d, stdout %q, stderr %q", code, out, stderr)
 	}

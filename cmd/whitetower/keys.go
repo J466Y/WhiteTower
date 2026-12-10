@@ -82,7 +82,9 @@ func newKeysWithdrawCommand(load func() (config.Config, error)) *cobra.Command {
 			"--promote names a next key to make active in its place, whose file this host's key directory " +
 			"holds; with no key next, --no-replacement accepts that no replica signs access tokens until a " +
 			"new key is added to the key directory. Keys of one directory may leak together: no other key " +
-			"replaces the active one unless named.",
+			"replaces the active one unless named. A key ID may start with a dash: give the key after --, " +
+			"and the key to promote as --promote=<key-id>, as in: whitetower keys withdraw --reason compromised " +
+			"--promote=<key-id> -- <key-id>.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, database, err := openForKeys(load)
