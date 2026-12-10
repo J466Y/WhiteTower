@@ -1,0 +1,18 @@
+{
+  "specversion": "1.0",
+  "id": "0192f1d0-3c5a-7e21-8a4b-0000000000b2",
+  "source": "/core",
+  "type": "whitetower.access_token.refused.v1",
+  "time": "2026-12-10T10:15:07.902Z",
+  "datacontenttype": "application/json",
+  "data": {
+    "client": {
+      "type": "module",
+      "id": "0192f1c2-7a3b-7c4d-8e5f-000000000c01"
+    },
+    "thumbprint": "oKIywvGUpTVTyxMQ3bwIIeQUudfr_CkLMjCE19ECD-U",
+    "resource": "https://machine.whitetower.example.com/module-api",
+    "reason": "assertion_replayed",
+    "assertion_id": "a6c1f0d2-58b4-4f6e-9d3a-0b7e2c4f1a85"
+  }
+}

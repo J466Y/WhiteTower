@@ -6,6 +6,20 @@
     "outcome": "success",
     "reason": "INC-2041: the identity provider was compromised"
   },
+  "whitetower.access_token.issued.v1": {
+    "action": "access_token.issued",
+    "actor_id": "0192f1c2-7a3b-7c4d-8e5f-000000000001",
+    "actor_type": "agent",
+    "outcome": "success",
+    "reason": ""
+  },
+  "whitetower.access_token.refused.v1": {
+    "action": "access_token.refused",
+    "actor_id": "0192f1c2-7a3b-7c4d-8e5f-000000000c01",
+    "actor_type": "module",
+    "outcome": "failure",
+    "reason": "assertion_replayed"
+  },
   "whitetower.action.executed.v1": {
     "action": "tool.invoke",
     "actor_id": "0192f1c2-7a3b-7c4d-8e5f-000000000001",

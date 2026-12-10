@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Access token refused",
+  "description": "The token endpoint refused an access token to an agent or a module whose client assertion it had verified (AID-04; plan P1-05, steps 4 and 5): a claim of the assertion was refused, the assertion was used before, or the governance gate denied the token. Requests refused before the assertion's signature is verified are not recorded. The client learns only a generic OAuth error; the reason is recorded here. The client acted. The event's subject is the agent, when the client is one. A replayed assertion is recorded once per jti.",
+  "type": "object",
+  "required": [
+    "client",
+    "thumbprint",
+    "resource",
+    "reason"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "client": {
+      "$ref": "#/$defs/client"
+    },
+    "thumbprint": {
+      "description": "The credential that signed the client assertion.",
+      "$ref": "#/$defs/thumbprint"
+    },
+    "resource": {
+      "description": "The resource that the token was asked for, one that the core serves.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+    },
+    "reason": {
+      "description": "Why: of the assertion, audience (its aud is not the issuer alone), expired (its exp has passed), lifetime (its exp is too far ahead, or too long after its iat), clock_skew (its iat or nbf is ahead of the core's clock beyond the allowed skew), claims (a claim is missing, malformed or given twice, or it carries act or may_act), assertion_replayed (its jti was used before); of the gate, credential_revoked, credential_expired, lifecycle (the agent's lifecycle state takes no token), environment (its lifecycle state takes no token from a credential of this environment), suspended, halted and fleet_halted (only module API tokens are issued then), module_not_approved, resource (a module asked for another resource than the module API).",
+      "enum": [
+        "audience",
+        "expired",
+        "lifetime",
+        "clock_skew",
+        "claims",
+        "assertion_replayed",
+        "credential_revoked",
+        "credential_expired",
+        "lifecycle",
+        "environment",
+        "suspended",
+        "halted",
+        "fleet_halted",
+        "module_not_approved",
+        "resource"
+      ]
+    },
+    "assertion_id": {
+      "description": "The jti of the assertion, when it has a valid one: printable ASCII, as the client chose it.",
+      "type": "string",
+      "pattern": "^[!-~]{1,255}$"
+    }
+  },
+  "$defs": {
+    "client": {
+      "description": "Who asked for the token: an agent, which the event's subject also names, or a module, by the ID that is its OAuth client ID.",
+      "type": "object",
+      "required": [
+        "type",
+        "id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": [
+            "agent",
+            "module"
+          ]
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/uuid"
+        }
+      }
+    },
+    "thumbprint": {
+      "description": "A key's RFC 7638 JWK thumbprint, with SHA-256, in base64url without padding: the kid of the assertions it signs.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{43}$"
+    }
+  }
+}

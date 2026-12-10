@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Access token issued",
+  "description": "The token endpoint issued an access token to an agent or a module (AID-03, AID-04, AID-06; plan P1-05, steps 4 to 6), once its client assertion was verified and the governance gate allowed it. The client acted. The event's subject is the agent, when the client is one. The credential is named by its RFC 7638 JWK thumbprint, and the token by its jti only: neither the token nor the assertion is ever recorded.",
+  "type": "object",
+  "required": [
+    "client",
+    "thumbprint",
+    "resource",
+    "environment",
+    "token_id",
+    "expires_at",
+    "state_version"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "client": {
+      "$ref": "#/$defs/client"
+    },
+    "thumbprint": {
+      "description": "The credential that signed the client assertion.",
+      "$ref": "#/$defs/thumbprint"
+    },
+    "resource": {
+      "description": "The resource that the token is for, its aud: the module API's identifier, the issuer followed by /module-api.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+    },
+    "environment": {
+      "description": "The environment of the credential, which the token carries as wt_env.",
+      "enum": [
+        "production",
+        "non_production"
+      ]
+    },
+    "token_id": {
+      "description": "The token's jti.",
+      "$ref": "common.schema.json#/$defs/uuid"
+    },
+    "expires_at": {
+      "description": "When the token expires.",
+      "$ref": "common.schema.json#/$defs/timestamp"
+    },
+    "state_version": {
+      "description": "The version of the governance state that the gate read, which the token carries as wt_state_version.",
+      "$ref": "common.schema.json#/$defs/stateVersion"
+    }
+  },
+  "$defs": {
+    "client": {
+      "description": "Who asked for the token: an agent, which the event's subject also names, or a module, by the ID that is its OAuth client ID.",
+      "type": "object",
+      "required": [
+        "type",
+        "id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": [
+            "agent",
+            "module"
+          ]
+        },
+        "id": {
+          "$ref": "common.schema.json#/$defs/uuid"
+        }
+      }
+    },
+    "thumbprint": {
+      "description": "A key's RFC 7638 JWK thumbprint, with SHA-256, in base64url without padding: the kid of the assertions it signs.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{43}$"
+    }
+  }
+}

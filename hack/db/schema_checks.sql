@@ -366,4 +366,25 @@ RESET ROLE;
 SELECT pg_temp.must_fail('owner deletes a signing key',
   $$DELETE FROM whitetower.signing_keys$$, '42501');
 
+-- 9. A used client assertion names its client by a lowercase UUID, and its
+-- jti in printable ASCII, at most 255 characters (plan P1-05).
+SET ROLE wt_app;
+INSERT INTO whitetower.used_assertions (client_id, jti, expires_at)
+  VALUES ('00000000-0000-7000-8000-000000000020', 'a-jti', now());
+SELECT pg_temp.must_fail('a used assertion of a client that is not a UUID',
+  $$INSERT INTO whitetower.used_assertions (client_id, jti, expires_at) VALUES ('invoice-triage', 'b-jti', now())$$, '23514');
+SELECT pg_temp.must_fail('a used assertion of a client in upper case',
+  $$INSERT INTO whitetower.used_assertions (client_id, jti, expires_at)
+    VALUES ('00000000-0000-7000-8000-00000000002A', 'b-jti', now())$$, '23514');
+SELECT pg_temp.must_fail('a used assertion with an empty jti',
+  $$INSERT INTO whitetower.used_assertions (client_id, jti, expires_at)
+    VALUES ('00000000-0000-7000-8000-000000000020', '', now())$$, '23514');
+SELECT pg_temp.must_fail('a used assertion whose jti holds a space',
+  $$INSERT INTO whitetower.used_assertions (client_id, jti, expires_at)
+    VALUES ('00000000-0000-7000-8000-000000000020', 'a jti', now())$$, '23514');
+SELECT pg_temp.must_fail('a used assertion whose jti is too long',
+  $$INSERT INTO whitetower.used_assertions (client_id, jti, expires_at)
+    VALUES ('00000000-0000-7000-8000-000000000020', repeat('j', 256), now())$$, '23514');
+RESET ROLE;
+
 \echo 'All schema checks passed.'
