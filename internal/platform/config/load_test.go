@@ -27,7 +27,7 @@ func TestEachCommandChecksWhatItNeeds(t *testing.T) {
 	for _, key := range []string{
 		"listeners.console.cert_file", "listeners.console.key_file",
 		"listeners.machine.cert_file", "listeners.machine.key_file", "database.url",
-		"audit.origin", "audit.checkpoint_key_file",
+		"audit.origin", "audit.checkpoint_key_file", "machine_identity.issuer", "machine_identity.token_key_dir",
 	} {
 		if err == nil || !strings.Contains(err.Error(), key) {
 			t.Errorf("serving with the defaults: error %v, want it to name %s", err, key)
@@ -37,6 +37,7 @@ func TestEachCommandChecksWhatItNeeds(t *testing.T) {
 	cfg.Dev.SelfSignedTLS = true
 	cfg.Database.URL = "postgres://whitetower_app@db/whitetower"
 	cfg.Audit.Origin, cfg.Audit.CheckpointKeyFile = "whitetower.example.org/audit", "/run/secrets/audit-checkpoint-key"
+	cfg.MachineIdentity.Issuer, cfg.MachineIdentity.TokenKeyDir = "https://whitetower-machine.example.org", "/run/secrets/token-signing-keys"
 	if err := cfg.CheckServe(); err != nil {
 		t.Errorf("serving with development TLS and a database: %v", err)
 	}
@@ -176,6 +177,17 @@ func TestLoadNamesTheBadSetting(t *testing.T) {
 		{"discovery document instead of its base URL", oidcWithDiscovery("http://127.0.0.1:8180/realms/whitetower", "http://keycloak:8080/realms/whitetower/.well-known/openid-configuration"), "auth.oidc.discovery_url"},
 		{"relative redirect URL", []string{"WT_AUTH_OIDC_ISSUER=http://127.0.0.1:8180/realms/whitetower", "WT_AUTH_OIDC_CLIENT_ID=whitetower-console", "WT_AUTH_OIDC_REDIRECT_URL=/auth/callback"}, "auth.oidc.redirect_url: want an absolute URL"},
 		{"OIDC CA file without an issuer", []string{"WT_AUTH_OIDC_CA_FILE=/ca.pem"}, "auth.oidc.ca_file"},
+		{"plain token issuer", []string{"WT_MACHINE_IDENTITY_ISSUER=http://127.0.0.1:9443"}, "machine_identity.issuer: want an https URL"},
+		{"token issuer without host", []string{"WT_MACHINE_IDENTITY_ISSUER=https:///"}, "machine_identity.issuer: want an https URL"},
+		{"relative token issuer", []string{"WT_MACHINE_IDENTITY_ISSUER=whitetower-machine.example.org"}, "machine_identity.issuer: want an https URL"},
+		{"token issuer with a path", []string{"WT_MACHINE_IDENTITY_ISSUER=https://whitetower.example.org/machine"}, "machine_identity.issuer: want a host and an optional port only"},
+		{"token issuer with a slash", []string{"WT_MACHINE_IDENTITY_ISSUER=https://whitetower.example.org/"}, "machine_identity.issuer: want a host and an optional port only"},
+		{"token issuer with an empty query", []string{"WT_MACHINE_IDENTITY_ISSUER=https://whitetower.example.org?"}, "machine_identity.issuer: want a host and an optional port only"},
+		{"token issuer with a fragment", []string{"WT_MACHINE_IDENTITY_ISSUER=https://whitetower.example.org#a"}, "machine_identity.issuer: want a host and an optional port only"},
+		{"token issuer with a user", []string{"WT_MACHINE_IDENTITY_ISSUER=https://admin@whitetower.example.org"}, "machine_identity.issuer: the URL holds credentials"},
+		{"token issuer with an empty port", []string{"WT_MACHINE_IDENTITY_ISSUER=https://whitetower.example.org:"}, "machine_identity.issuer: the URL has no valid port"},
+		{"token issuer with port 0", []string{"WT_MACHINE_IDENTITY_ISSUER=https://whitetower.example.org:0"}, "machine_identity.issuer: the URL has no valid port"},
+		{"long token issuer", []string{"WT_MACHINE_IDENTITY_ISSUER=https://" + strings.Repeat("a", 250) + ".org"}, "machine_identity.issuer: not a valid URL of at most 255 characters"},
 		{"OIDC CA file with a plain issuer", []string{
 			"WT_AUTH_OIDC_ISSUER=http://127.0.0.1:8180/realms/whitetower", "WT_AUTH_OIDC_CLIENT_ID=whitetower-console",
 			"WT_AUTH_OIDC_REDIRECT_URL=https://127.0.0.1:8443/auth/callback", "WT_AUTH_OIDC_CA_FILE=/ca.pem",
@@ -192,6 +204,19 @@ func TestLoadNamesTheBadSetting(t *testing.T) {
 				t.Fatalf("error %v, want it to name %s", err, tt.want)
 			}
 		})
+	}
+}
+
+// The issuer of the access tokens is the machine listener's https origin.
+func TestATokenIssuerIsAnHTTPSOrigin(t *testing.T) {
+	for _, issuer := range []string{"https://whitetower-machine.example.org", "https://127.0.0.1:9443", "https://[::1]:9443"} {
+		cfg, err := Load("", []string{"WT_MACHINE_IDENTITY_ISSUER=" + issuer})
+		if err != nil {
+			t.Fatalf("issuer %s: %v", issuer, err)
+		}
+		if cfg.MachineIdentity.Issuer != issuer {
+			t.Errorf("issuer %q, want %q", cfg.MachineIdentity.Issuer, issuer)
+		}
 	}
 }
 
