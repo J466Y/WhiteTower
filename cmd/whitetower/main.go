@@ -22,6 +22,7 @@ import (
 	"github.com/J466Y/WhiteTower/api/events"
 	"github.com/J466Y/WhiteTower/internal/agentid"
 	"github.com/J466Y/WhiteTower/internal/api/moduleapi"
+	"github.com/J466Y/WhiteTower/internal/api/oauth"
 	"github.com/J466Y/WhiteTower/internal/api/rest"
 	"github.com/J466Y/WhiteTower/internal/audit"
 	"github.com/J466Y/WhiteTower/internal/authn"
@@ -91,6 +92,7 @@ func newRootCommand(environ []string, stdout io.Writer) *cobra.Command {
 		newConfigCommand(load),
 		newHealthcheckCommand(load),
 		newBreakglassCommand(load, stdout),
+		newKeysCommand(load),
 		&cobra.Command{
 			Use:   "version",
 			Short: "Print the version",
@@ -350,6 +352,21 @@ func serve(ctx context.Context, cfg config.Config, stdout io.Writer) error {
 	// The credentials of agents, which the inventory tells the owners of,
 	// and of modules, which plan P1-07 registers when it approves one.
 	creds := agentid.New(agentid.Options{DB: database, Clock: clock.System, Writer: writer, Authorizer: authorizer, Agents: inv})
+	// The keys that sign access tokens: each replica reads their private
+	// halves from its key directory, and their rotation state from the
+	// database, which a leader job keeps, and serves their JWKS from memory.
+	// A missing key never stops the start: the replica answers 503 for its
+	// keys and alerts, while the console that issues halts serves.
+	keySet := agentid.NewKeySet(agentid.KeySetOptions{
+		DB: database, Clock: clock.System, Dir: cfg.MachineIdentity.TokenKeyDir, Logger: logger,
+		Metrics: metrics.NewTokenKeys(registry),
+	})
+	unsubscribeKeys, err := bus.Subscribe(agentid.KeysChannel, keySet)
+	if err != nil {
+		return err
+	}
+	defer unsubscribeKeys()
+	tokenKeys := agentid.NewTokenKeys(agentid.TokenKeysOptions{DB: database, Clock: clock.System, Writer: writer, Bus: bus, Logger: logger})
 
 	api := rest.Handler(rest.Options{
 		Logger:        logger,
@@ -379,8 +396,8 @@ func serve(ctx context.Context, cfg config.Config, stdout io.Writer) error {
 		Metrics:       metrics.NewRPC(registry),
 	})
 	srv, err := server.New(cfg, server.Handlers{
-		Console:    observer.Wrap("console", server.ConsoleHandler(api, authHandler, scimHandler)),
-		Machine:    observer.Wrap("machine", server.MachineHandler(moduleAPI)),
+		Console:    observer.Wrap("console", server.ConsoleHandler(api, authHandler, oauth.JWKSHandler(keySet), scimHandler)),
+		Machine:    observer.Wrap("machine", server.MachineHandler(moduleAPI, oauth.Handler(cfg.MachineIdentity.Issuer, keySet))),
 		Operations: server.OperationsHandler(drain, ready, metrics.Handler(registry)),
 	}, drain, logger)
 	if err != nil {
@@ -393,9 +410,10 @@ func serve(ctx context.Context, cfg config.Config, stdout io.Writer) error {
 	runner := jobs.New(jobs.Options{DB: database, Replica: replica, Logger: logger, Metrics: metrics.NewJobs(registry)})
 	// The lifecycle guard suspends the agents whose owner left or whose review
 	// lapsed, and reminds owners of their reviews; the use of tooling keeps
-	// when each enabled entry was last used; and the catalog applies the
-	// redaction rules again to what it holds when they change.
-	for _, job := range []jobs.Job{authn.CleanupSessionsJob(sessionStore), inv.GuardJob(logger), usage.Job(), cat.RedactionJob()} {
+	// when each enabled entry was last used; the catalog applies the
+	// redaction rules again to what it holds when they change; and the token
+	// keys rotate with the keys of the leader's directory.
+	for _, job := range []jobs.Job{authn.CleanupSessionsJob(sessionStore), inv.GuardJob(logger), usage.Job(), cat.RedactionJob(), tokenKeys.Job(keySet)} {
 		if err := runner.Add(job); err != nil {
 			return err
 		}
@@ -473,6 +491,7 @@ func serve(ctx context.Context, cfg config.Config, stdout io.Writer) error {
 	defer stopBackground()
 	running.Go(func() { bus.Run(background) })
 	running.Go(func() { runner.Run(background) })
+	running.Go(func() { keySet.Run(background) })
 	if oidcSvc != nil {
 		// Readiness does not wait for it: a load balancer that took the
 		// replica out would cut off break-glass and the machine listener too.
@@ -540,7 +559,7 @@ func newConfigCommand(load func() (config.Config, error)) *cobra.Command {
 		Use:   "print",
 		Short: "Print the effective configuration: the file, the environment and the defaults combined",
 		Long: "Print the effective configuration as YAML. It holds no secret: settings ending " +
-			"in _file name the files that hold them.",
+			"in _file name the files that hold them, and those ending in _dir the directories.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, err := load()
