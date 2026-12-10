@@ -13,7 +13,8 @@
     "service",
     "networkPolicy",
     "database",
-    "audit"
+    "audit",
+    "machineIdentity"
   ],
   "properties": {
     "replicaCount": {
@@ -239,6 +240,13 @@
       "properties": {
         "origin": { "type": "string" },
         "checkpointInterval": { "type": "string" }
+      }
+    },
+    "machineIdentity": {
+      "type": "object",
+      "required": ["issuer"],
+      "properties": {
+        "issuer": { "type": "string", "maxLength": 255, "pattern": "^https://[^/?#@]+$" }
       }
     },
     "auth": {

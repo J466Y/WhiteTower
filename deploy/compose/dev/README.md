@@ -45,6 +45,16 @@ The core signs the checkpoints of its audit log with the Ed25519 key in `secrets
 openssl genpkey -algorithm ed25519 -out audit-checkpoint-key.pem
 ```
 
+## Access token key
+
+The core signs the access tokens of agents and modules with the ES256 keys of a directory, `secrets/token-signing-keys`, which holds one key for development only, public like the others. Compose mounts it at `/run/secrets/token-signing-keys`, as a Kubernetes Secret mounted whole would be, and `task run` reads it in place. The issuer of the tokens is the module API's address, `https://127.0.0.1:9443`, which follows `WT_MACHINE_PORT` in Compose, and both listeners publish the keys at `/.well-known/jwks.json`. A deployment makes its own keys, one PKCS #8 file ending in `.pem` per key, and gives every replica the same directory:
+
+```sh
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out token-key-1.pem
+```
+
+`whitetower keys list` shows the state of each key, and `whitetower keys withdraw` takes one out of service.
+
 ## Traces from the core
 
 The core exports no trace by default. To send them to the collector, which prints what it receives, add `WT_TRACING_OTLP_ENDPOINT=http://otel-collector:4318` to `.env` and start both profiles:

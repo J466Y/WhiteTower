@@ -306,4 +306,64 @@ RESET ROLE;
 SELECT pg_temp.must_fail('owner deletes a credential',
   $$DELETE FROM whitetower.machine_credentials$$, '42501');
 
+-- 8. Signing keys hold one public key, named by its thumbprint. A token key
+-- signs with ES256, its times agree with its status, it moves forward only,
+-- and a withdrawal is final; no signing key is deleted (plan P1-05).
+SET ROLE wt_app;
+INSERT INTO whitetower.signing_keys (key_id, purpose, algorithm, public_jwk, status, created_at, activated_at)
+  VALUES ('cn-I_WNMClehiVp51i_0VpOENW1upEerA8sEam5hn-s', 'token', 'ES256',
+          '{"kty":"EC","crv":"P-256","x":"MKBCTNIcKUSDii11ySs3526iDZ8AiTo7Tu6KPAqv7D4","y":"4Etl6SRW2YiLUrN5vfvVHuhp7x8PxltmWWlbbM4IFyM"}',
+          'active', '2026-12-10T09:00:00Z', '2026-12-10T09:00:00Z');
+SELECT pg_temp.must_fail('a private key stored as a token key',
+  $$INSERT INTO whitetower.signing_keys (key_id, purpose, algorithm, public_jwk, status, created_at)
+    VALUES ('AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'token', 'ES256',
+            '{"kty":"EC","crv":"P-256","x":"abc","y":"def","d":"secret"}', 'next', now())$$, '23514');
+SELECT pg_temp.must_fail('a symmetric key stored as a signing key',
+  $$INSERT INTO whitetower.signing_keys (key_id, purpose, algorithm, public_jwk, status, created_at)
+    VALUES ('AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'checkpoint', 'EdDSA',
+            '{"kty":"OKP","crv":"Ed25519","x":"abc","k":"secret"}', 'next', now())$$, '23514');
+SELECT pg_temp.must_fail('a signing key whose kid is not a thumbprint',
+  $$INSERT INTO whitetower.signing_keys (key_id, purpose, algorithm, public_jwk, status, created_at)
+    VALUES ('my-key', 'checkpoint', 'EdDSA', '{"kty":"OKP","crv":"Ed25519","x":"abc"}', 'next', now())$$, '23514');
+SELECT pg_temp.must_fail('an EdDSA token key',
+  $$INSERT INTO whitetower.signing_keys (key_id, purpose, algorithm, public_jwk, status, created_at)
+    VALUES ('AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'token', 'EdDSA',
+            '{"kty":"OKP","crv":"Ed25519","x":"abc"}', 'next', now())$$, '23514');
+SELECT pg_temp.must_fail('a retired token key without its retirement',
+  $$INSERT INTO whitetower.signing_keys (key_id, purpose, algorithm, public_jwk, status, created_at)
+    VALUES ('AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'token', 'ES256',
+            '{"kty":"EC","crv":"P-256","x":"abc","y":"def"}', 'retired', now())$$, '23514');
+SELECT pg_temp.must_fail('a token key retired before it was activated',
+  $$UPDATE whitetower.signing_keys SET status = 'retired', retired_at = '2026-12-10T08:00:00Z'
+    WHERE key_id = 'cn-I_WNMClehiVp51i_0VpOENW1upEerA8sEam5hn-s'$$, '23514');
+SELECT pg_temp.must_fail('a checkpoint key withdrawn',
+  $$INSERT INTO whitetower.signing_keys (key_id, purpose, algorithm, public_jwk, status, created_at, withdrawn_at, withdrawal_reason)
+    VALUES ('AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'checkpoint', 'EdDSA',
+            '{"kty":"OKP","crv":"Ed25519","x":"abc"}', 'withdrawn', now(), now(), 'compromised')$$, '23514');
+SELECT pg_temp.must_fail('a withdrawal without its reason',
+  $$UPDATE whitetower.signing_keys SET status = 'withdrawn', withdrawn_at = '2026-12-10T10:00:00Z'
+    WHERE key_id = 'cn-I_WNMClehiVp51i_0VpOENW1upEerA8sEam5hn-s'$$, '23514');
+SELECT pg_temp.must_fail('a token key given another key',
+  $$UPDATE whitetower.signing_keys SET public_jwk = '{"kty":"EC","crv":"P-256","x":"other","y":"other"}'
+    WHERE key_id = 'cn-I_WNMClehiVp51i_0VpOENW1upEerA8sEam5hn-s'$$, '42501');
+SELECT pg_temp.must_fail('an active token key moved back to next',
+  $$UPDATE whitetower.signing_keys SET status = 'next', activated_at = NULL
+    WHERE key_id = 'cn-I_WNMClehiVp51i_0VpOENW1upEerA8sEam5hn-s'$$, '42501');
+SELECT pg_temp.must_fail('a token key''s activation rewritten',
+  $$UPDATE whitetower.signing_keys SET activated_at = '2026-12-10T09:30:00Z'
+    WHERE key_id = 'cn-I_WNMClehiVp51i_0VpOENW1upEerA8sEam5hn-s'$$, '42501');
+UPDATE whitetower.signing_keys SET status = 'withdrawn', withdrawn_at = '2026-12-10T10:00:00Z',
+  withdrawal_reason = 'compromised' WHERE key_id = 'cn-I_WNMClehiVp51i_0VpOENW1upEerA8sEam5hn-s';
+SELECT pg_temp.must_fail('a withdrawn token key made active again',
+  $$UPDATE whitetower.signing_keys SET status = 'active', withdrawn_at = NULL, withdrawal_reason = NULL
+    WHERE key_id = 'cn-I_WNMClehiVp51i_0VpOENW1upEerA8sEam5hn-s'$$, '42501');
+SELECT pg_temp.must_fail('a withdrawal rewritten',
+  $$UPDATE whitetower.signing_keys SET withdrawal_reason = 'published_in_error'
+    WHERE key_id = 'cn-I_WNMClehiVp51i_0VpOENW1upEerA8sEam5hn-s'$$, '42501');
+SELECT pg_temp.must_fail('runtime role deletes a signing key',
+  $$DELETE FROM whitetower.signing_keys$$, '42501');
+RESET ROLE;
+SELECT pg_temp.must_fail('owner deletes a signing key',
+  $$DELETE FROM whitetower.signing_keys$$, '42501');
+
 \echo 'All schema checks passed.'

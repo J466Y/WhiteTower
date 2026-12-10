@@ -193,7 +193,9 @@ secrets:
   # Ed25519 checkpoint signing key.
   auditCheckpointKey:
     existingSecret: ""
-  # Token signing key (ES256).
+  # Token signing keys (ES256), required: every entry of the Secret whose name
+  # ends in .pem holds one key in PKCS #8. The Secret is mounted whole, so a
+  # key added to it reaches every pod with no restart.
   tokenSigningKey:
     existingSecret: ""
   # Bundle signing key.
@@ -207,6 +209,12 @@ secrets:
 audit:
   origin: "whitetower.example.org/audit"
   checkpointInterval: "1m"
+
+# Machine identity: the access tokens of agents and modules.
+machineIdentity:
+  # The issuer of the access tokens, required: the machine listener's HTTPS
+  # origin as agents and modules reach it, with no path.
+  issuer: "https://machine.whitetower.example.com"
 
 # Human identity and access (OIDC).
 auth:

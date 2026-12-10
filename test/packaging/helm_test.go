@@ -755,3 +755,71 @@ func TestSecurityST63NetworkPolicyIsolation(t *testing.T) {
 		}
 	}
 }
+
+// Plan P1-05: the chart gives the core the issuer of its access tokens, which
+// its schema requires as an HTTPS origin, and mounts the Secret of its token
+// keys whole, never by subPath, so that a key added to it reaches every pod.
+func TestTheChartGivesTheCoreItsTokenKeys(t *testing.T) {
+	rendered := renderHelmTemplates(t)
+	var config struct {
+		MachineIdentity struct {
+			Issuer      string `yaml:"issuer"`
+			TokenKeyDir string `yaml:"token_key_dir"`
+		} `yaml:"machine_identity"`
+	}
+	if err := yaml.Unmarshal([]byte(fmt.Sprint(rendered["configmap.yaml"][0].Data["config.yaml"])), &config); err != nil {
+		t.Fatalf("parsing the configuration: %v", err)
+	}
+	const dir = "/run/secrets/token-signing-keys"
+	if config.MachineIdentity.Issuer != "https://machine.whitetower.example.com" || config.MachineIdentity.TokenKeyDir != dir {
+		t.Errorf("the configuration's machine identity: %+v", config.MachineIdentity)
+	}
+
+	podSpec := rendered["deployment.yaml"][0].Spec["template"].(map[string]any)["spec"].(map[string]any)
+	mounted := false
+	for _, m := range podSpec["containers"].([]any)[0].(map[string]any)["volumeMounts"].([]any) {
+		mount := m.(map[string]any)
+		if mount["name"] == "token-signing-secret" {
+			mounted = mount["mountPath"] == dir && mount["readOnly"] == true && mount["subPath"] == nil
+		}
+	}
+	if !mounted {
+		t.Errorf("the server must mount the token key Secret whole, read-only, at %s", dir)
+	}
+	secretName := ""
+	for _, v := range podSpec["volumes"].([]any) {
+		if vol := v.(map[string]any); vol["name"] == "token-signing-secret" {
+			secretName = fmt.Sprint(vol["secret"].(map[string]any)["secretName"])
+		}
+	}
+	if secretName != "whitetower-token-signing" {
+		t.Errorf("the token key volume holds the Secret %q, want whitetower-token-signing", secretName)
+	}
+
+	sch, err := jsonschema.NewCompiler().Compile(filepath.Join(helmChartDir, "values.schema.json"))
+	if err != nil {
+		t.Fatalf("compiling values.schema.json: %v", err)
+	}
+	for _, issuer := range []any{
+		nil, "", "http://machine.example.org", "https://machine.example.org/tokens",
+		"https://machine.example.org?x=1", "https://user@machine.example.org",
+	} {
+		values := loadRawValues(t)
+		if issuer == nil {
+			delete(values, "machineIdentity")
+		} else {
+			values["machineIdentity"] = map[string]any{"issuer": issuer}
+		}
+		doc, err := json.Marshal(values)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inst, err := jsonschema.UnmarshalJSON(bytes.NewReader(doc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := sch.Validate(inst); err == nil {
+			t.Errorf("the schema accepted the issuer %v", issuer)
+		}
+	}
+}

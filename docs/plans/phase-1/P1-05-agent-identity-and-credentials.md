@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | **Phase** | 1 Core MVP |
-| **Status** | In progress (1 of 5 pull requests) |
+| **Status** | In progress (2 of 5 pull requests) |
 | **Size** | L |
 | **Depends on** | P1-04 |
 | **Unblocks** | P1-07, P1-08, P1-09 |
@@ -163,7 +163,7 @@ The plan lands in five pull requests (the maintainer's decision of 2026-12-03), 
 | Pull request | Steps | Status |
 | --- | --- | --- |
 | 1. Credentials | 3; the module credentials of 7: register, list, revoke and rotate an agent's credentials, from a JWK or a PEM public key, ES256 or EdDSA only; their two event types; T14's revocation, through the hook into P1-04's lifecycle engine; a module's credential, always with an environment, for P1-07.1 to serve; migration `00019` | Done |
-| 2. Signing keys and discovery | 1, 2: ES256 token keys from files on every replica, their public halves and rotation state in `signing_keys`, and the leader job that promotes and retires them; the JWKS on both listeners, from memory; RFC 8414 metadata on the machine listener; the issuer, trust domain and key settings; a development key, and the Compose and Helm wiring; the audited `whitetower keys withdraw` command, whose runbook comes with pull request 4 | Not started |
+| 2. Signing keys and discovery | 1, 2: ES256 token keys from files on every replica, their public halves and rotation state in `signing_keys`, and the leader job that promotes and retires them; the JWKS on both listeners, from memory; RFC 8414 metadata on the machine listener; the issuer, trust domain and key settings; a development key, and the Compose and Helm wiring; the audited `whitetower keys withdraw` command, whose runbook comes with pull request 4 | Done |
 | 3. Token endpoint, gate and access tokens | 4, 5, 6; the tokens of 7; the negative tests, fuzzing and rate limits of 10; ST-25 to ST-30: `/oauth2/token` with its checks before the database, the replay cache and its job, the gate, RFC 9068 tokens, the module API's verifier in place of `NoTokens`, and the events of issuance and refusal; go-jose v4 becomes a direct dependency | Not started |
 | 4. Client helper, design note and runbook | 9; the helper and vectors of 10; the acceptance tests: the Go helper in `pkg/`, P1-09's vectors in its `testdata`, the design note on per-task tokens, the key rotation runbook with emergency withdrawal, the rotation under load and the p95 load test | Not started |
 | 5. Workload identity (Should) | 8, after an RFC that the maintainer asks for | Not started |
@@ -232,3 +232,58 @@ Each test failed with its rule broken: a private member or block let through, th
 - P1-07.1 pull request 3 serves `RegisterForModule` on its module operations, revokes a module's credentials when it revokes the module (MAN-4), and reads a module credential's environment at registration (MAN-5).
 - Pull request 3 writes `last_used_at`, which coverage C1 reads, as the review's decision on the gate says.
 - The permission matrix read "Manage agent credentials: own, operator"; the maintainer's decision of 2026-12-03 adds that a service account only revokes a credential.
+
+### 2026-12-10: signing keys and discovery (pull request 2)
+
+The agent proposed the design before writing code, and the review decided its questions. They bind the later pull requests too.
+
+| Question | Decision |
+| --- | --- |
+| The rules of `signing_keys` | Scoped by purpose. Token keys follow the new rules, their times always from `clock.Clock`, never from the column's default; the checkpoint key's flow and the sealer's queries stay as P1-02 built them |
+| Which keys are published and made active | Only keys whose private half the host holds: a replica publishes the keys of its own directory, with public halves derived from its files, and the leader's job makes active only a key that its own directory holds. Whoever can write the database alone publishes no key |
+| How the replicas learn of a change | A notification once the change commits (`notify.Bus.PublishCommitted`, an exception that `docs/development/internals.md` records with its reason), a read every 10 seconds, and a JWKS served from memory with an ETag. A replica that has not read the database for 30 seconds answers 503 rather than keep publishing a key that may be withdrawn |
+| The timings | `Cache-Control: max-age=300` as a constant. A next key becomes active once published for 8 minutes (2 minutes for a key added to a Secret mounted whole to reach every pod, which exceeds the 30 s after which a replica that cannot read the database stops answering, plus the cache's 300 s, plus 60 s of skew); a retired key stays published for 16 minutes 30 seconds (30 s plus the longest token lifetime, 15 minutes, plus 60 s of skew). The advisory lock class "WTky" is taken only by the job and the command |
+| Withdrawing the active key | It takes an explicit choice: `--promote <kid>`, a next key that the host holds; `--no-replacement` when no key is next; otherwise a refusal that lists the next keys. Keys in one directory may leak together, so no sibling key is trusted unless the caller names it |
+| The command | `whitetower keys withdraw <kid> --reason <reason>`, the reason one of `compromised`, `suspected_compromise` and `published_in_error`, for token keys only, with no REST operation; `whitetower keys list`, read-only |
+| The paths | The JWKS on both listeners; the metadata on the machine listener only, which advertises the token endpoint now, answering 404 until pull request 3 |
+| The key files | A directory of `*.pem` files, dot files skipped, at most 10 files of 16 KiB each, Kubernetes' `..data` links followed and no link out of the directory. Key material and file contents never reach a log or an error |
+| The alert | The gauge `whitetower_token_signing_unavailable{reason}`, with the reasons `stale`, `private_key_missing` and `no_active_key`; readiness stays as it is |
+| The audit events | `whitetower.signing_key.changed.v1` (published, activated, retired) and `whitetower.signing_key.withdrawn.v1` |
+
+**What it builds:**
+
+- **Migration `00020`.** Every signing key is named by its RFC 7638 thumbprint and holds an ES256 key on P-256 or an EdDSA key on Ed25519, with no private or symmetric member. A token key is ES256, its times agree with its status and with each other, and it moves forward only: `next` to `active`, `retired` or `withdrawn`, and so on. Its times and its withdrawal never change once set. Only a token key is withdrawn, with a reason from the fixed list. Every key keeps its key, purpose and creation, and none is deleted. `hack/db/schema_checks.sql` checks each rule (section 8).
+- **ES256 in `internal/platform/keys`.** `ES256` implements `Signer`, with the JWK and the thumbprint that pull request 1 added; `ReadDir` reads a key directory as the decision says, and returns one error per file it skips, which names the file and never its content.
+- **The rotation** (`agentid.TokenKeys`). The leader job `token-keys`, every 10 seconds, publishes each key of its directory that the database does not know, as `next`, and makes the newest `next` key that it holds active: at once when no key is active, otherwise once published for the delay. It retires the key it replaces, and the other `next` keys that are not newer than the new one, which it supersedes: those published in the same turn too, which share its creation, or a later turn would promote one of them in its place. `Withdraw` takes a key out of service for good, and `List` reads every token key. Both writers take the "WTky" lock, write every time from the clock, never earlier than a time already recorded, so that a replica whose clock is behind keeps the times in order, and record each change in the audit log.
+- **Each replica's keys** (`agentid.KeySet`). It reads its directory and the rotation state on start, on every notification, and every 10 seconds, and keeps in memory the JWKS of the keys it holds that are `next`, `active` or retired within the window, with its ETag. No request for the JWKS reads the database. `Signer` returns the active key, for pull request 3, or an error with the reason why the replica cannot sign.
+- **The OAuth endpoints** (`internal/api/oauth`). `/.well-known/jwks.json` on both listeners, with `Cache-Control: public, max-age=300` and an ETag that answers 304, or 503 with `no-store` and `Retry-After: 10`. `/.well-known/oauth-authorization-server` on the machine listener: the issuer, the token endpoint, the JWKS URI, the grant `client_credentials` and `private_key_jwt` with ES256 and EdDSA.
+- **The settings** `machine_identity.issuer`, an https origin with no path, and `machine_identity.token_key_dir`, both required to serve.
+- **The commands** `whitetower keys list` and `whitetower keys withdraw`, which need the database and the key directory only. The withdrawal's event names the host where it ran. A key ID may start with a dash, as one in 64 does, so the command takes the key after `--`, and the key to promote as `--promote=<key-id>`, as its help says.
+- **The metrics** `whitetower_token_signing_unavailable{reason}` and `whitetower_token_keys_published`.
+- **The wiring.** A development key in `deploy/compose/dev/secrets/token-signing-keys`, mounted by both Compose stacks as a directory and read in place by `task run`; the issuer of each is the machine listener's published address. The Helm chart requires `machineIdentity.issuer` in its schema, and mounts the token key Secret whole, never by `subPath`, which the kubelet does not update.
+
+**Tests:**
+
+- The rotation, on PostgreSQL and a fake clock a week in the past, so that a time from PostgreSQL's clock fails: the first key is active at once; a next key replaces the active one only once published for the delay; the newest supersedes the older ones; of keys published in one turn, the greater ID becomes active and supersedes the others, and a key that a withdrawal names supersedes those published with it, so that no later turn promotes another; the promotion delay is no shorter than a replica's stale delay; only a key the leader holds becomes active; each change has its event and its notification; a replica whose clock is an hour behind keeps every time in order, whether the latest recorded is a retirement, an activation or a creation; the job rotates the keys that its replica holds, and none while the directory cannot be read.
+- The withdrawal: of a next, a retired and an active key; every refusal, the listing of the next keys and the key that the host does not hold included; with no replacement, the next key added becomes active at once.
+- Each replica: it publishes the keys it holds and signs with the active one, and never a withdrawn key, whose file it still holds; it keeps a retired key for the window and not a second longer; one that lacks the active key answers unavailable; with no active key it publishes and signs nothing; it stops answering 30 seconds after its last successful read of the database, and answers again once it reads; with its pool closed and its key file removed, it serves what it read last; an announced change reaches every replica at once; it reads again every 10 seconds; the metrics follow each case.
+- The endpoints: go-oidc configures itself from the metadata, fetches the JWKS and verifies a token signed by the active key, and refuses one signed by a key outside the set; the JWKS's caching, its ETag and 304; a 503 that no cache keeps and that names no reason. The listeners serve each path where the decision says, and the token path answers 404.
+- The commands: the server publishes its key and makes it active with no one's help; `keys list` and `keys withdraw` with each refusal and the event, the host included, for an active key whose ID starts with a dash. `TestSecretsNeverLeak` puts canaries in a token key and in a file that is not a key, and finds none in the logs, the answers, the JWKS, the metadata or the output of `keys list`.
+- The configuration's refusals of an issuer; the packaging of each stack, of `task run` and of the chart, whose key directory the core reads.
+
+Each test failed with its rule broken: each of the three times that a clock behind must follow, a key promoted that the leader does not hold, no replacement accepted beside next keys, a promotion from another host, the promotion delay, a propagation shorter than the stale delay, the supersession, that of keys published together, a time from another clock than the injected one, the job given no keys, the staleness, the missing private half, the notification, the timer, the retired window, the ETag, the 503's caching, the metadata's issuer, an issuer with a path, a key file's content in an error, the finality of a withdrawal, and the chart's and a stack's key directory.
+
+**Differences from the plan:**
+
+- The table's row named a trust domain setting: it moves to pull request 3, which uses it in the tokens' claims (the review's decision 8).
+- The proposal derived the delays from the 10-second read. The promotion delay takes instead the 2 minutes that a key added to a Secret mounted whole may take to reach every pod, which exceed the 30 seconds that a replica that cannot read the database keeps answering for its keys: 8 minutes (the review's decision below). The retired window takes the 30 seconds: 16 minutes 30 seconds, since a late Secret never makes a replica sign with a retired key, while a late read of the database does.
+- Step 1 names a keys interface with a rotation state. The interface, `keys.Signer`, stays without one: the rotation state is in `signing_keys`, which `agentid` reads, since the checkpoint key's flow keeps its own.
+
+**Follow-ups:**
+
+- Pull request 3: the token endpoint signs with `KeySet.Signer`, its first caller outside tests, and the module API's verifier refuses tokens while the replica's key set is stale.
+- P1-06 reuses the key set for the bundle keys by making its purpose a parameter, as `signing_keys` already keeps keys by purpose.
+- Pull request 4: the runbook of the rotation and of the emergency withdrawal.
+- A verifier outside the core should fetch the JWKS again when it meets an unknown `kid`, at most once every few seconds, as go-oidc does. That is for the plan that writes the reference enforcement point's verifier, or for a contract change through an RFC.
+
+**The review's decision on Secret propagation (2026-12-10).** A key added to a Kubernetes Secret mounted whole reaches the pods within about two minutes, the kubelet's sync period plus its cache, so a replica may publish a new key later than the leader. The promotion delay grows to cover it: `secretPropagation` (2 minutes) plus the cache's 300 s plus 60 s of skew, 8 minutes, and a test holds that `secretPropagation` is no shorter than `staleAfter`, so it covers a replica's late read of the database too. The retired window stays at 16 minutes 30 seconds.

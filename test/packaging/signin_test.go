@@ -192,9 +192,9 @@ func TestEachStackSignsInThroughItsKeycloak(t *testing.T) {
 	}
 }
 
-// `task run` runs the core on the host, which reaches the development
-// Keycloak at its issuer.
-func TestTaskRunSignsInThroughTheDevelopmentKeycloak(t *testing.T) {
+// taskRunEnv returns the environment of `task run`.
+func taskRunEnv(t *testing.T) map[string]string {
+	t.Helper()
 	data, err := os.ReadFile(root + "/Taskfile.yml")
 	if err != nil {
 		t.Fatal(err)
@@ -217,7 +217,13 @@ func TestTaskRunSignsInThroughTheDevelopmentKeycloak(t *testing.T) {
 	if err := node.Decode(&run); err != nil {
 		t.Fatalf("parsing the run task: %v", err)
 	}
-	env := run.Env
+	return run.Env
+}
+
+// `task run` runs the core on the host, which reaches the development
+// Keycloak at its issuer.
+func TestTaskRunSignsInThroughTheDevelopmentKeycloak(t *testing.T) {
+	env := taskRunEnv(t)
 	dev := loadCompose(t, root+"/deploy/compose/dev/compose.yaml").Services["whitetower"].Environment
 
 	if got, want := withDefaults(env["WT_AUTH_OIDC_ISSUER"]), withDefaults(dev["WT_AUTH_OIDC_ISSUER"]); got != want {

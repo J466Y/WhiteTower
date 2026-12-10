@@ -1,0 +1,16 @@
+{
+  "specversion": "1.0",
+  "id": "0192f1d0-3c5a-7e21-8a4b-000000000093",
+  "source": "/core",
+  "type": "whitetower.signing_key.withdrawn.v1",
+  "time": "2026-12-10T11:42:03.517Z",
+  "datacontenttype": "application/json",
+  "data": {
+    "key_id": "oKIywvGUpTVTyxMQ3bwIIeQUudfr_CkLMjCE19ECD-U",
+    "purpose": "token",
+    "previous_status": "active",
+    "reason": "suspected_compromise",
+    "host": "whitetower-7d9f8c6b5-x2k4q",
+    "promoted": "cn-I_WNMClehiVp51i_0VpOENW1upEerA8sEam5hn-s"
+  }
+}

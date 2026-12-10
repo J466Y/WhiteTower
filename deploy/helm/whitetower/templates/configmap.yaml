@@ -31,6 +31,9 @@ data:
       origin: {{ .Values.audit.origin | quote }}
       checkpoint_key_file: "/run/secrets/audit-checkpoint-key/key.pem"
       checkpoint_interval: {{ .Values.audit.checkpointInterval | quote }}
+    machine_identity:
+      issuer: {{ .Values.machineIdentity.issuer | quote }}
+      token_key_dir: "/run/secrets/token-signing-keys"
     {{- if .Values.auth.oidc.issuer }}
     auth:
       oidc:

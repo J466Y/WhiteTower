@@ -46,9 +46,10 @@ import (
 
 // credentialLockClass marks the transaction-level advisory locks that
 // serialize, for one agent or module, the writers of its credentials and the
-// retirement of the agent: "WTcr" in ASCII. Like the catalog's ("WTct") and
-// the jobs' ("WTjb"), they take the two-key form, whose second key here is a
-// hash of the holder's ID. Nothing on the halt path takes it.
+// retirement of the agent: "WTcr" in ASCII. Like the catalog's ("WTct"), the
+// token keys' ("WTky") and the jobs' ("WTjb"), they take the two-key form,
+// whose second key here is a hash of the holder's ID. Nothing on the halt
+// path takes it.
 const credentialLockClass int32 = 0x57546372
 
 // maxActive bounds a holder's active credentials, expired ones included, so

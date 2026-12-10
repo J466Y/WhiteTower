@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -142,6 +144,25 @@ func auditEnv(t *testing.T) []string {
 	return []string{"WT_AUDIT_ORIGIN=whitetower.test/audit", "WT_AUDIT_CHECKPOINT_KEY_FILE=" + path}
 }
 
+// machineIdentityEnv names the issuer of the access tokens, and a key
+// directory of the test's own, which holds one key.
+func machineIdentityEnv(t *testing.T) []string {
+	t.Helper()
+	private, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "token.pem"), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return []string{"WT_MACHINE_IDENTITY_ISSUER=https://whitetower-machine.test", "WT_MACHINE_IDENTITY_TOKEN_KEY_DIR=" + dir}
+}
+
 // migrationEnv names the migration role's connection to d, as whitetower
 // migrate reads it.
 func migrationEnv(d *dbtest.Database) []string {
@@ -164,7 +185,7 @@ func startServeOn(t *testing.T, d *dbtest.Database, environ ...string) *serving 
 		"WT_LISTENERS_MACHINE_ADDRESS=127.0.0.1:0",
 		"WT_LISTENERS_OPERATIONS_ADDRESS=127.0.0.1:0",
 		"WT_SHUTDOWN_TIMEOUT=2s",
-	}, databaseEnv(d), auditEnv(t), environ))
+	}, databaseEnv(d), auditEnv(t), machineIdentityEnv(t), environ))
 	if err != nil {
 		t.Fatal(err)
 	}

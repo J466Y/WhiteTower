@@ -465,6 +465,56 @@ func (m *Audit) PartitionDropped(leaves int64) {
 	}
 }
 
+// TokenKeys holds the metrics of the keys that sign access tokens, as each
+// replica holds them (plan P1-05, decision 9).
+type TokenKeys struct {
+	unavailable *prometheus.GaugeVec
+	published   prometheus.Gauge
+}
+
+// tokenSigningReasons are why a replica cannot sign access tokens.
+var tokenSigningReasons = []string{"no_active_key", "private_key_missing", "stale"}
+
+// NewTokenKeys registers the metrics of the token keys with reg. Every reason
+// reads 0 until the replica says otherwise.
+func NewTokenKeys(reg prometheus.Registerer) *TokenKeys {
+	m := &TokenKeys{
+		unavailable: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: Namespace, Name: "token_signing_unavailable",
+			Help: "1, for one reason, while this replica cannot sign access tokens: no_active_key, when no key is " +
+				"active; private_key_missing, when its key directory lacks the active key, and its JWKS answers " +
+				"503; stale, when it has not read the keys from the database for 30 seconds, and its JWKS " +
+				"answers 503. 0 for every reason while it can.",
+		}, []string{"reason"}),
+		published: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: Namespace, Name: "token_keys_published",
+			Help: "Keys in the JWKS of this replica: next, active and recently retired keys whose private " +
+				"halves its key directory holds.",
+		}),
+	}
+	for _, reason := range tokenSigningReasons {
+		m.unavailable.WithLabelValues(reason).Set(0)
+	}
+	reg.MustRegister(m.unavailable, m.published)
+	return m
+}
+
+// Unavailable records why the replica cannot sign access tokens, as
+// no_active_key, private_key_missing or stale, or that it can, when reason is
+// empty.
+func (m *TokenKeys) Unavailable(reason string) {
+	for _, r := range tokenSigningReasons {
+		v := 0.0
+		if r == reason {
+			v = 1
+		}
+		m.unavailable.WithLabelValues(r).Set(v)
+	}
+}
+
+// Published records how many keys the replica's JWKS holds.
+func (m *TokenKeys) Published(n int) { m.published.Set(float64(n)) }
+
 // Method returns a standard HTTP method as it is, and anything else as
 // _OTHER, as the OpenTelemetry conventions do: clients choose the method.
 func Method(method string) string {

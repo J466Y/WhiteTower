@@ -4,9 +4,11 @@
 // Secret mounted as one, and never enters the database, which keeps only
 // public halves, as JWKs.
 //
-// Ed25519 keys come first, for the audit log's checkpoints; P1-05 adds ES256
-// and rotation. The JWKs and thumbprints of public keys serve the core's own
-// keys and the credentials that agents and modules register alike.
+// Ed25519 keys serve the audit log's checkpoints, and ES256 keys the access
+// tokens, read from a directory that may hold several of them during a
+// rotation; their rotation state is the identity domain's (plan P1-05). The
+// JWKs and thumbprints of public keys serve the core's own keys and the
+// credentials that agents and modules register alike.
 package keys
 
 import (
