@@ -56,13 +56,20 @@ const (
 	// that a longer one never cuts short the time a retired key stays
 	// published.
 	maxTokenLifetime = 15 * time.Minute
+	// secretPropagation is how long a key added to a Kubernetes Secret
+	// mounted whole may take to reach every pod: the kubelet's sync period
+	// plus its cache. It exceeds staleAfter, so it also covers a replica
+	// that reads the database late: every replica publishes a new key within
+	// it, or stops answering for its keys.
+	secretPropagation = 2 * time.Minute
 	// promotionDelay is how long a next key is published before it becomes
-	// active: every replica publishes it within staleAfter, or stops
-	// answering for its keys, and a verifier keeps a JWKS for JWKSMaxAge.
-	promotionDelay = staleAfter + JWKSMaxAge + clockSkew
+	// active: every replica publishes it within secretPropagation, and a
+	// verifier keeps a JWKS for JWKSMaxAge.
+	promotionDelay = secretPropagation + JWKSMaxAge + clockSkew
 	// retiredWindow is how long a retired key stays published: a replica
-	// may sign with it for staleAfter after its retirement, and its last
-	// token lives for maxTokenLifetime.
+	// may sign with it for staleAfter after its retirement, until it reads
+	// the database again, and its last token lives for maxTokenLifetime. A
+	// Secret that reaches a pod late never makes it sign with a retired key.
 	retiredWindow = staleAfter + maxTokenLifetime + clockSkew
 	// rotateEvery is how often the rotation job runs.
 	rotateEvery = 10 * time.Second

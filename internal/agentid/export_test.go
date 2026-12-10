@@ -8,7 +8,8 @@ func (s *KeySet) Refresh(ctx context.Context) { s.refresh(ctx) }
 
 // Timings of the rotation, for its tests.
 const (
-	PromotionDelay = promotionDelay
-	RetiredWindow  = retiredWindow
-	StaleAfter     = staleAfter
+	PromotionDelay    = promotionDelay
+	RetiredWindow     = retiredWindow
+	SecretPropagation = secretPropagation
+	StaleAfter        = staleAfter
 )

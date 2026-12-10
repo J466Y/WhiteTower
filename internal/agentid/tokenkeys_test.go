@@ -269,6 +269,18 @@ func TestTheFirstKeyIsPublishedAndActivatedAtOnce(t *testing.T) {
 	f.expectEvents(t, 2)
 }
 
+// The promotion delay waits for a key added to a Secret to reach every pod.
+// That wait is no shorter than the time a replica keeps answering after its
+// last read of the database, so it covers a replica that reads it late too.
+func TestThePromotionDelayCoversALateReadOfTheDatabase(t *testing.T) {
+	if agentid.SecretPropagation < agentid.StaleAfter {
+		t.Errorf("a Secret's propagation, %v, is shorter than a replica's stale delay, %v", agentid.SecretPropagation, agentid.StaleAfter)
+	}
+	if agentid.PromotionDelay < agentid.SecretPropagation+agentid.JWKSMaxAge {
+		t.Errorf("the promotion delay, %v, ends before a verifier's cache of a late JWKS", agentid.PromotionDelay)
+	}
+}
+
 // A key added to the directory is published as next, and replaces the
 // active key once it has been published for long enough that every
 // verifier has it. The key it replaces is retired at the same time.
