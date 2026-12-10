@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Signing key changed",
+  "description": "The rotation of a token signing key changed it (AID-05; plan P1-05, step 1): the leader's job published a key whose private half its host holds (published), made a published key the one that signs (activated), or retired the key it replaced, which stays in the JWKS until the tokens it signed have expired (retired). A key is activated on schedule once verifiers have had time to fetch it, at once when no key is active, or by the emergency withdrawal of the active key. The core acted; the key is named by its RFC 7638 JWK thumbprint only.",
+  "type": "object",
+  "required": [
+    "key_id",
+    "purpose",
+    "change"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "key_id": {
+      "$ref": "#/$defs/thumbprint"
+    },
+    "purpose": {
+      "description": "What the key signs: access tokens.",
+      "enum": [
+        "token"
+      ]
+    },
+    "change": {
+      "enum": [
+        "published",
+        "activated",
+        "retired"
+      ]
+    },
+    "cause": {
+      "description": "Why an activated key was activated: on schedule (scheduled), at once because no key was active (no_active_key), or by the emergency withdrawal of the active key (withdrawal).",
+      "enum": [
+        "scheduled",
+        "no_active_key",
+        "withdrawal"
+      ]
+    },
+    "replaces": {
+      "description": "The active key that an activated key replaced, if one was active.",
+      "$ref": "#/$defs/thumbprint"
+    },
+    "replaced_by": {
+      "description": "The key activated in place of a retired one.",
+      "$ref": "#/$defs/thumbprint"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "change": {
+            "const": "activated"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "cause"
+        ]
+      },
+      "else": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "cause"
+              ]
+            },
+            {
+              "required": [
+                "replaces"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "change": {
+            "const": "retired"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "replaced_by"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "replaced_by"
+          ]
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "thumbprint": {
+      "description": "The key's RFC 7638 JWK thumbprint, with SHA-256, in base64url without padding: the kid of the tokens it signs.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{43}$"
+    }
+  }
+}
