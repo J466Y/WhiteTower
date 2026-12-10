@@ -91,6 +91,11 @@ services:
       # The audit log, with a checkpoint key for development only.
       WT_AUDIT_ORIGIN: whitetower.localhost/audit
       WT_AUDIT_CHECKPOINT_KEY_FILE: /run/secrets/audit-checkpoint-key
+      # The issuer of the access tokens, the machine listener as agents and
+      # modules on this host reach it, and the directory of the keys that
+      # sign them, which holds a key for development only.
+      WT_MACHINE_IDENTITY_ISSUER: https://127.0.0.1:${WT_MACHINE_PORT:-9443}
+      WT_MACHINE_IDENTITY_TOKEN_KEY_DIR: /run/secrets/token-signing-keys
       # Empty: no trace leaves the core. http://otel-collector:4318 sends them
       # to the collector of the otel profile.
       WT_TRACING_OTLP_ENDPOINT: ${WT_TRACING_OTLP_ENDPOINT:-}
@@ -107,7 +112,14 @@ services:
       # Keycloak defines no groups scope, and refuses a request for one: the
       # client's own mapper puts the groups in the ID token.
       WT_AUTH_OIDC_SCOPES: openid,profile,email
-    secrets: [db-app-password, audit-checkpoint-key, oidc-client-secret, oidc-state-key]
+    secrets:
+      - db-app-password
+      - audit-checkpoint-key
+      - oidc-client-secret
+      - oidc-state-key
+      # A directory of keys, as a Kubernetes Secret mounted whole.
+      - source: token-signing-key
+        target: /run/secrets/token-signing-keys/dev.pem
     ports:
       - "127.0.0.1:${WT_CONSOLE_PORT:-8443}:8443"
       - "127.0.0.1:${WT_MACHINE_PORT:-9443}:9443"
@@ -159,3 +171,5 @@ secrets:
     file: ./secrets/oidc-client-secret
   oidc-state-key:
     file: ./secrets/oidc-state-key
+  token-signing-key:
+    file: ./secrets/token-signing-keys/dev.pem

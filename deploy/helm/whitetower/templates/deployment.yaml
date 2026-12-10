@@ -114,6 +114,11 @@ spec:
             - name: audit-checkpoint-secret
               mountPath: /run/secrets/audit-checkpoint-key
               readOnly: true
+            # Mounted whole, never by subPath, which the kubelet does not
+            # update: a key added to the Secret reaches the pod.
+            - name: token-signing-secret
+              mountPath: /run/secrets/token-signing-keys
+              readOnly: true
             - name: tmp
               mountPath: /tmp
             {{- if or .Values.tls.console.existingSecret .Values.tls.console.cert }}
@@ -124,11 +129,6 @@ spec:
             {{- if or .Values.tls.machine.existingSecret .Values.tls.machine.cert }}
             - name: tls-machine
               mountPath: /run/secrets/tls-machine
-              readOnly: true
-            {{- end }}
-            {{- if or .Values.secrets.tokenSigningKey.existingSecret .Values.secrets.tokenSigningKey.key }}
-            - name: token-signing-secret
-              mountPath: /run/secrets/token-signing-key
               readOnly: true
             {{- end }}
             {{- if or .Values.secrets.bundleSigningKey.existingSecret .Values.secrets.bundleSigningKey.key }}
@@ -160,6 +160,10 @@ spec:
           secret:
             secretName: {{ .Values.secrets.auditCheckpointKey.existingSecret | default (printf "%s-audit-checkpoint" (include "whitetower.fullname" .)) }}
             defaultMode: 0400
+        - name: token-signing-secret
+          secret:
+            secretName: {{ .Values.secrets.tokenSigningKey.existingSecret | default (printf "%s-token-signing" (include "whitetower.fullname" .)) }}
+            defaultMode: 0400
         {{- if or .Values.tls.console.existingSecret .Values.tls.console.cert }}
         - name: tls-console
           secret:
@@ -170,12 +174,6 @@ spec:
         - name: tls-machine
           secret:
             secretName: {{ .Values.tls.machine.existingSecret | default (printf "%s-tls-machine" (include "whitetower.fullname" .)) }}
-            defaultMode: 0400
-        {{- end }}
-        {{- if or .Values.secrets.tokenSigningKey.existingSecret .Values.secrets.tokenSigningKey.key }}
-        - name: token-signing-secret
-          secret:
-            secretName: {{ .Values.secrets.tokenSigningKey.existingSecret | default (printf "%s-token-signing" (include "whitetower.fullname" .)) }}
             defaultMode: 0400
         {{- end }}
         {{- if or .Values.secrets.bundleSigningKey.existingSecret .Values.secrets.bundleSigningKey.key }}

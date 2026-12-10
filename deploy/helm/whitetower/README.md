@@ -71,6 +71,11 @@ kubectl create secret generic whitetower-db-migrator \
 kubectl create secret generic whitetower-audit-checkpoint \
   --from-file=key.pem=/path/to/checkpoint-signing-key.pem
 
+# Access token signing keys: one ES256 key in PKCS #8 per entry ending in .pem
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out token-key-1.pem
+kubectl create secret generic whitetower-token-signing \
+  --from-file=token-key-1.pem
+
 # TLS certificates
 kubectl create secret tls whitetower-tls-console \
   --cert=/path/to/console.crt --key=/path/to/console.key
@@ -87,9 +92,13 @@ helm install whitetower ./deploy/helm/whitetower \
   --set secrets.databaseApp.existingSecret="whitetower-db-app" \
   --set secrets.databaseMigrator.existingSecret="whitetower-db-migrator" \
   --set secrets.auditCheckpointKey.existingSecret="whitetower-audit-checkpoint" \
+  --set secrets.tokenSigningKey.existingSecret="whitetower-token-signing" \
+  --set machineIdentity.issuer="https://machine.example.org" \
   --set tls.console.existingSecret="whitetower-tls-console" \
   --set tls.machine.existingSecret="whitetower-tls-machine"
 ```
+
+The pods read the token signing keys from the whole Secret, mounted as a directory. To rotate, add a new key to the Secret: every pod publishes it, and once it has been published long enough White Tower makes it active and retires the old one, which you can then remove. `whitetower keys list` shows each key's state.
 
 ## Configuration Parameters
 
@@ -109,5 +118,7 @@ helm install whitetower ./deploy/helm/whitetower \
 | `service.console.port` | Port for the Console listener (HTTPS) | `8443` |
 | `service.machine.port` | Port for the Machine listener (HTTP/2 HTTPS) | `9443` |
 | `service.operations.port` | Port for the Operations listener (HTTP) | `9090` |
+| `machineIdentity.issuer` | Issuer of access tokens: the machine listener's HTTPS origin, with no path (required) | `https://machine.whitetower.example.com` |
+| `secrets.tokenSigningKey.existingSecret` | Secret of the access token signing keys, one per entry ending in `.pem` (required) | `""` (`<release>-token-signing`) |
 | `networkPolicy.enabled` | Enable NetworkPolicy isolation (ST-63) | `true` |
 | `serviceMonitor.enabled` | Create Prometheus Operator ServiceMonitor | `false` |
