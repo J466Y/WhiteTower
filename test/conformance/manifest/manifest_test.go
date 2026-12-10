@@ -16,8 +16,8 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	"github.com/J466Y/WhiteTower/internal/platform/golden"
+	"github.com/J466Y/WhiteTower/internal/platform/manifest"
 	"github.com/J466Y/WhiteTower/test/conformance/bundle"
-	"github.com/J466Y/WhiteTower/test/conformance/manifest"
 )
 
 const (
