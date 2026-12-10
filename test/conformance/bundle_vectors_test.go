@@ -20,6 +20,7 @@ import (
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
+	"github.com/J466Y/WhiteTower/internal/platform/canonical"
 	"github.com/J466Y/WhiteTower/test/conformance/bundle"
 	"github.com/J466Y/WhiteTower/test/conformance/kit"
 	"github.com/J466Y/WhiteTower/test/conformance/profile"
@@ -106,7 +107,7 @@ when { [WhiteTower::Tool::"agent/read_invoice", WhiteTower::Tool::"agent/send_em
 // writes a catalog file (section 7.7).
 func canonicalText(t *testing.T, text string) []byte {
 	t.Helper()
-	data, err := bundle.ReadIJSON([]byte(text))
+	data, err := canonical.ReadIJSON([]byte(text))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -945,7 +946,7 @@ func TestBundleVectors(t *testing.T) {
 // without repeated member names, lone surrogates or noncharacters, and
 // encoding/json would read an invalid byte as U+FFFD rather than refuse it.
 func validateManifest(schema *jsonschema.Schema, manifest []byte) error {
-	if _, err := bundle.ReadIJSON(manifest); err != nil && !errors.Is(err, bundle.ErrNumber) {
+	if _, err := canonical.ReadIJSON(manifest); err != nil && !errors.Is(err, canonical.ErrNumber) {
 		return fmt.Errorf("not I-JSON: %w", err)
 	}
 	return validateJSON(schema, json.RawMessage(manifest))
@@ -972,8 +973,8 @@ func TestTheManifestSchemaAgreesWithStepV4(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if canonical, err := bundle.ReadIJSON(manifest); err == nil {
-				manifest = canonical
+			if text, err := canonical.ReadIJSON(manifest); err == nil {
+				manifest = text
 			}
 			schemaErr := validateManifest(schema, manifest)
 			if _, err := bundle.ParseManifest(manifest, []string{"cedar"}); err != nil && schemaErr == nil {
