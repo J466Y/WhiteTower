@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Module revoked",
+  "description": "A person revoked a module (MAN-4; plan P1-07.1, step 3), for good: in the same transaction its approved manifests were retired, its pending manifests declined and its credentials revoked, each credential with its own whitetower.credential.revoked.v1 event. Manifests are named by the SHA-256 of their canonical JSON.",
+  "type": "object",
+  "required": [
+    "module",
+    "manifests_retired",
+    "manifests_declined",
+    "actor"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "module": {
+      "type": "object",
+      "required": [
+        "id",
+        "slug"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "common.schema.json#/$defs/uuid"
+        },
+        "slug": {
+          "$ref": "common.schema.json#/$defs/slug"
+        }
+      }
+    },
+    "manifests_retired": {
+      "description": "The manifests that were approved, and that the revocation retired.",
+      "$ref": "#/$defs/manifests"
+    },
+    "manifests_declined": {
+      "description": "The manifests that waited for a decision, and that the revocation declined.",
+      "$ref": "#/$defs/manifests"
+    },
+    "actor": {
+      "description": "The person who revoked the module.",
+      "$ref": "common.schema.json#/$defs/actor",
+      "properties": {
+        "type": {
+          "const": "human"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "manifests": {
+      "type": "array",
+      "description": "At most 20, the manifests a module may have in force.",
+      "maxItems": 20,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "common.schema.json#/$defs/sha256"
+      }
+    }
+  }
+}

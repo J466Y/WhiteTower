@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -99,6 +100,17 @@ func LoadCatalog(files fs.FS) (*Catalog, error) {
 		}
 	}
 	return c, errors.Join(errs...)
+}
+
+// Emitters returns who may emit the type, as the catalog lists them, and
+// whether the catalog has it: the core, or the capabilities of the modules
+// that may emit it, which bind a module's manifest (MAN-6).
+func (c *Catalog) Emitters(name string) ([]string, bool) {
+	t, ok := c.types[name]
+	if !ok {
+		return nil, false
+	}
+	return slices.Clone(t.emitters), true
 }
 
 // isSchema reports whether a file of the catalog is a JSON Schema: the

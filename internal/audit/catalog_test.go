@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -103,6 +104,30 @@ func TestEveryTypeNeedsARule(t *testing.T) {
 	removed := withCatalog(t, func(types []any) []any { return types[1:] })
 	if _, err := LoadCatalog(removed); err == nil || !strings.Contains(err.Error(), "a type the catalog does not hold") {
 		t.Errorf("a rule without a type: %v", err)
+	}
+}
+
+func TestEmittersAreTheCatalogs(t *testing.T) {
+	c := loadCatalog(t)
+	for _, tt := range []struct {
+		name string
+		want []string
+	}{
+		{"whitetower.lease.expired.v1", []string{"enforcement-point", "runtime-control"}},
+		{"whitetower.module.revoked.v1", []string{"core"}},
+	} {
+		if got, ok := c.Emitters(tt.name); !ok || !slices.Equal(got, tt.want) {
+			t.Errorf("Emitters(%s) = %v, %v; want %v", tt.name, got, ok, tt.want)
+		}
+	}
+	if got, ok := c.Emitters("whitetower.agent.renamed.v1"); ok {
+		t.Errorf("a type the catalog does not have: got %v", got)
+	}
+	// What a caller does with the list never changes the catalog's.
+	got, _ := c.Emitters("whitetower.lease.expired.v1")
+	got[0] = "core"
+	if again, _ := c.Emitters("whitetower.lease.expired.v1"); again[0] != "enforcement-point" {
+		t.Errorf("the catalog's emitters changed: %v", again)
 	}
 }
 

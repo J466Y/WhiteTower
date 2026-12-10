@@ -99,6 +99,10 @@ var rules = map[string]rule{
 	"whitetower.tooling.enabled.v1":          {actor: "actor"},
 	"whitetower.tooling.disabled.v1":         {actor: "actor", reason: "reason"},
 	"whitetower.tooling.observed.v1":         {actor: "actor"},
+	// Modules and their manifests (plan P1-07.1): the person who uploaded,
+	// decided or revoked.
+	"whitetower.module.manifest_changed.v1": {actor: "actor", action: "change", fixed: "success"},
+	"whitetower.module.revoked.v1":          {actor: "actor", fixed: "success"},
 }
 
 // outcomes maps the outcomes that events tell to those the audit log

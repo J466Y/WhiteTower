@@ -1,0 +1,25 @@
+{
+  "specversion": "1.0",
+  "id": "0192f1d0-3c5a-7e21-8a4b-0000000000c1",
+  "source": "/core",
+  "type": "whitetower.module.manifest_changed.v1",
+  "time": "2026-12-10T09:14:52.318Z",
+  "datacontenttype": "application/json",
+  "data": {
+    "change": "approved",
+    "module": {
+      "id": "0192f1c2-7a3b-7c4d-8e5f-000000000050",
+      "slug": "k8s-quarantine"
+    },
+    "module_status": "approved",
+    "manifest": {
+      "id": "0192f1c2-7a3b-7c4d-8e5f-000000000052",
+      "sha256": "3f1c9a0e5b7d2c4f6a8e0b1d3c5f7a9e2b4d6f8a0c2e4b6d8f0a1c3e5b7d9f2a",
+      "version": "0.1.0"
+    },
+    "actor": {
+      "type": "human",
+      "id": "0192f1c2-7a3b-7c4d-8e5f-0000000000a1"
+    }
+  }
+}
