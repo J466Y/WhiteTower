@@ -515,6 +515,39 @@ func (m *TokenKeys) Unavailable(reason string) {
 // Published records how many keys the replica's JWKS holds.
 func (m *TokenKeys) Published(n int) { m.published.Set(float64(n)) }
 
+// Tokens holds the metrics of the token endpoint (plan P1-05, step 4).
+type Tokens struct {
+	issued  *prometheus.CounterVec
+	refused *prometheus.CounterVec
+}
+
+// NewTokens registers the metrics of the token endpoint with reg.
+func NewTokens(reg prometheus.Registerer) *Tokens {
+	m := &Tokens{
+		issued: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: Namespace, Name: "access_tokens_issued_total",
+			Help: "Access tokens issued, by holder: agent or module.",
+		}, []string{"holder"}),
+		refused: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: Namespace, Name: "token_requests_refused_total",
+			Help: "Token requests refused, by reason: the OAuth error the client got (invalid_request, " +
+				"invalid_client, invalid_scope, invalid_target, unauthorized_client, unsupported_grant_type); " +
+				"rate_limited, by the limit per address or per client; busy, when the endpoint's share of the " +
+				"database's connections was taken; unavailable, while the replica cannot sign. The audit log " +
+				"tells why a verified client was refused.",
+		}, []string{"reason"}),
+	}
+	reg.MustRegister(m.issued, m.refused)
+	return m
+}
+
+// Issued counts a token issued to a holder, agent or module.
+func (m *Tokens) Issued(holder string) { m.issued.WithLabelValues(holder).Inc() }
+
+// Refused counts a token request refused for reason, one of the server's
+// own words, never a value that a client chose.
+func (m *Tokens) Refused(reason string) { m.refused.WithLabelValues(reason).Inc() }
+
 // Method returns a standard HTTP method as it is, and anything else as
 // _OTHER, as the OpenTelemetry conventions do: clients choose the method.
 func Method(method string) string {
