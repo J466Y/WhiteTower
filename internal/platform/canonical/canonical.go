@@ -11,6 +11,10 @@
 // lone surrogate and the text of every number. Encode refuses them, so that
 // each use decides what it leaves out: a definition hash looks only at the
 // members that it covers, and the hashed mode records the arguments' names.
+//
+// ReadIJSON reads text that must be I-JSON (section 1), as a bundle's JWS
+// header, manifest and catalog file must, and a module manifest written in
+// JSON. For I-JSON, the canonical JSON it writes is RFC 8785's.
 package canonical
 
 import (

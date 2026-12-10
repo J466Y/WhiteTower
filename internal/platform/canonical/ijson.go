@@ -82,7 +82,7 @@ func checkIJSON(v any) error {
 func checkString(s String) error {
 	for _, r := range s.String() {
 		if r >= 0xFDD0 && r <= 0xFDEF || r&0xFFFE == 0xFFFE {
-			return fmt.Errorf("the noncharacter %U", r)
+			return errors.New("a noncharacter")
 		}
 	}
 	return nil
@@ -101,14 +101,14 @@ func checkNumber(n Number) error {
 				return nil
 			}
 		}
-		return fmt.Errorf("%w: %s is an integer of a magnitude beyond 2^53 - 1", ErrNumber, n)
+		return fmt.Errorf("%w: an integer of a magnitude beyond 2^53 - 1", ErrNumber)
 	}
 	if f, err := strconv.ParseFloat(string(n), 64); err == nil {
 		if fneg, fdigits, fexp := exactDecimal(strconv.FormatFloat(f, 'g', -1, 64)); fneg == neg && fdigits == digits && fexp == exp {
 			return nil
 		}
 	}
-	return fmt.Errorf("%w: no double holds %s as it is written", ErrNumber, n)
+	return fmt.Errorf("%w: no double holds a number as it is written", ErrNumber)
 }
 
 // exactDecimal returns the exact value of a number that RFC 8259's grammar
