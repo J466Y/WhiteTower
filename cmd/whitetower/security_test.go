@@ -74,17 +74,17 @@ func TestAReleaseBuildRefusesDevelopmentSettings(t *testing.T) {
 	}
 }
 
-// secretFiles are the settings that name a file holding a secret, and
-// otherFiles those that name a file holding none. Every setting ending in
-// _file is in one of them, so that TestSecretsNeverLeak puts a canary in
-// every secret file there is.
+// secretFiles are the settings that name a file holding a secret, or a
+// directory of such files, and otherFiles those that name a file holding
+// none. Every setting ending in _file or _dir is in one of them, so that
+// TestSecretsNeverLeak puts a canary in every secret file there is.
 var (
 	secretFiles = []string{
 		"listeners.console.key_file", "listeners.machine.key_file",
 		"database.password_file", "database.migration.password_file",
 		"audit.checkpoint_key_file", "audit.export.pseudonym_key_file",
 		"auth.oidc.client_secret_file", "auth.oidc.state_key_file", "auth.breakglass.credential_hash_file",
-		"auth.scim.token_file",
+		"auth.scim.token_file", "machine_identity.token_key_dir",
 	}
 	otherFiles = []string{
 		"listeners.console.cert_file", "listeners.machine.cert_file",
@@ -92,7 +92,8 @@ var (
 	}
 )
 
-// fileSettings returns the keys of the configuration that end in _file.
+// fileSettings returns the keys of the configuration that end in _file or
+// _dir.
 func fileSettings(t reflect.Type, prefix string) []string {
 	var out []string
 	for i := range t.NumField() {
@@ -101,7 +102,7 @@ func fileSettings(t reflect.Type, prefix string) []string {
 		switch {
 		case f.Type.Kind() == reflect.Struct:
 			out = append(out, fileSettings(f.Type, key+".")...)
-		case strings.HasSuffix(key, "_file"):
+		case strings.HasSuffix(key, "_file"), strings.HasSuffix(key, "_dir"):
 			out = append(out, key)
 		}
 	}
@@ -114,7 +115,7 @@ func TestEverySecretFileIsCovered(t *testing.T) {
 	slices.Sort(got)
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
-		t.Fatalf("settings ending in _file: %v; classified: %v. Add a new one to secretFiles or otherFiles", got, want)
+		t.Fatalf("settings ending in _file or _dir: %v; classified: %v. Add a new one to secretFiles or otherFiles", got, want)
 	}
 }
 
@@ -163,6 +164,24 @@ func checkpointKeyFile(t *testing.T, path string) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return privateKeyFile(t, path, private)
+}
+
+// tokenKeyFile writes an ES256 key to path, and returns the base64 lines of
+// its PEM, which must never leave the file.
+func tokenKeyFile(t *testing.T, path string) []string {
+	t.Helper()
+	private, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return privateKeyFile(t, path, private)
+}
+
+// privateKeyFile writes a private key to path, in PKCS #8, and returns the
+// base64 lines of its PEM.
+func privateKeyFile(t *testing.T, path string, private any) []string {
+	t.Helper()
 	der, err := x509.MarshalPKCS8PrivateKey(private)
 	if err != nil {
 		t.Fatal(err)
@@ -341,6 +360,16 @@ func TestSecretsNeverLeak(t *testing.T) {
 	for i, line := range checkpointKeyFile(t, checkpointKey) {
 		canaries["checkpoint key, line "+strconv.Itoa(i+1)] = line
 	}
+	tokenKeys := filepath.Join(dir, "token-keys")
+	if err := os.Mkdir(tokenKeys, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i, line := range tokenKeyFile(t, filepath.Join(tokenKeys, "token.pem")) {
+		canaries["token key, line "+strconv.Itoa(i+1)] = line
+	}
+	// A file that is not a key, which the server reports by name only.
+	canaries["not a key"] = canary("not-a-key")
+	writeSecret(t, filepath.Join(tokenKeys, "broken.pem"), canaries["not a key"]+"\n")
 	runtimeFile, migrationFile, refusedFile, pseudonymFile, oidcFile, breakglassFile, scimFile := filepath.Join(dir, "runtime"), filepath.Join(dir, "migration"), filepath.Join(dir, "refused"), filepath.Join(dir, "pseudonym"), filepath.Join(dir, "oidc-secret"), filepath.Join(dir, "breakglass-hash"), filepath.Join(dir, "scim-token")
 	canaries["pseudonym key"] = canary("pseudonym")
 	canaries["oidc client secret"] = canary("oidc-secret")
@@ -379,6 +408,7 @@ func TestSecretsNeverLeak(t *testing.T) {
 		"WT_AUTH_BREAKGLASS_CREDENTIAL_HASH_FILE=" + breakglassFile,
 		"WT_AUTH_SCIM_ENABLED=true",
 		"WT_AUTH_SCIM_TOKEN_FILE=" + scimFile,
+		"WT_MACHINE_IDENTITY_TOKEN_KEY_DIR=" + tokenKeys,
 	}
 	s := startServeOn(t, d, env...)
 	if status, body := s.readiness(t); status != http.StatusOK {
@@ -404,6 +434,9 @@ func TestSecretsNeverLeak(t *testing.T) {
 		{http.MethodGet, s.operations + "/healthz", ""},
 		{http.MethodGet, s.operations + "/readyz", ""},
 		{http.MethodGet, s.operations + "/nothing-here", ""},
+		{http.MethodGet, s.console + "/.well-known/jwks.json", ""},
+		{http.MethodGet, s.machine + "/.well-known/jwks.json", ""},
+		{http.MethodGet, s.machine + "/.well-known/oauth-authorization-server", ""},
 	} {
 		answers.WriteString(fetch(t, r.method, r.url, r.body, credentials))
 	}
@@ -473,10 +506,14 @@ func TestSecretsNeverLeak(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 
-	// config print, and a migrate whose password the database refuses.
-	var printed, migrated bytes.Buffer
+	// config print, keys list, and a migrate whose password the database
+	// refuses.
+	var printed, listed, migrated bytes.Buffer
 	if code := run([]string{"config", "print"}, env, &printed, &printed); code != 0 {
 		t.Fatalf("config print: exit code %d\n%s", code, printed.String())
+	}
+	if code := run([]string{"keys", "list"}, env, &listed, &listed); code != 0 || !strings.Contains(listed.String(), "broken.pem") {
+		t.Fatalf("keys list: exit code %d\n%s", code, listed.String())
 	}
 	if code := run([]string{"migrate"}, append(slices.Clone(env), "WT_DATABASE_MIGRATION_PASSWORD_FILE="+refusedFile),
 		&migrated, &migrated); code == 0 {
@@ -503,7 +540,7 @@ func TestSecretsNeverLeak(t *testing.T) {
 
 	for what, output := range map[string]string{
 		"logs": s.logs.String() + refused.logs.String() + signIn.logs.String(), "answers": answers.String(), "metrics": metrics,
-		"traces": traces.String(), "config print": printed.String(), "migrate": migrated.String(),
+		"traces": traces.String(), "config print": printed.String(), "keys list": listed.String(), "migrate": migrated.String(),
 	} {
 		if output == "" {
 			t.Errorf("no %s to search", what)

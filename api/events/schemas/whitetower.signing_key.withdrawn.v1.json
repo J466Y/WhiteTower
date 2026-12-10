@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Signing key withdrawn",
+  "description": "A token signing key was withdrawn in an emergency, with the whitetower keys withdraw command (AID-05; plan P1-05, step 1): it left the JWKS of every replica and never signs again. The command needs access to the deployment, which is its only authentication, so the event names no person: it names the host where the command ran, which the platform's own audit log ties to whoever ran it. The withdrawal of the active key may promote a published key at once, which the event names. The key is named by its RFC 7638 JWK thumbprint only.",
+  "type": "object",
+  "required": [
+    "key_id",
+    "purpose",
+    "previous_status",
+    "reason",
+    "host"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "key_id": {
+      "$ref": "#/$defs/thumbprint"
+    },
+    "purpose": {
+      "description": "What the key signed: access tokens.",
+      "enum": [
+        "token"
+      ]
+    },
+    "previous_status": {
+      "description": "The key's status before its withdrawal: published and not yet signing (next), signing (active), or retired and still published for the tokens it signed (retired).",
+      "enum": [
+        "next",
+        "active",
+        "retired"
+      ]
+    },
+    "reason": {
+      "enum": [
+        "compromised",
+        "suspected_compromise",
+        "published_in_error"
+      ]
+    },
+    "host": {
+      "description": "The host name of the process that ran the command, such as the name of the core's pod.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255
+    },
+    "promoted": {
+      "description": "The published key that the withdrawal of the active key made active, as the command's --promote named it.",
+      "$ref": "#/$defs/thumbprint"
+    }
+  },
+  "$defs": {
+    "thumbprint": {
+      "description": "The key's RFC 7638 JWK thumbprint, with SHA-256, in base64url without padding: the kid of the tokens it signed.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{43}$"
+    }
+  }
+}

@@ -25,7 +25,8 @@ import (
 // agentLockClass marks the transaction-level advisory locks that serialize,
 // for one agent, what writes its entries waiting for review and its
 // observations: "WTct" in ASCII. Like the jobs' locks ("WTjb",
-// internal/platform/jobs), they take the two-key form, whose second key here
+// internal/platform/jobs), the credentials' ("WTcr") and the token keys'
+// ("WTky", internal/agentid), they take the two-key form, whose second key here
 // is a hash of the agent's ID; the migrations' lock (internal/platform/db)
 // and the selector halts' lock (internal/govstate) take the one-key form,
 // which never overlaps with it. Nothing on the halt path takes it.

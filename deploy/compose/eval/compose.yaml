@@ -97,6 +97,10 @@ services:
       WT_DATABASE_PASSWORD_FILE: /run/secrets/db-app-password
       WT_AUDIT_ORIGIN: whitetower.localhost/audit
       WT_AUDIT_CHECKPOINT_KEY_FILE: /run/secrets/audit-checkpoint-key
+      # The issuer of the access tokens, and the development stack's key
+      # that signs them.
+      WT_MACHINE_IDENTITY_ISSUER: https://127.0.0.1:${WT_MACHINE_PORT:-9443}
+      WT_MACHINE_IDENTITY_TOKEN_KEY_DIR: /run/secrets/token-signing-keys
       WT_TRACING_OTLP_ENDPOINT: http://otel-collector:4318
       # Sign-in through the realm in keycloak/. The issuer is the URL that
       # browsers use, and the seed's; the core fetches the provider's
@@ -117,6 +121,8 @@ services:
       - audit-checkpoint-key
       - oidc-client-secret
       - oidc-state-key
+      - source: token-signing-key
+        target: /run/secrets/token-signing-keys/dev.pem
     ports:
       - "127.0.0.1:${WT_CONSOLE_PORT:-8443}:8443"
       - "127.0.0.1:${WT_MACHINE_PORT:-9443}:9443"
@@ -153,3 +159,5 @@ secrets:
     file: ../dev/secrets/oidc-client-secret
   oidc-state-key:
     file: ../dev/secrets/oidc-state-key
+  token-signing-key:
+    file: ../dev/secrets/token-signing-keys/dev.pem

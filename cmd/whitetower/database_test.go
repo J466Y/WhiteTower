@@ -92,7 +92,7 @@ func TestServeRefusesANewerSchema(t *testing.T) {
 	}
 	var stdout, stderr bytes.Buffer
 	start := time.Now()
-	code := run([]string{"serve"}, slices.Concat(databaseEnv(d), devEnv, auditEnv(t)), &stdout, &stderr)
+	code := run([]string{"serve"}, slices.Concat(databaseEnv(d), devEnv, auditEnv(t), machineIdentityEnv(t)), &stdout, &stderr)
 	if code != 1 || !strings.Contains(stderr.String(), "newer than this binary") {
 		t.Fatalf("exit code %d, stderr %q", code, stderr.String())
 	}

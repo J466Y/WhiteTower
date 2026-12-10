@@ -62,7 +62,7 @@ func renderReference(docs map[string]string) []byte {
 
 The ` + "`whitetower`" + ` server reads a YAML file, named by ` + "`--config`" + ` or the ` + "`WT_CONFIG`" + ` variable, then environment variables, which take precedence. Every setting has one: ` + "`listeners.console.address`" + ` is ` + "`WT_LISTENERS_CONSOLE_ADDRESS`" + `. Unknown keys and invalid values stop the server at startup, with a message naming the setting.
 
-Secrets are never values in the configuration: settings ending in ` + "`_file`" + ` name the files that hold them. ` + "`whitetower config print`" + ` shows the effective configuration.
+Secrets are never values in the configuration: settings ending in ` + "`_file`" + ` name the files that hold them, and those ending in ` + "`_dir`" + ` the directories. ` + "`whitetower config print`" + ` shows the effective configuration.
 
 This page is generated from ` + "`internal/platform/config/config.go`" + `; do not edit it by hand. After changing a setting, run ` + "`go test ./internal/platform/config -run TestReferenceIsCurrent -update`" + `.
 `)

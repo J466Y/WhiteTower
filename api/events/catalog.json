@@ -226,6 +226,26 @@
       "example": "examples/whitetower.credential.revoked.v1.json"
     },
     {
+      "type": "whitetower.signing_key.changed.v1",
+      "summary": "The rotation of a token signing key published it, activated it or retired it (AID-05). The key is named by its JWK thumbprint.",
+      "emitters": [
+        "core"
+      ],
+      "subject": "none",
+      "schema": "schemas/whitetower.signing_key.changed.v1.json",
+      "example": "examples/whitetower.signing_key.changed.v1.json"
+    },
+    {
+      "type": "whitetower.signing_key.withdrawn.v1",
+      "summary": "A token signing key was withdrawn in an emergency, from the JWKS of every replica and for good, by a command that needs access to the deployment (AID-05).",
+      "emitters": [
+        "core"
+      ],
+      "subject": "none",
+      "schema": "schemas/whitetower.signing_key.withdrawn.v1.json",
+      "example": "examples/whitetower.signing_key.withdrawn.v1.json"
+    },
+    {
       "type": "whitetower.policy.version_approved.v1",
       "summary": "A committee approved a policy version. The subject is the agent for agent-specific policies.",
       "emitters": [

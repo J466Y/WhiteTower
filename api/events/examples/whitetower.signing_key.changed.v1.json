@@ -1,0 +1,15 @@
+{
+  "specversion": "1.0",
+  "id": "0192f1d0-3c5a-7e21-8a4b-000000000092",
+  "source": "/core",
+  "type": "whitetower.signing_key.changed.v1",
+  "time": "2026-12-10T09:06:10.000Z",
+  "datacontenttype": "application/json",
+  "data": {
+    "key_id": "cn-I_WNMClehiVp51i_0VpOENW1upEerA8sEam5hn-s",
+    "purpose": "token",
+    "change": "activated",
+    "cause": "scheduled",
+    "replaces": "oKIywvGUpTVTyxMQ3bwIIeQUudfr_CkLMjCE19ECD-U"
+  }
+}

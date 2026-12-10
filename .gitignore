@@ -24,6 +24,9 @@ node_modules/
 !.env.example
 *.pem
 *.key
+# The development stack's token keys, public and for local use only, as
+# every file of deploy/compose/dev/secrets is.
+!/deploy/compose/dev/secrets/token-signing-keys/*.pem
 
 # Editors and operating systems
 .idea/

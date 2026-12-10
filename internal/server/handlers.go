@@ -9,6 +9,7 @@ import (
 	"connectrpc.com/connect"
 
 	"github.com/J466Y/WhiteTower/internal/api/moduleapi"
+	"github.com/J466Y/WhiteTower/internal/api/oauth"
 	"github.com/J466Y/WhiteTower/internal/api/rest"
 	"github.com/J466Y/WhiteTower/internal/api/rest/problem"
 	"github.com/J466Y/WhiteTower/internal/platform/health"
@@ -32,12 +33,17 @@ const (
 )
 
 // ConsoleHandler serves the console listener: the public REST API, built
-// with rest.Handler, auth routes under /auth/, scim under /scim/v2/, and the web console.
-func ConsoleHandler(api http.Handler, auth http.Handler, scim ...http.Handler) http.Handler {
+// with rest.Handler, auth routes under /auth/, the JWKS of the token keys,
+// for verifiers, built with oauth.JWKSHandler, scim under /scim/v2/, and the
+// web console.
+func ConsoleHandler(api, auth, jwks http.Handler, scim ...http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle(rest.BasePath+"/", api)
 	if auth != nil {
 		mux.Handle("/auth/", auth)
+	}
+	if jwks != nil {
+		mux.Handle(oauth.JWKSPath, jwks)
 	}
 	if len(scim) > 0 && scim[0] != nil {
 		mux.Handle("/scim/v2/", scim[0])
@@ -68,11 +74,17 @@ func LimitBody(limit int64, refuse, next http.Handler) http.Handler {
 	})
 }
 
-// MachineHandler serves the machine listener: the module API, built with
+// MachineHandler serves the machine listener: the OAuth endpoints under
+// /.well-known/, built with oauth.Handler, and the module API, built with
 // moduleapi.Handler. A body over the limit is refused as RESOURCE_EXHAUSTED
 // in the caller's protocol, as the module API refuses a message over its
 // limit, so that clients handle both alike.
-func MachineHandler(api http.Handler) http.Handler {
+func MachineHandler(api, oauthEndpoints http.Handler) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("/", api)
+	if oauthEndpoints != nil {
+		mux.Handle("/.well-known/", oauthEndpoints)
+	}
 	rpc := connect.NewErrorWriter()
 	tooLarge := connect.NewError(connect.CodeResourceExhausted,
 		errors.New("the request is larger than a message may be (module contracts, section 4.8)"))
@@ -82,7 +94,7 @@ func MachineHandler(api http.Handler) http.Handler {
 			return
 		}
 		_ = rpc.Write(w, r, tooLarge)
-	}), api)
+	}), mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		limited.ServeHTTP(w, r)

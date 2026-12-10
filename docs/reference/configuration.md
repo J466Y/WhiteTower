@@ -2,7 +2,7 @@
 
 The `whitetower` server reads a YAML file, named by `--config` or the `WT_CONFIG` variable, then environment variables, which take precedence. Every setting has one: `listeners.console.address` is `WT_LISTENERS_CONSOLE_ADDRESS`. Unknown keys and invalid values stop the server at startup, with a message naming the setting.
 
-Secrets are never values in the configuration: settings ending in `_file` name the files that hold them. `whitetower config print` shows the effective configuration.
+Secrets are never values in the configuration: settings ending in `_file` name the files that hold them, and those ending in `_dir` the directories. `whitetower config print` shows the effective configuration.
 
 This page is generated from `internal/platform/config/config.go`; do not edit it by hand. After changing a setting, run `go test ./internal/platform/config -run TestReferenceIsCurrent -update`.
 
@@ -124,6 +124,15 @@ SCIM 2.0 deprovisioning settings (plan P1-03, step 8; HUM-05, ST-21).
 | --- | --- | --- | --- | --- |
 | `auth.scim.enabled` | `WT_AUTH_SCIM_ENABLED` | boolean | `false` | Whether SCIM 2.0 deprovisioning endpoint is enabled: false by default. |
 | `auth.scim.token_file` | `WT_AUTH_SCIM_TOKEN_FILE` | string | none | File with the bearer token required to authenticate SCIM requests from the IdP. |
+
+## `machine_identity`
+
+The identity of agents and modules, and the access tokens they obtain (plan P1-05).
+
+| Key | Environment variable | Type | Default | Description |
+| --- | --- | --- | --- | --- |
+| `machine_identity.issuer` | `WT_MACHINE_IDENTITY_ISSUER` | string | none | The URL at which agents and modules reach the machine listener, such as https://whitetower-machine.example.org: the issuer of the access tokens, whose metadata (RFC 8414) and JWKS that listener serves. An https URL with a host and an optional port, and no path. Required to serve. |
+| `machine_identity.token_key_dir` | `WT_MACHINE_IDENTITY_TOKEN_KEY_DIR` | string | none | Directory of the private keys that sign access tokens, such as a Kubernetes Secret mounted as one: each file whose name ends in .pem, and does not start with a dot, holds one ECDSA key on P-256 in PKCS #8, as openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 writes it. At most 10 files. Every replica mounts the same keys, and reads the directory again every 10 seconds: a key added is published, then used once every verifier has it (whitetower keys list). Required to serve. |
 
 ## `audit`
 

@@ -20,7 +20,9 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"go.opentelemetry.io/otel/trace/noop"
 
+	"github.com/J466Y/WhiteTower/internal/agentid"
 	"github.com/J466Y/WhiteTower/internal/api/moduleapi"
+	"github.com/J466Y/WhiteTower/internal/api/oauth"
 	"github.com/J466Y/WhiteTower/internal/api/rest"
 	"github.com/J466Y/WhiteTower/internal/platform/auth"
 	"github.com/J466Y/WhiteTower/internal/platform/config"
@@ -35,7 +37,7 @@ import (
 )
 
 func TestConsoleHandler(t *testing.T) {
-	srv := httptest.NewServer(server.ConsoleHandler(publicAPI(), nil))
+	srv := httptest.NewServer(server.ConsoleHandler(publicAPI(), nil, nil))
 	t.Cleanup(srv.Close)
 
 	t.Run("public API version", func(t *testing.T) {
@@ -348,15 +350,23 @@ func withToken[T any](msg *T) *connect.Request[T] {
 	return req
 }
 
+// fixedKeys are token keys whose JWKS never changes.
+type fixedKeys struct{}
+
+func (fixedKeys) JWKS() (agentid.JWKS, error) {
+	return agentid.JWKS{Body: []byte(`{"keys":[]}`), ETag: `"fixed"`}, nil
+}
+
 // defaultHandlers are the handlers of the server binary, instrumented as it
-// instruments them, with the module API of moduleAPI.
+// instruments them, with the module API of moduleAPI and fixed token keys.
 func defaultHandlers(drain *server.Drain) server.Handlers {
 	discard := slog.New(slog.DiscardHandler)
 	registry := metrics.NewRegistry(version.Get())
 	observer := server.NewObserver(discard, metrics.NewHTTP(registry), noop.NewTracerProvider())
 	return server.Handlers{
-		Console:    observer.Wrap("console", server.ConsoleHandler(publicAPI(), nil)),
-		Machine:    observer.Wrap("machine", server.MachineHandler(moduleAPI(registry))),
+		Console: observer.Wrap("console", server.ConsoleHandler(publicAPI(), nil, oauth.JWKSHandler(fixedKeys{}))),
+		Machine: observer.Wrap("machine", server.MachineHandler(moduleAPI(registry),
+			oauth.Handler("https://whitetower-machine.example.org", fixedKeys{}))),
 		Operations: server.OperationsHandler(drain, health.NewReadiness(discard), metrics.Handler(registry)),
 	}
 }
@@ -399,6 +409,32 @@ func TestListeners(t *testing.T) {
 		_, err := client.GetServerInfo(context.Background(), connect.NewRequest(&modulev1alpha1.GetServerInfoRequest{}))
 		if connect.CodeOf(err) != connect.CodeUnauthenticated {
 			t.Fatalf("got %v, want UNAUTHENTICATED", err)
+		}
+	})
+
+	// Plan P1-05, step 2: the JWKS on both listeners, the metadata on the
+	// machine listener, and no token endpoint until plan P1-05 pull request
+	// 3 brings it.
+	for _, tt := range []struct {
+		name, url string
+		status    int
+		has       string
+	}{
+		{"JWKS on the console listener", r.console + oauth.JWKSPath, http.StatusOK, `{"keys":[]}`},
+		{"JWKS on the machine listener", r.machine + oauth.JWKSPath, http.StatusOK, `{"keys":[]}`},
+		{"metadata on the machine listener", r.machine + oauth.MetadataPath, http.StatusOK, `"jwks_uri":"https://whitetower-machine.example.org/.well-known/jwks.json"`},
+		{"no token endpoint yet", r.machine + oauth.TokenPath, http.StatusNotFound, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := get(t, insecureClient(true), tt.url)
+			if got.status != tt.status || !strings.Contains(got.body, tt.has) {
+				t.Fatalf("got %d %q, want %d with %s", got.status, got.body, tt.status, tt.has)
+			}
+		})
+	}
+	t.Run("no metadata on the console listener", func(t *testing.T) {
+		if got := get(t, insecureClient(true), r.console+oauth.MetadataPath); strings.Contains(got.body, "jwks_uri") {
+			t.Fatalf("the console listener serves the metadata: %q", got.body)
 		}
 	})
 

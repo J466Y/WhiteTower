@@ -1,7 +1,8 @@
 // Package config holds the configuration of the whitetower server: a YAML
 // file, overridden by environment variables prefixed WT_, with defaults and
 // validation. Secrets are never configuration values: settings name the files
-// that hold them (keys ending in _file).
+// that hold them (keys ending in _file), or the directories (keys ending in
+// _dir).
 //
 // The comments on the fields below are the configuration reference:
 // docs/reference/configuration.md is generated from them (see
@@ -34,6 +35,8 @@ type Config struct {
 	Database Database `yaml:"database"`
 	// Human identity, access and sessions (plan P1-03).
 	Auth Auth `yaml:"auth"`
+	// The identity of agents and modules, and the access tokens they obtain (plan P1-05).
+	MachineIdentity MachineIdentity `yaml:"machine_identity"`
 	// The tamper-evident audit log (ADR-0006).
 	Audit Audit `yaml:"audit"`
 	// How the server stops.
@@ -165,6 +168,14 @@ type OIDC struct {
 	RoleMapping map[string]string `yaml:"role_mapping"`
 	// Allowed signature algorithms for ID tokens: RS256, ES256, ES384, ES512, PS256 by default. Their order does not matter, and neither does an algorithm listed twice. After a change and a restart, everyone signs in again, in the console and with the CLI, as the section auth.oidc says.
 	AllowedAlgorithms []string `yaml:"allowed_algorithms"`
+}
+
+// MachineIdentity holds the settings of the identity of agents and modules.
+type MachineIdentity struct {
+	// The URL at which agents and modules reach the machine listener, such as https://whitetower-machine.example.org: the issuer of the access tokens, whose metadata (RFC 8414) and JWKS that listener serves. An https URL with a host and an optional port, and no path. Required to serve.
+	Issuer string `yaml:"issuer"`
+	// Directory of the private keys that sign access tokens, such as a Kubernetes Secret mounted as one: each file whose name ends in .pem, and does not start with a dot, holds one ECDSA key on P-256 in PKCS #8, as openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 writes it. At most 10 files. Every replica mounts the same keys, and reads the directory again every 10 seconds: a key added is published, then used once every verifier has it (whitetower keys list). Required to serve.
+	TokenKeyDir string `yaml:"token_key_dir"`
 }
 
 // Session holds the settings for human user sessions (ADR-0009).
@@ -384,6 +395,12 @@ func (c Config) CheckServe() error {
 	if c.Auth.Breakglass.Enabled && c.Auth.Breakglass.CredentialHashFile == "" {
 		errs = append(errs, errors.New("auth.breakglass.credential_hash_file: required when auth.breakglass.enabled is true"))
 	}
+	if c.MachineIdentity.Issuer == "" {
+		errs = append(errs, errors.New("machine_identity.issuer: required to serve: the issuer of the access tokens"))
+	}
+	if c.MachineIdentity.TokenKeyDir == "" {
+		errs = append(errs, errors.New("machine_identity.token_key_dir: required to serve: the keys that sign access tokens"))
+	}
 	return errors.Join(errs...)
 }
 
@@ -513,6 +530,11 @@ func (c Config) Validate() error {
 	if c.Auth.SCIM.Enabled && c.Auth.SCIM.TokenFile == "" {
 		add("auth.scim.token_file", "required when auth.scim.enabled is true")
 	}
+	if i := c.MachineIdentity.Issuer; i != "" {
+		if err := checkIssuer(i); err != nil {
+			add("machine_identity.issuer", "%v", err)
+		}
+	}
 	if u := c.Database.Migration.URL; u != "" {
 		if err := checkDatabaseURL(u); err != nil {
 			add("database.migration.url", "%v", err)
@@ -580,6 +602,30 @@ func checkDatabaseURL(s string) error {
 	for key := range u.Query() {
 		if key == "password" || key == "sslpassword" {
 			return fmt.Errorf("the URL holds a %s: put the password in the password file", key)
+		}
+	}
+	return nil
+}
+
+// checkIssuer accepts the issuer of the access tokens: an https URL with a
+// host and an optional port, and nothing else. A path would come after the
+// well-known segment of the metadata's URL (RFC 8414, section 3), and the
+// module API's resource is the issuer's URL with its own path.
+func checkIssuer(s string) error {
+	u, err := url.Parse(s)
+	switch {
+	case err != nil || len(s) > 255:
+		return errors.New("not a valid URL of at most 255 characters")
+	case u.Scheme != "https" || u.Host == "" || u.Opaque != "":
+		return errors.New("want an https URL with a host, such as https://whitetower-machine.example.org")
+	case u.User != nil:
+		return errors.New("the URL holds credentials")
+	case u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "":
+		return errors.New("want a host and an optional port only: no path, query or fragment")
+	}
+	if _, port, err := net.SplitHostPort(u.Host); err == nil {
+		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+			return errors.New("the URL has no valid port")
 		}
 	}
 	return nil

@@ -300,6 +300,20 @@
     "outcome": "success",
     "reason": "signed_out"
   },
+  "whitetower.signing_key.changed.v1": {
+    "action": "activated",
+    "actor_id": "",
+    "actor_type": "system",
+    "outcome": "success",
+    "reason": ""
+  },
+  "whitetower.signing_key.withdrawn.v1": {
+    "action": "signing_key.withdrawn",
+    "actor_id": "",
+    "actor_type": "system",
+    "outcome": "success",
+    "reason": "suspected_compromise"
+  },
   "whitetower.token.created.v1": {
     "action": "token.created",
     "actor_id": "0192f1c2-7a3b-7c4d-8e5f-000000000002",

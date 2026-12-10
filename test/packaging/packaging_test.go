@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,6 +16,7 @@ import (
 
 	"github.com/J466Y/WhiteTower/internal/govstate"
 	"github.com/J466Y/WhiteTower/internal/platform/db/dbtest"
+	"github.com/J466Y/WhiteTower/internal/platform/keys"
 )
 
 const root = "../.."
@@ -28,7 +30,7 @@ type composeConfig struct {
 		SecurityOpt []string          `yaml:"security_opt"`
 		CapDrop     []string          `yaml:"cap_drop"`
 		Environment map[string]string `yaml:"environment"`
-		Secrets     []string          `yaml:"secrets"`
+		Secrets     secretNames       `yaml:"secrets"`
 		Ports       []string          `yaml:"ports"`
 		DependsOn   map[string]struct {
 			Condition string `yaml:"condition"`
@@ -40,6 +42,35 @@ type composeConfig struct {
 	Secrets map[string]struct {
 		File string `yaml:"file"`
 	} `yaml:"secrets"`
+}
+
+// secretNames are the secrets of a service, by name, whether Compose's short
+// syntax names them or its long syntax, which mounts one at a target of its
+// choice.
+type secretNames []string
+
+// UnmarshalYAML implements yaml.Unmarshaler.
+func (s *secretNames) UnmarshalYAML(node *yaml.Node) error {
+	var entries []yaml.Node
+	if err := node.Decode(&entries); err != nil {
+		return err
+	}
+	for _, e := range entries {
+		var name string
+		if e.Kind == yaml.ScalarNode {
+			name = e.Value
+		} else {
+			var long struct {
+				Source string `yaml:"source"`
+			}
+			if err := e.Decode(&long); err != nil {
+				return err
+			}
+			name = long.Source
+		}
+		*s = append(*s, name)
+	}
+	return nil
 }
 
 func loadCompose(t *testing.T, path string) composeConfig {
@@ -161,6 +192,49 @@ func TestComposeProfilesComplyWithHardeningStandards(t *testing.T) {
 				t.Errorf("%s: whitetower service must have a healthcheck defined", path)
 			}
 		})
+	}
+}
+
+// Plan P1-05: each stack, and `task run`, gives the core the issuer of its
+// access tokens, the machine listener's published address, and the
+// directory of the development key that signs them, which the core reads.
+func TestEachStackGivesTheCoreATokenKey(t *testing.T) {
+	for _, stack := range []string{"dev", "eval"} {
+		t.Run(stack, func(t *testing.T) {
+			dir := root + "/deploy/compose/" + stack
+			cfg := loadCompose(t, dir+"/compose.yaml")
+			core := cfg.Services["whitetower"]
+			machine := ""
+			for _, p := range core.Ports {
+				if strings.HasSuffix(p, ":9443") {
+					machine = strings.TrimSuffix(p, ":9443")
+				}
+			}
+			if got, want := core.Environment["WT_MACHINE_IDENTITY_ISSUER"], "https://"+machine; machine == "" || got != want {
+				t.Errorf("the core's issuer is %q, want the machine listener's published address, %q", got, want)
+			}
+			if core.Environment["WT_MACHINE_IDENTITY_TOKEN_KEY_DIR"] != "/run/secrets/token-signing-keys" || !slices.Contains(core.Secrets, "token-signing-key") {
+				t.Error("the core must read its token keys from the secret token-signing-key, in /run/secrets/token-signing-keys")
+			}
+			checkTokenKeys(t, filepath.Dir(filepath.Join(dir, cfg.Secrets["token-signing-key"].File)))
+		})
+	}
+	t.Run("task run", func(t *testing.T) {
+		env := taskRunEnv(t)
+		if env["WT_MACHINE_IDENTITY_ISSUER"] != "https://127.0.0.1:9443" {
+			t.Errorf("task run's issuer is %q, want the machine listener's address", env["WT_MACHINE_IDENTITY_ISSUER"])
+		}
+		checkTokenKeys(t, root+"/"+env["WT_MACHINE_IDENTITY_TOKEN_KEY_DIR"])
+	})
+}
+
+// checkTokenKeys checks that a directory holds one token key, which the core
+// reads, and nothing else.
+func checkTokenKeys(t *testing.T, dir string) {
+	t.Helper()
+	found, problems, err := keys.ReadDir(dir)
+	if err != nil || len(problems) > 0 || len(found) != 1 {
+		t.Errorf("the key directory %s: %d keys, problems %v, %v; want one key", dir, len(found), problems, err)
 	}
 }
 
