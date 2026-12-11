@@ -21,6 +21,7 @@ import (
 
 	"github.com/J466Y/WhiteTower/internal/agentid"
 	"github.com/J466Y/WhiteTower/internal/platform/db"
+	"github.com/J466Y/WhiteTower/internal/platform/keys"
 	"github.com/J466Y/WhiteTower/internal/platform/notify"
 )
 
@@ -130,6 +131,30 @@ func (f *tokensFixture) moduleClient(t *testing.T, module uuid.UUID, environment
 		t.Fatal(err)
 	}
 	return client{id: module, key: private, alg: "ES256", thumbprint: c.Thumbprint}
+}
+
+// pendingModuleClient adds a pending module with an ES256 credential of the
+// production environment, written as no writer of the core would, since
+// only an approved module takes a credential: the gate refuses it all the
+// same.
+func (f *tokensFixture) pendingModuleClient(t *testing.T, slug string) client {
+	t.Helper()
+	module := f.addModule(t, slug, "pending")
+	private, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jwk, err := keys.PublicJWK(&private.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kid, err := keys.Thumbprint(&private.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.exec(t, `INSERT INTO whitetower.machine_credentials (id, module_id, key_id, public_jwk, algorithm, thumbprint, environment, created_by)
+		VALUES ($1, $2, $3, $4, 'ES256', $3, 'production', $5)`, uuid.Must(uuid.NewV7()), module, kid, jwk, uuid.MustParse(f.omar.ID))
+	return client{id: module, key: private, alg: "ES256", thumbprint: kid}
 }
 
 // assertion signs the client's assertion for the core: issued now, valid for
@@ -513,12 +538,14 @@ func TestTheGateDecidesWhoGetsATokenForWhichResource(t *testing.T) {
 		f.lastRefusal(t) != "resource" {
 		t.Errorf("a module's token for another resource: %v, %q", err, f.lastRefusal(t))
 	}
-	f.exec(t, `UPDATE whitetower.modules SET status = 'pending', approved_by = NULL, approved_at = NULL WHERE id = $1`, id)
-	if _, err := f.request(f.issuance, f.assertion(t, module), f.moduleAPI); !errors.Is(err, agentid.ErrUnauthorizedClient) ||
+	pending := f.pendingModuleClient(t, "k8s-pending")
+	if _, err := f.request(f.issuance, f.assertion(t, pending), f.moduleAPI); !errors.Is(err, agentid.ErrUnauthorizedClient) ||
 		f.lastRefusal(t) != "module_not_approved" {
 		t.Errorf("a pending module: %v, %q", err, f.lastRefusal(t))
 	}
-	f.exec(t, `UPDATE whitetower.modules SET status = 'revoked', approved_by = $2, approved_at = $3, revoked_at = $3 WHERE id = $1`,
+	// The module's status alone refuses it, before its credentials are
+	// revoked with it.
+	f.exec(t, `UPDATE whitetower.modules SET status = 'revoked', revoked_by = $2, revoked_at = $3 WHERE id = $1`,
 		id, uuid.MustParse(f.omar.ID), epoch)
 	if _, err := f.request(f.issuance, f.assertion(t, module), f.moduleAPI); !errors.Is(err, agentid.ErrUnauthorizedClient) ||
 		f.lastRefusal(t) != "module_not_approved" {
@@ -618,15 +645,13 @@ func TestAReplayedAssertionIsRefusedAndRecordedOnce(t *testing.T) {
 // would allow it.
 func TestAnAssertionIsUsedUpWhateverTheGateDecides(t *testing.T) {
 	f := setupTokens(t)
-	id := f.addModule(t, "k8s-guard", "approved")
-	module := f.moduleClient(t, id, "production")
-	f.exec(t, `UPDATE whitetower.modules SET status = 'pending', approved_by = NULL, approved_at = NULL WHERE id = $1`, id)
+	module := f.pendingModuleClient(t, "k8s-guard")
 	assertion := f.assertion(t, module)
 	if _, err := f.request(f.issuance, assertion, f.moduleAPI); !errors.Is(err, agentid.ErrUnauthorizedClient) {
 		t.Fatalf("a pending module: %v", err)
 	}
 	f.exec(t, `UPDATE whitetower.modules SET status = 'approved', approved_by = $2, approved_at = $3 WHERE id = $1`,
-		id, uuid.MustParse(f.omar.ID), epoch)
+		module.id, uuid.MustParse(f.omar.ID), epoch)
 	if _, err := f.request(f.issuance, assertion, f.moduleAPI); !errors.Is(err, agentid.ErrInvalidClient) || f.lastRefusal(t) != "assertion_replayed" {
 		t.Errorf("the assertion presented again: %v, %q", err, f.lastRefusal(t))
 	}
@@ -964,6 +989,40 @@ func (b *commitWatch) announced(t *testing.T, want int) {
 	}
 }
 
+// quiet fails the test if a revocation was announced: the announcements run
+// before the transaction's InTx returns.
+func (b *commitWatch) quiet(t *testing.T, what string) {
+	t.Helper()
+	select {
+	case n := <-b.revoked:
+		t.Errorf("%s announced a revocation, with %d revoked", what, n)
+	default:
+	}
+}
+
+// watchRevocations makes the credentials and the retirements of the fixture
+// announce on a commitWatch, to which the replica's key set subscribes, runs
+// the key set, and returns the bus and a function that waits for the
+// replica's verifier to refuse a token.
+func (f *tokensFixture) watchRevocations(t *testing.T) (bus *commitWatch, dies func(token string)) {
+	t.Helper()
+	bus = &commitWatch{Memory: notify.NewMemory(), t: t, pool: f.pool, revoked: make(chan int, 4)}
+	f.opts.Bus = bus
+	f.creds = agentid.New(f.opts)
+	cancel, err := bus.Subscribe(agentid.CredentialsChannel, f.keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	running, stop := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { f.keys.Run(running); close(done) }()
+	t.Cleanup(func() { stop(); <-done; cancel() })
+	return bus, func(token string) {
+		t.Helper()
+		eventually(t, func() bool { _, err := f.verifier.Verify(token); return errors.Is(err, agentid.ErrTokenRefused) })
+	}
+}
+
 // The review's decision on question 4: a revocation, a rotation and the
 // retirement of an agent (T14) are announced to every replica once they
 // commit, never inside their transactions, and each replica's key set reads
@@ -972,22 +1031,7 @@ func (b *commitWatch) announced(t *testing.T, want int) {
 func TestARevocationIsAnnouncedOnceItCommits(t *testing.T) {
 	f := setupTokens(t)
 	ctx := context.Background()
-	bus := &commitWatch{Memory: notify.NewMemory(), t: t, pool: f.pool, revoked: make(chan int, 4)}
-	f.opts.Bus = bus
-	f.creds = agentid.New(f.opts)
-	cancel, err := bus.Subscribe(agentid.CredentialsChannel, f.keys)
-	if err != nil {
-		t.Fatal(err)
-	}
-	running, stop := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() { f.keys.Run(running); close(done) }()
-	t.Cleanup(func() { stop(); <-done; cancel() })
-	// dies waits for the replica to refuse the token.
-	dies := func(token string) {
-		t.Helper()
-		eventually(t, func() bool { _, err := f.verifier.Verify(token); return errors.Is(err, agentid.ErrTokenRefused) })
-	}
+	bus, dies := f.watchRevocations(t)
 
 	revoked := f.agentClient(t, f.agent, "ES256", "production")
 	token := f.issue(t, revoked, f.moduleAPI).AccessToken
@@ -1019,11 +1063,61 @@ func TestARevocationIsAnnouncedOnceItCommits(t *testing.T) {
 	if err := f.retire(ctx, f.lifecycle(), f.addAgent(t, "support-bot", "active")); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case n := <-bus.revoked:
-		t.Errorf("a retirement without credentials announced a revocation, with %d revoked", n)
-	default:
+	bus.quiet(t, "a retirement without credentials")
+}
+
+// The review's decision on question 4, for the module credentials of plan
+// P1-07.1: the revocation and the rotation of a module's credential, and the
+// revocation of the module, which revokes every credential it has (MAN-4),
+// are announced once they commit, and each replica's verifier then refuses
+// the live tokens of those credentials, and of no other module.
+func TestAModulesRevocationsEndItsLiveTokens(t *testing.T) {
+	f := setupTokens(t)
+	ctx := context.Background()
+	bus, dies := f.watchRevocations(t)
+	module := f.addModule(t, "k8s-guard", "approved")
+	kept := f.issue(t, f.moduleClient(t, f.addModule(t, "k8s-other", "approved"), "production"), f.moduleAPI).AccessToken
+
+	revoked := f.moduleClient(t, module, "production")
+	token := f.issue(t, revoked, f.moduleAPI).AccessToken
+	if _, err := f.creds.RevokeForModule(ctx, f.omar, module, revoked.thumbprint); err != nil {
+		t.Fatal(err)
 	}
+	bus.announced(t, 1)
+	dies(token)
+
+	rotated := f.moduleClient(t, module, "non_production")
+	token = f.issue(t, rotated, f.moduleAPI).AccessToken
+	_, jwk := clientKey(t, "ES256")
+	if _, err := f.creds.RotateForModule(ctx, f.omar, module, rotated.thumbprint, agentid.KeyInput{JWK: jwk}, nil); err != nil {
+		t.Fatal(err)
+	}
+	bus.announced(t, 2)
+	dies(token)
+
+	// The module's revocation revokes the rotation's new credential, and
+	// another, in the revocation's transaction.
+	last := f.moduleClient(t, module, "production")
+	token = f.issue(t, last, f.moduleAPI).AccessToken
+	revoke := func(id uuid.UUID) error {
+		return f.pool.InTx(ctx, func(ctx context.Context, tx *db.Tx) error {
+			return agentid.NewRetirement(f.opts.Writer, f.opts.Bus, f.opts.Logger).RevokeModule(ctx, tx, id, uuid.MustParse(f.omar.ID), f.clk.Now())
+		})
+	}
+	if err := revoke(module); err != nil {
+		t.Fatal(err)
+	}
+	bus.announced(t, 4)
+	dies(token)
+	if _, err := f.verifier.Verify(kept); err != nil {
+		t.Errorf("another module's token: %v", err)
+	}
+
+	// A module's revocation that revokes no credential announces nothing.
+	if err := revoke(f.addModule(t, "k8s-empty", "approved")); err != nil {
+		t.Fatal(err)
+	}
+	bus.quiet(t, "a module's revocation without credentials")
 }
 
 // itoa writes an integer, as JSON writes it.

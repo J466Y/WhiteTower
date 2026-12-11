@@ -30,7 +30,8 @@ type Retirement struct {
 
 // NewRetirement returns the retirement of credentials, which records its
 // events through writer, and announces its revocations on bus once the
-// retirement commits.
+// transaction that revokes them commits: that of the agent's retirement, or
+// of the module's revocation.
 func NewRetirement(writer *audit.Writer, bus notify.Bus, logger *slog.Logger) *Retirement {
 	return &Retirement{writer: writer, announce: announcer{bus: bus, logger: logger}}
 }
@@ -74,6 +75,8 @@ func (r *Retirement) Retire(ctx context.Context, tx *db.Tx, agentID, by uuid.UUI
 // before and is revoked here, or waits, then finds the module revoked: a
 // registration reads the module without a lock, and its insert takes only
 // KEY SHARE of the module's row, which the revocation's lock lets through.
+// Once the revocation commits, every replica learns of it, and its verifier
+// refuses the live tokens of these credentials.
 func (r *Retirement) RevokeModule(ctx context.Context, tx *db.Tx, moduleID, by uuid.UUID, at time.Time) error {
 	q := agentiddb.New(tx)
 	if err := lockHolder(ctx, q, moduleID); err != nil {
@@ -85,6 +88,9 @@ func (r *Retirement) RevokeModule(ctx context.Context, tx *db.Tx, moduleID, by u
 	}
 	// Only a person revokes a module (plan P1-07.1, decision 7).
 	actor := map[string]any{"type": "human", "id": by.String()}
+	if len(revoked) > 0 {
+		r.announce.revoked(tx)
+	}
 	h := holder{kind: "module", id: moduleID}
 	for _, thumbprint := range revoked {
 		if err := recordRevoked(ctx, r.writer, tx, h, thumbprint, "module_revoked", "", actor); err != nil {
