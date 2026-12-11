@@ -251,6 +251,7 @@ func TestTheCoreStartsWhileTheIdentityProviderIsDown(t *testing.T) {
 	if _, me := get(t, s.console+"/api/v1/me", http.Header{"Authorization": {"Bearer " + token.Token}}); !strings.Contains(me, "Olga Before") {
 		t.Errorf("/me with the API token: %s", me)
 	}
+	s.waitForTokenKeys(t)
 	if _, refused := call(t, http.StatusUnauthorized, http.MethodPost, s.machine+"/whitetower.module.v1alpha1.MetaService/GetServerInfo", "{}",
 		http.Header{"Content-Type": {"application/json"}, "Authorization": {"Bearer anything"}}); !strings.Contains(refused, `"code":"unauthenticated"`) {
 		t.Errorf("the machine listener: %s", refused)
