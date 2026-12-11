@@ -101,6 +101,9 @@ services:
       # that signs them.
       WT_MACHINE_IDENTITY_ISSUER: https://127.0.0.1:${WT_MACHINE_PORT:-9443}
       WT_MACHINE_IDENTITY_TOKEN_KEY_DIR: /run/secrets/token-signing-keys
+      # The trust domain of the identities of agents and modules, which their
+      # access tokens name.
+      WT_MACHINE_IDENTITY_TRUST_DOMAIN: whitetower.localhost
       WT_TRACING_OTLP_ENDPOINT: http://otel-collector:4318
       # Sign-in through the realm in keycloak/. The issuer is the URL that
       # browsers use, and the seed's; the core fetches the provider's

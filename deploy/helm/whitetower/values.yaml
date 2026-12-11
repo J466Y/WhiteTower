@@ -215,6 +215,10 @@ machineIdentity:
   # The issuer of the access tokens, required: the machine listener's HTTPS
   # origin as agents and modules reach it, with no path.
   issuer: "https://machine.whitetower.example.com"
+  # The SPIFFE trust domain of the identities of agents and modules, required:
+  # lowercase letters, digits, dots, dashes and underscores. It names
+  # identities, not a host: keep it when the machine listener moves.
+  trustDomain: "whitetower.example.com"
 
 # Human identity and access (OIDC).
 auth:

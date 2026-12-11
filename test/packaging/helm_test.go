@@ -757,13 +757,15 @@ func TestSecurityST63NetworkPolicyIsolation(t *testing.T) {
 }
 
 // Plan P1-05: the chart gives the core the issuer of its access tokens, which
-// its schema requires as an HTTPS origin, and mounts the Secret of its token
-// keys whole, never by subPath, so that a key added to it reaches every pod.
+// its schema requires as an HTTPS origin, and the trust domain of their
+// subjects, which it requires too, and mounts the Secret of its token keys
+// whole, never by subPath, so that a key added to it reaches every pod.
 func TestTheChartGivesTheCoreItsTokenKeys(t *testing.T) {
 	rendered := renderHelmTemplates(t)
 	var config struct {
 		MachineIdentity struct {
 			Issuer      string `yaml:"issuer"`
+			TrustDomain string `yaml:"trust_domain"`
 			TokenKeyDir string `yaml:"token_key_dir"`
 		} `yaml:"machine_identity"`
 	}
@@ -771,7 +773,8 @@ func TestTheChartGivesTheCoreItsTokenKeys(t *testing.T) {
 		t.Fatalf("parsing the configuration: %v", err)
 	}
 	const dir = "/run/secrets/token-signing-keys"
-	if config.MachineIdentity.Issuer != "https://machine.whitetower.example.com" || config.MachineIdentity.TokenKeyDir != dir {
+	if config.MachineIdentity.Issuer != "https://machine.whitetower.example.com" || config.MachineIdentity.TokenKeyDir != dir ||
+		config.MachineIdentity.TrustDomain != "whitetower.example.com" {
 		t.Errorf("the configuration's machine identity: %+v", config.MachineIdentity)
 	}
 
@@ -800,15 +803,24 @@ func TestTheChartGivesTheCoreItsTokenKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compiling values.schema.json: %v", err)
 	}
-	for _, issuer := range []any{
-		nil, "", "http://machine.example.org", "https://machine.example.org/tokens",
-		"https://machine.example.org?x=1", "https://user@machine.example.org",
+	for _, identity := range []map[string]any{
+		nil,
+		{"issuer": "", "trustDomain": "example.org"},
+		{"issuer": "http://machine.example.org", "trustDomain": "example.org"},
+		{"issuer": "https://machine.example.org/tokens", "trustDomain": "example.org"},
+		{"issuer": "https://machine.example.org?x=1", "trustDomain": "example.org"},
+		{"issuer": "https://user@machine.example.org", "trustDomain": "example.org"},
+		{"issuer": "https://machine.example.org"},
+		{"issuer": "https://machine.example.org", "trustDomain": ""},
+		{"issuer": "https://machine.example.org", "trustDomain": "Example.org"},
+		{"issuer": "https://machine.example.org", "trustDomain": "spiffe://example.org"},
+		{"issuer": "https://machine.example.org", "trustDomain": "example.org:8443"},
 	} {
 		values := loadRawValues(t)
-		if issuer == nil {
+		if identity == nil {
 			delete(values, "machineIdentity")
 		} else {
-			values["machineIdentity"] = map[string]any{"issuer": issuer}
+			values["machineIdentity"] = identity
 		}
 		doc, err := json.Marshal(values)
 		if err != nil {
@@ -819,7 +831,7 @@ func TestTheChartGivesTheCoreItsTokenKeys(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := sch.Validate(inst); err == nil {
-			t.Errorf("the schema accepted the issuer %v", issuer)
+			t.Errorf("the schema accepted the machine identity %v", identity)
 		}
 	}
 }

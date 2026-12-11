@@ -244,9 +244,10 @@
     },
     "machineIdentity": {
       "type": "object",
-      "required": ["issuer"],
+      "required": ["issuer", "trustDomain"],
       "properties": {
-        "issuer": { "type": "string", "maxLength": 255, "pattern": "^https://[^/?#@]+$" }
+        "issuer": { "type": "string", "maxLength": 255, "pattern": "^https://[^/?#@]+$" },
+        "trustDomain": { "type": "string", "pattern": "^[a-z0-9._-]{1,255}$" }
       }
     },
     "auth": {
