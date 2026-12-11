@@ -142,10 +142,11 @@ func (e *tokenEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		e.refuse(w, status, invalidRequest)
 		return
 	}
+	// A parameter without a value counts as omitted (RFC 6749, section 3.2).
 	switch {
 	case form.Get("grant_type") != "client_credentials":
 		code := unsupportedGrantType
-		if !form.Has("grant_type") {
+		if form.Get("grant_type") == "" {
 			code = invalidRequest
 		}
 		e.refuse(w, http.StatusBadRequest, code)
@@ -156,7 +157,7 @@ func (e *tokenEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case form.Get("scope") != "":
 		e.refuse(w, http.StatusBadRequest, invalidScope)
 		return
-	case !form.Has("resource"):
+	case form.Get("resource") == "":
 		e.refuse(w, http.StatusBadRequest, invalidRequest)
 		return
 	case !e.tokens.Serves(form.Get("resource")):
@@ -165,7 +166,7 @@ func (e *tokenEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	resource := form.Get("resource")
 	assertion, err := agentid.ParseAssertion(form.Get("client_assertion"))
-	if err == nil && form.Has("client_id") && form.Get("client_id") != assertion.ClientID.String() {
+	if id := form.Get("client_id"); err == nil && id != "" && id != assertion.ClientID.String() {
 		err = errors.New("the client_id is not the assertion's issuer")
 	}
 	if err != nil {

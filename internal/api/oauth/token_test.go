@@ -328,8 +328,8 @@ func TestAStandardClientGetsAnAccessToken(t *testing.T) {
 // The review's decision on question 7, and RFC 6749, section 5.2: a request
 // that is not a token request of the core is refused, with an OAuth error in
 // the core's own words, which repeats nothing that the client sent.
-// Unknown parameters are ignored, as RFC 6749, section 3.2, requires, and
-// an empty scope is none.
+// Unknown parameters are ignored, and a parameter without a value counts as
+// omitted, as RFC 6749, section 3.2, requires: an empty scope is none.
 func TestTheTokenEndpointRefusesWhatItDoesNotIssue(t *testing.T) {
 	e := serveEndpoint(t, generous)
 	draft := e.addAgent(t, "draft-bot", "draft")
@@ -346,6 +346,7 @@ func TestTheTokenEndpointRefusesWhatItDoesNotIssue(t *testing.T) {
 		{"a resource given twice", form, e.form(t, e.agent).Encode() + "&resource=" + url.QueryEscape(agentid.ModuleAPI(e.url)), 400, "invalid_request"},
 		{"a grant type given twice", form, e.form(t, e.agent).Encode() + "&grant_type=client_credentials", 400, "invalid_request"},
 		{"no grant type", form, e.form(t, e.agent, "grant_type", "").Encode(), 400, "invalid_request"},
+		{"an empty grant type", form, e.form(t, e.agent, "grant_type", "").Encode() + "&grant_type=", 400, "invalid_request"},
 		{"the password grant", form, e.form(t, e.agent, "grant_type", "password").Encode(), 400, "unsupported_grant_type"},
 		{"no assertion type", form, e.form(t, e.agent, "client_assertion_type", "").Encode(), 400, "invalid_client"},
 		{"another assertion type", form, e.form(t, e.agent, "client_assertion_type", "urn:ietf:params:oauth:client-assertion-type:saml2-bearer").Encode(), 400, "invalid_client"},
@@ -354,11 +355,13 @@ func TestTheTokenEndpointRefusesWhatItDoesNotIssue(t *testing.T) {
 		{"a client_id of another client", form, e.form(t, e.agent, "client_id", uuid.NewString()).Encode(), 400, "invalid_client"},
 		{"a scope", form, e.form(t, e.agent, "scope", "admin").Encode(), 400, "invalid_scope"},
 		{"no resource", form, e.form(t, e.agent, "resource", "").Encode(), 400, "invalid_request"},
+		{"an empty resource", form, e.form(t, e.agent, "resource", "").Encode() + "&resource=", 400, "invalid_request"},
 		{"another resource", form, e.form(t, e.agent, "resource", "https://attacker.example/api").Encode(), 400, "invalid_target"},
 		{"the issuer as resource", form, e.form(t, e.agent, "resource", e.url).Encode(), 400, "invalid_target"},
 		{"a draft agent", form, e.form(t, draft).Encode(), 400, "unauthorized_client"},
 		{"an empty scope", form, e.form(t, e.agent).Encode() + "&scope=", 200, ""},
 		{"the client's own client_id", form, e.form(t, e.agent, "client_id", e.agent.id.String()).Encode(), 200, ""},
+		{"an empty client_id", form, e.form(t, e.agent).Encode() + "&client_id=", 200, ""},
 		{"an unknown parameter", form, e.form(t, e.agent, "audience", "https://attacker.example").Encode(), 200, ""},
 		{"a form with its charset", form + "; charset=utf-8", e.form(t, e.agent).Encode(), 200, ""},
 	} {
