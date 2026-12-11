@@ -198,6 +198,7 @@ func (e *tokenEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	e.metrics.Issued(client.Kind)
 	w.Header().Set("Content-Type", "application/json")
+	//nolint:gosec // G117: the response gives the client its access token (RFC 6749, section 5.1), never cached
 	_ = json.NewEncoder(w).Encode(tokenResponse{AccessToken: token.AccessToken, TokenType: "Bearer", ExpiresIn: token.ExpiresIn})
 }
 
