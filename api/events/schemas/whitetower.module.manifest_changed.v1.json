@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Module manifest changed",
+  "description": "A module's manifest was uploaded, approved, declined or retired by a person (MAN-3; plan P1-07.1, step 3). A module is registered with its first manifest, and the approval of that manifest approves the module. A manifest is named by the SHA-256 of its canonical JSON, never by its text.",
+  "type": "object",
+  "required": [
+    "change",
+    "module",
+    "module_status",
+    "manifest",
+    "actor"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "change": {
+      "enum": [
+        "uploaded",
+        "approved",
+        "declined",
+        "retired"
+      ]
+    },
+    "module": {
+      "$ref": "#/$defs/module"
+    },
+    "module_status": {
+      "description": "The module's status after the change: the approval of its first manifest approves it.",
+      "enum": [
+        "pending",
+        "approved"
+      ]
+    },
+    "manifest": {
+      "type": "object",
+      "required": [
+        "id",
+        "sha256",
+        "version"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "common.schema.json#/$defs/uuid"
+        },
+        "sha256": {
+          "description": "The SHA-256 of the manifest's RFC 8785 canonical JSON, in lowercase hexadecimal.",
+          "$ref": "common.schema.json#/$defs/sha256"
+        },
+        "version": {
+          "description": "The module's version that the manifest declares (metadata.version).",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      }
+    },
+    "actor": {
+      "description": "The person who uploaded or decided. In the MVP the person who uploaded a manifest may approve it.",
+      "$ref": "common.schema.json#/$defs/actor",
+      "properties": {
+        "type": {
+          "const": "human"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "module": {
+      "type": "object",
+      "required": [
+        "id",
+        "slug"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "common.schema.json#/$defs/uuid"
+        },
+        "slug": {
+          "description": "The module's name, metadata.name of its manifests.",
+          "$ref": "common.schema.json#/$defs/slug"
+        }
+      }
+    }
+  }
+}

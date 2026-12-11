@@ -46,10 +46,10 @@ import (
 
 // credentialLockClass marks the transaction-level advisory locks that
 // serialize, for one agent or module, the writers of its credentials and the
-// retirement of the agent: "WTcr" in ASCII. Like the catalog's ("WTct"), the
-// token keys' ("WTky") and the jobs' ("WTjb"), they take the two-key form,
-// whose second key here is a hash of the holder's ID. Nothing on the halt
-// path takes it.
+// retirement of the agent or the revocation of the module: "WTcr" in ASCII.
+// Like the catalog's ("WTct"), the token keys' ("WTky"), the modules'
+// ("WTmd") and the jobs' ("WTjb"), they take the two-key form, whose second
+// key here is a hash of the holder's ID. Nothing on the halt path takes it.
 const credentialLockClass int32 = 0x57546372
 
 // maxActive bounds a holder's active credentials, expired ones included, so
@@ -124,8 +124,8 @@ type Credential struct {
 	ExpiresAt *time.Time
 	RevokedAt *time.Time
 	RevokedBy *Actor
-	// RevocationReason is revoked, rotated or agent_retired; empty while the
-	// credential is active.
+	// RevocationReason is revoked, rotated, agent_retired or module_revoked;
+	// empty while the credential is active.
 	RevocationReason string
 	LastUsedAt       *time.Time
 }
@@ -229,10 +229,9 @@ func (c *Credentials) Register(ctx context.Context, caller auth.Principal, agent
 // agent: every module credential carries an environment, which an
 // enforcement point that authenticates as its module takes (the design of
 // the halt path, decision 7). Only a person who manages modules registers
-// one, for an approved module. Plan P1-07 serves it when an operator
-// approves the module.
+// one, for an approved module whose instances authenticate as the module.
 func (c *Credentials) RegisterForModule(ctx context.Context, caller auth.Principal, moduleID uuid.UUID, key KeyInput, environment string, expiresAt *time.Time) (*Credential, error) {
-	if err := c.mayManageModules(ctx, caller); err != nil {
+	if err := c.mayManageModules(ctx, caller, "register"); err != nil {
 		return nil, err
 	}
 	q := agentiddb.New(c.db)
@@ -256,6 +255,107 @@ func (c *Credentials) RegisterForModule(ctx context.Context, caller auth.Princip
 			return err
 		}
 		return c.insert(ctx, tx, h, pub, environment, expiry, caller, "")
+	})
+	if err != nil {
+		return nil, err
+	}
+	return c.get(ctx, h, pub.Thumbprint)
+}
+
+// ListForModule returns a page of at most size of the module's
+// credentials, newest first, before the one given, and whether more follow.
+// Only a person who manages modules lists them, never a service account.
+func (c *Credentials) ListForModule(ctx context.Context, caller auth.Principal, moduleID uuid.UUID, before *uuid.UUID, size int) ([]Credential, bool, error) {
+	if size < 1 || size > maxPage {
+		return nil, false, fmt.Errorf("a page of %d credentials: want 1 to %d", size, maxPage)
+	}
+	if err := c.mayManageModules(ctx, caller, "list"); err != nil {
+		return nil, false, err
+	}
+	q := agentiddb.New(c.db)
+	if _, err := moduleOf(ctx, q, moduleID); err != nil {
+		return nil, false, err
+	}
+	rows, err := q.ListModuleCredentials(ctx, agentiddb.ListModuleCredentialsParams{
+		ModuleID: moduleID, Before: before, PageLimit: int32(size + 1), //nolint:gosec // G115: size is at most maxPage
+	})
+	if err != nil {
+		return nil, false, fmt.Errorf("listing the module's credentials: %w", err)
+	}
+	more := len(rows) > size
+	if more {
+		rows = rows[:size]
+	}
+	list := make([]Credential, len(rows))
+	for i, r := range rows {
+		if list[i], err = credentialOf(agentiddb.GetCredentialRow(r)); err != nil {
+			return nil, false, err
+		}
+	}
+	return list, more, nil
+}
+
+// RevokeForModule revokes a credential of the module at once and for good,
+// whatever the module's status. Whoever manages modules revokes one, a
+// service account with the operator role included, since a revocation only
+// restricts.
+func (c *Credentials) RevokeForModule(ctx context.Context, caller auth.Principal, moduleID uuid.UUID, thumbprint string) (*Credential, error) {
+	if err := c.mayManageModules(ctx, caller, "revoke"); err != nil {
+		return nil, err
+	}
+	if _, err := moduleOf(ctx, agentiddb.New(c.db), moduleID); err != nil {
+		return nil, err
+	}
+	h := holder{kind: "module", id: moduleID}
+	err := c.db.InTx(ctx, func(ctx context.Context, tx *db.Tx) error {
+		q := agentiddb.New(tx)
+		if err := lockHolder(ctx, q, moduleID); err != nil {
+			return err
+		}
+		old, err := activeCredential(ctx, q, h, thumbprint)
+		if err != nil {
+			return err
+		}
+		return c.revoke(ctx, tx, h, old.ID, thumbprint, "revoked", "", caller)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return c.get(ctx, h, thumbprint)
+}
+
+// RotateForModule registers a new public key in place of a credential of
+// the module, and revokes the credential, as Rotate does for an agent. Only
+// a person who manages modules rotates one, for a module that takes new
+// credentials.
+func (c *Credentials) RotateForModule(ctx context.Context, caller auth.Principal, moduleID uuid.UUID, thumbprint string, key KeyInput, expiresAt *time.Time) (*Credential, error) {
+	if err := c.mayManageModules(ctx, caller, "rotate"); err != nil {
+		return nil, err
+	}
+	if err := approvedModule(ctx, agentiddb.New(c.db), moduleID); err != nil {
+		return nil, err
+	}
+	pub, expiry, err := c.newKey(key, expiresAt)
+	if err != nil {
+		return nil, err
+	}
+	h := holder{kind: "module", id: moduleID}
+	err = c.db.InTx(ctx, func(ctx context.Context, tx *db.Tx) error {
+		q := agentiddb.New(tx)
+		if err := lockHolder(ctx, q, moduleID); err != nil {
+			return err
+		}
+		if err := approvedModule(ctx, q, moduleID); err != nil {
+			return err
+		}
+		old, err := activeCredential(ctx, q, h, thumbprint)
+		if err != nil {
+			return err
+		}
+		if err := c.insert(ctx, tx, h, pub, old.Environment, expiry, caller, thumbprint); err != nil {
+			return err
+		}
+		return c.revoke(ctx, tx, h, old.ID, thumbprint, "rotated", pub.Thumbprint, caller)
 	})
 	if err != nil {
 		return nil, err
@@ -392,11 +492,13 @@ func (c *Credentials) mayManage(ctx context.Context, tx *db.Tx, caller auth.Prin
 	return state, nil
 }
 
-// mayManageModules refuses a caller who may not register a module's
-// credential: only a person who holds module.manage does.
-func (c *Credentials) mayManageModules(ctx context.Context, caller auth.Principal) error {
-	if caller.Kind == auth.ServiceAccount {
-		return refuse(Forbidden, "only a person may register a module's credentials")
+// mayManageModules refuses a caller who may not act on a module's
+// credentials: whoever holds module.manage does, within an API token's
+// scopes and never in a break-glass session, and a service account may only
+// revoke one.
+func (c *Credentials) mayManageModules(ctx context.Context, caller auth.Principal, verb string) error {
+	if caller.Kind == auth.ServiceAccount && verb != "revoke" {
+		return refuse(Forbidden, "only a person may %s a module's credentials: a service account may only revoke one", verb)
 	}
 	if err := c.authorizer.Authorize(ctx, &caller, string(authz.PermissionModuleManage)); err != nil {
 		return refuse(Forbidden, "your roles do not permit this")
@@ -413,16 +515,31 @@ func takesNew(state string) error {
 	return nil
 }
 
-// approvedModule refuses a module that does not exist, or is not approved.
-func approvedModule(ctx context.Context, q *agentiddb.Queries, moduleID uuid.UUID) error {
-	status, err := q.ModuleStatus(ctx, moduleID)
+// moduleOf reads the module's status and identity, without a lock, and
+// refuses a module that does not exist.
+func moduleOf(ctx context.Context, q *agentiddb.Queries, moduleID uuid.UUID) (agentiddb.ModuleStatusRow, error) {
+	m, err := q.ModuleStatus(ctx, moduleID)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		return refuse(NotFound, "no module has this ID")
+		return m, refuse(NotFound, "no module has this ID")
 	case err != nil:
-		return fmt.Errorf("reading the module: %w", err)
-	case status != "approved":
-		return refuse(Conflict, "a %s module takes no credential: it must be approved", status)
+		return m, fmt.Errorf("reading the module: %w", err)
+	}
+	return m, nil
+}
+
+// approvedModule refuses a module that does not exist, that is not
+// approved, or whose instances authenticate as the agent they run inside,
+// and so never hold a credential of the module's.
+func approvedModule(ctx context.Context, q *agentiddb.Queries, moduleID uuid.UUID) error {
+	m, err := moduleOf(ctx, q, moduleID)
+	switch {
+	case err != nil:
+		return err
+	case m.Status != "approved":
+		return refuse(Conflict, "a %s module takes no credential: it must be approved", m.Status)
+	case m.Identity != "module":
+		return refuse(Conflict, "the module's instances authenticate as the agent they run inside: it takes no credential of its own")
 	}
 	return nil
 }

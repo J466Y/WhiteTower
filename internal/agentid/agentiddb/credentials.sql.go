@@ -230,6 +230,89 @@ func (q *Queries) ListAgentCredentials(ctx context.Context, arg ListAgentCredent
 	return items, nil
 }
 
+const listModuleCredentials = `-- name: ListModuleCredentials :many
+SELECT c.id, c.agent_id, c.module_id, c.thumbprint, c.algorithm, c.public_jwk, c.environment, c.status,
+  c.created_at, c.created_by, cp.kind AS created_by_kind, cp.display_name AS created_by_name,
+  c.expires_at, c.revoked_at, c.revoked_by, rp.kind AS revoked_by_kind, rp.display_name AS revoked_by_name,
+  c.revocation_reason, c.last_used_at
+FROM whitetower.machine_credentials c
+JOIN whitetower.principals cp ON cp.id = c.created_by
+LEFT JOIN whitetower.principals rp ON rp.id = c.revoked_by
+WHERE coalesce(c.agent_id, c.module_id) = $1::uuid AND c.module_id IS NOT NULL
+  AND ($2::uuid IS NULL OR c.id < $2::uuid)
+ORDER BY c.id DESC
+LIMIT $3
+`
+
+type ListModuleCredentialsParams struct {
+	ModuleID  uuid.UUID
+	Before    *uuid.UUID
+	PageLimit int32
+}
+
+type ListModuleCredentialsRow struct {
+	ID               uuid.UUID
+	AgentID          *uuid.UUID
+	ModuleID         *uuid.UUID
+	Thumbprint       string
+	Algorithm        string
+	PublicJwk        []byte
+	Environment      string
+	Status           string
+	CreatedAt        time.Time
+	CreatedBy        uuid.UUID
+	CreatedByKind    string
+	CreatedByName    string
+	ExpiresAt        *time.Time
+	RevokedAt        *time.Time
+	RevokedBy        *uuid.UUID
+	RevokedByKind    *string
+	RevokedByName    *string
+	RevocationReason *string
+	LastUsedAt       *time.Time
+}
+
+// A page of the module's credentials, newest first, before the one given.
+func (q *Queries) ListModuleCredentials(ctx context.Context, arg ListModuleCredentialsParams) ([]ListModuleCredentialsRow, error) {
+	rows, err := q.db.Query(ctx, listModuleCredentials, arg.ModuleID, arg.Before, arg.PageLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListModuleCredentialsRow
+	for rows.Next() {
+		var i ListModuleCredentialsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AgentID,
+			&i.ModuleID,
+			&i.Thumbprint,
+			&i.Algorithm,
+			&i.PublicJwk,
+			&i.Environment,
+			&i.Status,
+			&i.CreatedAt,
+			&i.CreatedBy,
+			&i.CreatedByKind,
+			&i.CreatedByName,
+			&i.ExpiresAt,
+			&i.RevokedAt,
+			&i.RevokedBy,
+			&i.RevokedByKind,
+			&i.RevokedByName,
+			&i.RevocationReason,
+			&i.LastUsedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockHolderCredentials = `-- name: LockHolderCredentials :exec
 SELECT pg_advisory_xact_lock($1::int, $2::int)
 `
@@ -249,16 +332,22 @@ func (q *Queries) LockHolderCredentials(ctx context.Context, arg LockHolderCrede
 }
 
 const moduleStatus = `-- name: ModuleStatus :one
-SELECT status FROM whitetower.modules WHERE id = $1
+SELECT status, identity FROM whitetower.modules WHERE id = $1
 `
 
-// The status of a module, read without a lock: only an approved module
-// takes a credential.
-func (q *Queries) ModuleStatus(ctx context.Context, id uuid.UUID) (string, error) {
+type ModuleStatusRow struct {
+	Status   string
+	Identity string
+}
+
+// The status of a module and how its instances authenticate, read without
+// a lock: only an approved module whose instances authenticate as the
+// module takes a credential.
+func (q *Queries) ModuleStatus(ctx context.Context, id uuid.UUID) (ModuleStatusRow, error) {
 	row := q.db.QueryRow(ctx, moduleStatus, id)
-	var status string
-	err := row.Scan(&status)
-	return status, err
+	var i ModuleStatusRow
+	err := row.Scan(&i.Status, &i.Identity)
+	return i, err
 }
 
 const revokeAgentCredentials = `-- name: RevokeAgentCredentials :many
@@ -324,4 +413,40 @@ func (q *Queries) RevokeCredential(ctx context.Context, arg RevokeCredentialPara
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const revokeModuleCredentials = `-- name: RevokeModuleCredentials :many
+UPDATE whitetower.machine_credentials
+SET status = 'revoked', revoked_at = $1::timestamptz, revoked_by = $2::uuid,
+  revocation_reason = 'module_revoked'
+WHERE coalesce(agent_id, module_id) = $3::uuid AND module_id IS NOT NULL AND status = 'active'
+RETURNING thumbprint
+`
+
+type RevokeModuleCredentialsParams struct {
+	RevokedAt time.Time
+	RevokedBy uuid.UUID
+	ModuleID  uuid.UUID
+}
+
+// Revokes every active credential of the module, as its revocation does
+// (MAN-4), and returns their thumbprints.
+func (q *Queries) RevokeModuleCredentials(ctx context.Context, arg RevokeModuleCredentialsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, revokeModuleCredentials, arg.RevokedAt, arg.RevokedBy, arg.ModuleID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var thumbprint string
+		if err := rows.Scan(&thumbprint); err != nil {
+			return nil, err
+		}
+		items = append(items, thumbprint)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

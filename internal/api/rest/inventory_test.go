@@ -713,10 +713,10 @@ func TestInstancesAndCoverageThroughTheAPI(t *testing.T) {
 	// An enforcement point's module, and three of its instances that serve
 	// the agent, as plan P1-07 will record them.
 	module, now := uuid.New(), time.Date(2026, 10, 19, 9, 0, 0, 0, time.UTC)
-	set(`INSERT INTO whitetower.modules (id, slug, name, vendor, module_version, manifest, manifest_sha256, capabilities,
-		  contract_versions, status, registered_by, approved_by, approved_at)
-		VALUES ($1, 'langgraph-ep', 'LangGraph EP', 'Example', '1.0.0', '{}', sha256('ep'), '{enforcement-point}', '{v1alpha1}',
-		  'approved', $2, $2, $3)`, module, uuid.MustParse(olivia), now)
+	set(`INSERT INTO whitetower.modules (id, slug, identity, agents, registered_by, registered_at, updated_at)
+		VALUES ($1, 'langgraph-ep', 'module', 'bound', $2, $3, $3)`, module, uuid.MustParse(olivia), now)
+	set(`UPDATE whitetower.modules SET status = 'approved', approved_by = $2, approved_at = $3 WHERE id = $1`,
+		module, uuid.MustParse(olivia), now)
 	var instances []uuid.UUID
 	for i, host := range []string{"node-1", "node-2", "node-3"} {
 		id := uuid.New()

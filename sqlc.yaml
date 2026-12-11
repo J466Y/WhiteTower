@@ -81,3 +81,11 @@ sql:
         <<: *go
         package: agentiddb
         out: internal/agentid/agentiddb
+  - engine: postgresql
+    schema: *schema
+    queries: internal/modules/queries
+    gen:
+      go:
+        <<: *go
+        package: modulesdb
+        out: internal/modules/modulesdb

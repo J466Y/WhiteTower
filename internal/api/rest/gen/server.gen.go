@@ -385,27 +385,6 @@ func (e CredentialAlgorithm) Valid() bool {
 	}
 }
 
-// Defines values for CredentialRevocationReason.
-const (
-	CredentialRevocationReasonAgentRetired CredentialRevocationReason = "agent_retired"
-	CredentialRevocationReasonRevoked      CredentialRevocationReason = "revoked"
-	CredentialRevocationReasonRotated      CredentialRevocationReason = "rotated"
-)
-
-// Valid indicates whether the value is a known member of the CredentialRevocationReason enum.
-func (e CredentialRevocationReason) Valid() bool {
-	switch e {
-	case CredentialRevocationReasonAgentRetired:
-		return true
-	case CredentialRevocationReasonRevoked:
-		return true
-	case CredentialRevocationReasonRotated:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for CredentialStatus.
 const (
 	CredentialStatusActive  CredentialStatus = "active"
@@ -619,6 +598,114 @@ func (e LifecycleState) Valid() bool {
 	case LifecycleStateSuspended:
 		return true
 	case LifecycleStateValidated:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModuleAgents.
+const (
+	All   ModuleAgents = "all"
+	Bound ModuleAgents = "bound"
+	Self  ModuleAgents = "self"
+)
+
+// Valid indicates whether the value is a known member of the ModuleAgents enum.
+func (e ModuleAgents) Valid() bool {
+	switch e {
+	case All:
+		return true
+	case Bound:
+		return true
+	case Self:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModuleIdentity.
+const (
+	ModuleIdentityAgent  ModuleIdentity = "agent"
+	ModuleIdentityModule ModuleIdentity = "module"
+)
+
+// Valid indicates whether the value is a known member of the ModuleIdentity enum.
+func (e ModuleIdentity) Valid() bool {
+	switch e {
+	case ModuleIdentityAgent:
+		return true
+	case ModuleIdentityModule:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModuleManifestCapabilities.
+const (
+	EnforcementPoint ModuleManifestCapabilities = "enforcement-point"
+	EventSource      ModuleManifestCapabilities = "event-source"
+	PolicyEngine     ModuleManifestCapabilities = "policy-engine"
+	RuntimeControl   ModuleManifestCapabilities = "runtime-control"
+)
+
+// Valid indicates whether the value is a known member of the ModuleManifestCapabilities enum.
+func (e ModuleManifestCapabilities) Valid() bool {
+	switch e {
+	case EnforcementPoint:
+		return true
+	case EventSource:
+		return true
+	case PolicyEngine:
+		return true
+	case RuntimeControl:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModuleManifestStatus.
+const (
+	ModuleManifestStatusApproved ModuleManifestStatus = "approved"
+	ModuleManifestStatusDeclined ModuleManifestStatus = "declined"
+	ModuleManifestStatusPending  ModuleManifestStatus = "pending"
+	ModuleManifestStatusRetired  ModuleManifestStatus = "retired"
+)
+
+// Valid indicates whether the value is a known member of the ModuleManifestStatus enum.
+func (e ModuleManifestStatus) Valid() bool {
+	switch e {
+	case ModuleManifestStatusApproved:
+		return true
+	case ModuleManifestStatusDeclined:
+		return true
+	case ModuleManifestStatusPending:
+		return true
+	case ModuleManifestStatusRetired:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModuleStatus.
+const (
+	ModuleStatusApproved ModuleStatus = "approved"
+	ModuleStatusPending  ModuleStatus = "pending"
+	ModuleStatusRevoked  ModuleStatus = "revoked"
+)
+
+// Valid indicates whether the value is a known member of the ModuleStatus enum.
+func (e ModuleStatus) Valid() bool {
+	switch e {
+	case ModuleStatusApproved:
+		return true
+	case ModuleStatusPending:
+		return true
+	case ModuleStatusRevoked:
 		return true
 	default:
 		return false
@@ -1834,9 +1921,9 @@ type CreatedToken struct {
 	TokenPrefix string `json:"tokenPrefix"`
 }
 
-// Credential A public key that the agent authenticates with at the token
-// endpoint, named by its RFC 7638 JWK thumbprint, the `kid` of the
-// assertions it signs. An expired credential stays active until it is
+// Credential A public key that an agent, or a module's instances, authenticate
+// with at the token endpoint, named by its RFC 7638 JWK thumbprint,
+// the `kid` of the assertions it signs. An expired credential stays active until it is
 // revoked, but obtains no token.
 type Credential struct {
 	// Algorithm The algorithm of the assertions the key signs.
@@ -1858,9 +1945,13 @@ type Credential struct {
 	// PublicJwk The public key, as a JWK with the members that its thumbprint hashes.
 	PublicJwk map[string]string `json:"publicJwk"`
 
-	// RevocationReason Why it was revoked, by whoever revokedBy names; a retirement is the agent's (T14).
-	RevocationReason *CredentialRevocationReason `json:"revocationReason,omitempty"`
-	RevokedAt        *time.Time                  `json:"revokedAt,omitempty"`
+	// RevocationReason Why it was revoked, by whoever revokedBy names: `revoked` (a
+	// revocation), `rotated` (a rotation replaced it), `agent_retired`
+	// (the agent's retirement, T14) or `module_revoked` (its module's
+	// revocation, MAN-4). Later plans may add reasons, and a client
+	// shows a reason it does not know as it is.
+	RevocationReason *string    `json:"revocationReason,omitempty"`
+	RevokedAt        *time.Time `json:"revokedAt,omitempty"`
 
 	// RevokedBy Who made a change, by pseudonymous principal ID. The system is White Tower itself.
 	RevokedBy  *Actor           `json:"revokedBy,omitempty"`
@@ -1870,9 +1961,6 @@ type Credential struct {
 
 // CredentialAlgorithm The algorithm of the assertions the key signs.
 type CredentialAlgorithm string
-
-// CredentialRevocationReason Why it was revoked, by whoever revokedBy names; a retirement is the agent's (T14).
-type CredentialRevocationReason string
 
 // CredentialStatus defines model for Credential.Status.
 type CredentialStatus string
@@ -2243,6 +2331,135 @@ type LifecycleAction string
 
 // LifecycleState Where the agent is in its lifecycle (docs/architecture/lifecycle.md, section 1).
 type LifecycleState string
+
+// Module A module (MAN-3): its slug, which is the `metadata.name` of its
+// manifests, how its instances authenticate and which agents they
+// serve, which every manifest declares alike. What else a manifest
+// declares is in its manifests.
+type Module struct {
+	// Agents Which agents its instances serve: the agent they run inside
+	// (`self`), the agents an operator binds to the module (`bound`),
+	// or every agent (`all`).
+	Agents     ModuleAgents `json:"agents"`
+	ApprovedAt *time.Time   `json:"approvedAt,omitempty"`
+
+	// ApprovedBy Who made a change, by pseudonymous principal ID. The system is White Tower itself.
+	ApprovedBy *Actor             `json:"approvedBy,omitempty"`
+	Id         openapi_types.UUID `json:"id"`
+
+	// Identity How its instances authenticate: as the agent they run inside
+	// (`agent`), which only an enforcement point does, or with the
+	// module's own credentials (`module`).
+	Identity     ModuleIdentity `json:"identity"`
+	RegisteredAt time.Time      `json:"registeredAt"`
+
+	// RegisteredBy Who made a change, by pseudonymous principal ID. The system is White Tower itself.
+	RegisteredBy Actor      `json:"registeredBy"`
+	RevokedAt    *time.Time `json:"revokedAt,omitempty"`
+
+	// RevokedBy Who made a change, by pseudonymous principal ID. The system is White Tower itself.
+	RevokedBy *Actor `json:"revokedBy,omitempty"`
+	Slug      string `json:"slug"`
+
+	// Status A module waits for the approval of its first manifest (`pending`),
+	// is approved with it (`approved`), and its revocation is final
+	// (`revoked`).
+	Status ModuleStatus `json:"status"`
+}
+
+// ModuleAgents Which agents its instances serve: the agent they run inside
+// (`self`), the agents an operator binds to the module (`bound`),
+// or every agent (`all`).
+type ModuleAgents string
+
+// ModuleIdentity How its instances authenticate: as the agent they run inside
+// (`agent`), which only an enforcement point does, or with the
+// module's own credentials (`module`).
+type ModuleIdentity string
+
+// ModuleList defines model for ModuleList.
+type ModuleList struct {
+	Modules    []Module `json:"modules"`
+	NextCursor *string  `json:"nextCursor,omitempty"`
+}
+
+// ModuleManifest A manifest of a module, named by the SHA-256 of its RFC 8785
+// canonical JSON, with what the core reads of it. It waits for a
+// decision (`pending`), is approved or declined once, and an approved
+// manifest is retired once. A module may have several approved
+// manifests at once, one per version its instances run.
+type ModuleManifest struct {
+	// Canonical The manifest's canonical JSON, whose SHA-256 is `sha256`. Only
+	// `getModuleManifest` answers it.
+	Canonical        *string                      `json:"canonical,omitempty"`
+	Capabilities     []ModuleManifestCapabilities `json:"capabilities"`
+	ContractVersions []string                     `json:"contractVersions"`
+
+	// DecidedAt When it was approved or declined.
+	DecidedAt *time.Time `json:"decidedAt,omitempty"`
+
+	// DecidedBy Who made a change, by pseudonymous principal ID. The system is White Tower itself.
+	DecidedBy   *Actor  `json:"decidedBy,omitempty"`
+	DisplayName *string `json:"displayName,omitempty"`
+
+	// Emits The event types that the module's instances may publish.
+	Emits     []string           `json:"emits"`
+	Id        openapi_types.UUID `json:"id"`
+	ModuleId  openapi_types.UUID `json:"moduleId"`
+	RetiredAt *time.Time         `json:"retiredAt,omitempty"`
+
+	// RetiredBy Who made a change, by pseudonymous principal ID. The system is White Tower itself.
+	RetiredBy *Actor `json:"retiredBy,omitempty"`
+
+	// Sha256 The SHA-256 of the manifest's canonical JSON, in lowercase hexadecimal.
+	Sha256     string               `json:"sha256"`
+	Status     ModuleManifestStatus `json:"status"`
+	UploadedAt time.Time            `json:"uploadedAt"`
+
+	// UploadedBy Who made a change, by pseudonymous principal ID. The system is White Tower itself.
+	UploadedBy Actor  `json:"uploadedBy"`
+	Vendor     string `json:"vendor"`
+
+	// Version The module's version that the manifest declares (`metadata.version`).
+	Version string `json:"version"`
+}
+
+// ModuleManifestCapabilities defines model for ModuleManifest.Capabilities.
+type ModuleManifestCapabilities string
+
+// ModuleManifestStatus defines model for ModuleManifest.Status.
+type ModuleManifestStatus string
+
+// ModuleManifestList defines model for ModuleManifestList.
+type ModuleManifestList struct {
+	Manifests  []ModuleManifest `json:"manifests"`
+	NextCursor *string          `json:"nextCursor,omitempty"`
+}
+
+// ModuleManifestText A module manifest (`api/manifest/module-manifest.schema.json`), in
+// YAML or in JSON, of at most 64 KiB.
+type ModuleManifestText = string
+
+// ModuleRegistration A module that a registration created, and its first manifest.
+type ModuleRegistration struct {
+	// Manifest A manifest of a module, named by the SHA-256 of its RFC 8785
+	// canonical JSON, with what the core reads of it. It waits for a
+	// decision (`pending`), is approved or declined once, and an approved
+	// manifest is retired once. A module may have several approved
+	// manifests at once, one per version its instances run.
+	Manifest ModuleManifest `json:"manifest"`
+
+	// Module A module (MAN-3): its slug, which is the `metadata.name` of its
+	// manifests, how its instances authenticate and which agents they
+	// serve, which every manifest declares alike. What else a manifest
+	// declares is in its manifests.
+	Module Module `json:"module"`
+}
+
+// ModuleStatus A module waits for the approval of its first manifest (`pending`),
+// is approved with it (`approved`), and its revocation is final
+// (`revoked`).
+type ModuleStatus string
 
 // OwnerAssignment A principal's assignment as an agent's primary owner or delegate; an ended one records who ended it, and why.
 type OwnerAssignment struct {
@@ -2954,6 +3171,12 @@ type InboxItemId = openapi_types.UUID
 // Limit defines model for Limit.
 type Limit = int
 
+// ManifestId defines model for ManifestId.
+type ManifestId = openapi_types.UUID
+
+// ModuleId defines model for ModuleId.
+type ModuleId = openapi_types.UUID
+
 // ReviewId defines model for ReviewId.
 type ReviewId = openapi_types.UUID
 
@@ -3346,6 +3569,36 @@ type ListInboxItemsParams struct {
 	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// ListModulesParams defines parameters for ListModules.
+type ListModulesParams struct {
+	// Status Only the modules of this status.
+	Status *ModuleStatus `form:"status,omitempty" json:"status,omitempty"`
+
+	// Cursor Where the page starts, as the previous page returned it in `nextCursor`.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Limit The page size.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ListModuleCredentialsParams defines parameters for ListModuleCredentials.
+type ListModuleCredentialsParams struct {
+	// Cursor Where the page starts, as the previous page returned it in `nextCursor`.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Limit The page size.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ListModuleManifestsParams defines parameters for ListModuleManifests.
+type ListModuleManifestsParams struct {
+	// Cursor Where the page starts, as the previous page returned it in `nextCursor`.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Limit The page size.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
 // ListReviewsParams defines parameters for ListReviews.
 type ListReviewsParams struct {
 	// Status Reviews in any of these statuses.
@@ -3501,6 +3754,12 @@ type CompileUsageRulesJSONRequestBody = CompileUsageRulesRequest
 
 // RevokeAllSessionsAndTokensJSONRequestBody defines body for RevokeAllSessionsAndTokens for application/json ContentType.
 type RevokeAllSessionsAndTokensJSONRequestBody = EmergencyRevocationRequest
+
+// RegisterModuleCredentialJSONRequestBody defines body for RegisterModuleCredential for application/json ContentType.
+type RegisterModuleCredentialJSONRequestBody = RegisterCredentialRequest
+
+// RotateModuleCredentialJSONRequestBody defines body for RotateModuleCredential for application/json ContentType.
+type RotateModuleCredentialJSONRequestBody = RotateCredentialRequest
 
 // CompleteReviewJSONRequestBody defines body for CompleteReview for application/json ContentType.
 type CompleteReviewJSONRequestBody = ReviewAttestation
@@ -3705,6 +3964,48 @@ type ServerInterface interface {
 	// GetMe Get the calling principal
 	// (GET /me)
 	GetMe(w http.ResponseWriter, r *http.Request)
+	// ListModules List modules
+	// (GET /modules)
+	ListModules(w http.ResponseWriter, r *http.Request, params ListModulesParams)
+	// RegisterModule Register a module with its first manifest
+	// (POST /modules)
+	RegisterModule(w http.ResponseWriter, r *http.Request)
+	// GetModule Get a module
+	// (GET /modules/{id})
+	GetModule(w http.ResponseWriter, r *http.Request, id ModuleId)
+	// ListModuleCredentials List a module's credentials
+	// (GET /modules/{id}/credentials)
+	ListModuleCredentials(w http.ResponseWriter, r *http.Request, id ModuleId, params ListModuleCredentialsParams)
+	// RegisterModuleCredential Register a credential of a module
+	// (POST /modules/{id}/credentials)
+	RegisterModuleCredential(w http.ResponseWriter, r *http.Request, id ModuleId)
+	// RevokeModuleCredential Revoke a credential of a module
+	// (POST /modules/{id}/credentials/{thumbprint}/revoke)
+	RevokeModuleCredential(w http.ResponseWriter, r *http.Request, id ModuleId, thumbprint CredentialThumbprint)
+	// RotateModuleCredential Rotate a credential of a module
+	// (POST /modules/{id}/credentials/{thumbprint}/rotate)
+	RotateModuleCredential(w http.ResponseWriter, r *http.Request, id ModuleId, thumbprint CredentialThumbprint)
+	// ListModuleManifests List a module's manifests
+	// (GET /modules/{id}/manifests)
+	ListModuleManifests(w http.ResponseWriter, r *http.Request, id ModuleId, params ListModuleManifestsParams)
+	// UploadModuleManifest Upload a new manifest of a module
+	// (POST /modules/{id}/manifests)
+	UploadModuleManifest(w http.ResponseWriter, r *http.Request, id ModuleId)
+	// GetModuleManifest Get a module's manifest
+	// (GET /modules/{id}/manifests/{manifestId})
+	GetModuleManifest(w http.ResponseWriter, r *http.Request, id ModuleId, manifestId ManifestId)
+	// ApproveModuleManifest Approve a module's manifest
+	// (POST /modules/{id}/manifests/{manifestId}/approve)
+	ApproveModuleManifest(w http.ResponseWriter, r *http.Request, id ModuleId, manifestId ManifestId)
+	// DeclineModuleManifest Decline a module's manifest
+	// (POST /modules/{id}/manifests/{manifestId}/decline)
+	DeclineModuleManifest(w http.ResponseWriter, r *http.Request, id ModuleId, manifestId ManifestId)
+	// RetireModuleManifest Retire a module's manifest
+	// (POST /modules/{id}/manifests/{manifestId}/retire)
+	RetireModuleManifest(w http.ResponseWriter, r *http.Request, id ModuleId, manifestId ManifestId)
+	// RevokeModule Revoke a module
+	// (POST /modules/{id}/revoke)
+	RevokeModule(w http.ResponseWriter, r *http.Request, id ModuleId)
 	// ListReviews List periodic reviews
 	// (GET /reviews)
 	ListReviews(w http.ResponseWriter, r *http.Request, params ListReviewsParams)
@@ -6530,6 +6831,503 @@ func (siw *ServerInterfaceWrapper) GetMe(w http.ResponseWriter, r *http.Request)
 	handler.ServeHTTP(w, r)
 }
 
+// ListModules operation middleware
+func (siw *ServerInterfaceWrapper) ListModules(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListModulesParams
+
+	// ------------- Optional query parameter "status" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "status", r.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "status"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "status", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListModules(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RegisterModule operation middleware
+func (siw *ServerInterfaceWrapper) RegisterModule(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RegisterModule(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetModule operation middleware
+func (siw *ServerInterfaceWrapper) GetModule(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ModuleId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetModule(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListModuleCredentials operation middleware
+func (siw *ServerInterfaceWrapper) ListModuleCredentials(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ModuleId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListModuleCredentialsParams
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListModuleCredentials(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RegisterModuleCredential operation middleware
+func (siw *ServerInterfaceWrapper) RegisterModuleCredential(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ModuleId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RegisterModuleCredential(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RevokeModuleCredential operation middleware
+func (siw *ServerInterfaceWrapper) RevokeModuleCredential(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ModuleId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "thumbprint" -------------
+	var thumbprint CredentialThumbprint
+
+	err = runtime.BindStyledParameterWithOptions("simple", "thumbprint", r.PathValue("thumbprint"), &thumbprint, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "thumbprint", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RevokeModuleCredential(w, r, id, thumbprint)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RotateModuleCredential operation middleware
+func (siw *ServerInterfaceWrapper) RotateModuleCredential(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ModuleId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "thumbprint" -------------
+	var thumbprint CredentialThumbprint
+
+	err = runtime.BindStyledParameterWithOptions("simple", "thumbprint", r.PathValue("thumbprint"), &thumbprint, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "thumbprint", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RotateModuleCredential(w, r, id, thumbprint)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListModuleManifests operation middleware
+func (siw *ServerInterfaceWrapper) ListModuleManifests(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ModuleId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListModuleManifestsParams
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListModuleManifests(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UploadModuleManifest operation middleware
+func (siw *ServerInterfaceWrapper) UploadModuleManifest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ModuleId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UploadModuleManifest(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetModuleManifest operation middleware
+func (siw *ServerInterfaceWrapper) GetModuleManifest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ModuleId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "manifestId" -------------
+	var manifestId ManifestId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "manifestId", r.PathValue("manifestId"), &manifestId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "manifestId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetModuleManifest(w, r, id, manifestId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ApproveModuleManifest operation middleware
+func (siw *ServerInterfaceWrapper) ApproveModuleManifest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ModuleId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "manifestId" -------------
+	var manifestId ManifestId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "manifestId", r.PathValue("manifestId"), &manifestId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "manifestId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ApproveModuleManifest(w, r, id, manifestId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeclineModuleManifest operation middleware
+func (siw *ServerInterfaceWrapper) DeclineModuleManifest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ModuleId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "manifestId" -------------
+	var manifestId ManifestId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "manifestId", r.PathValue("manifestId"), &manifestId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "manifestId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeclineModuleManifest(w, r, id, manifestId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RetireModuleManifest operation middleware
+func (siw *ServerInterfaceWrapper) RetireModuleManifest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ModuleId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "manifestId" -------------
+	var manifestId ManifestId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "manifestId", r.PathValue("manifestId"), &manifestId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "manifestId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RetireModuleManifest(w, r, id, manifestId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RevokeModule operation middleware
+func (siw *ServerInterfaceWrapper) RevokeModule(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id ModuleId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RevokeModule(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListReviews operation middleware
 func (siw *ServerInterfaceWrapper) ListReviews(w http.ResponseWriter, r *http.Request) {
 
@@ -7246,6 +8044,20 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/agents/{id}/credentials", wrapper.RegisterAgentCredential)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/agents/{id}/credentials/{thumbprint}/revoke", wrapper.RevokeAgentCredential)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/agents/{id}/credentials/{thumbprint}/rotate", wrapper.RotateAgentCredential)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/modules", wrapper.ListModules)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/modules", wrapper.RegisterModule)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/modules/{id}", wrapper.GetModule)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/modules/{id}/revoke", wrapper.RevokeModule)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/modules/{id}/manifests", wrapper.ListModuleManifests)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/modules/{id}/manifests", wrapper.UploadModuleManifest)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/modules/{id}/manifests/{manifestId}", wrapper.GetModuleManifest)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/modules/{id}/manifests/{manifestId}/approve", wrapper.ApproveModuleManifest)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/modules/{id}/manifests/{manifestId}/decline", wrapper.DeclineModuleManifest)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/modules/{id}/manifests/{manifestId}/retire", wrapper.RetireModuleManifest)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/modules/{id}/credentials", wrapper.ListModuleCredentials)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/modules/{id}/credentials", wrapper.RegisterModuleCredential)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/modules/{id}/credentials/{thumbprint}/revoke", wrapper.RevokeModuleCredential)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/modules/{id}/credentials/{thumbprint}/rotate", wrapper.RotateModuleCredential)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/use-cases", wrapper.ListUseCases)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/use-cases", wrapper.CreateUseCase)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/use-cases/{id}", wrapper.GetUseCase)
@@ -9896,6 +10708,563 @@ func (response GetMedefaultApplicationProblemPlusJSONResponse) VisitGetMeRespons
 	return err
 }
 
+type ListModulesRequestObject struct {
+	Params ListModulesParams
+}
+
+type ListModulesResponseObject interface {
+	VisitListModulesResponse(w http.ResponseWriter) error
+}
+
+type ListModules200JSONResponse ModuleList
+
+func (response ListModules200JSONResponse) VisitListModulesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListModulesdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListModulesdefaultApplicationProblemPlusJSONResponse) VisitListModulesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterModuleRequestObject struct {
+	Body io.Reader
+}
+
+type RegisterModuleResponseObject interface {
+	VisitRegisterModuleResponse(w http.ResponseWriter) error
+}
+
+type RegisterModule201JSONResponse ModuleRegistration
+
+func (response RegisterModule201JSONResponse) VisitRegisterModuleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterModuledefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RegisterModuledefaultApplicationProblemPlusJSONResponse) VisitRegisterModuleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetModuleRequestObject struct {
+	Id ModuleId `json:"id"`
+}
+
+type GetModuleResponseObject interface {
+	VisitGetModuleResponse(w http.ResponseWriter) error
+}
+
+type GetModule200JSONResponse Module
+
+func (response GetModule200JSONResponse) VisitGetModuleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetModuledefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetModuledefaultApplicationProblemPlusJSONResponse) VisitGetModuleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListModuleCredentialsRequestObject struct {
+	Id     ModuleId `json:"id"`
+	Params ListModuleCredentialsParams
+}
+
+type ListModuleCredentialsResponseObject interface {
+	VisitListModuleCredentialsResponse(w http.ResponseWriter) error
+}
+
+type ListModuleCredentials200JSONResponse CredentialList
+
+func (response ListModuleCredentials200JSONResponse) VisitListModuleCredentialsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListModuleCredentialsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListModuleCredentialsdefaultApplicationProblemPlusJSONResponse) VisitListModuleCredentialsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterModuleCredentialRequestObject struct {
+	Id   ModuleId `json:"id"`
+	Body *RegisterModuleCredentialJSONRequestBody
+}
+
+type RegisterModuleCredentialResponseObject interface {
+	VisitRegisterModuleCredentialResponse(w http.ResponseWriter) error
+}
+
+type RegisterModuleCredential201JSONResponse Credential
+
+func (response RegisterModuleCredential201JSONResponse) VisitRegisterModuleCredentialResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterModuleCredentialdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RegisterModuleCredentialdefaultApplicationProblemPlusJSONResponse) VisitRegisterModuleCredentialResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeModuleCredentialRequestObject struct {
+	Id         ModuleId             `json:"id"`
+	Thumbprint CredentialThumbprint `json:"thumbprint"`
+}
+
+type RevokeModuleCredentialResponseObject interface {
+	VisitRevokeModuleCredentialResponse(w http.ResponseWriter) error
+}
+
+type RevokeModuleCredential200JSONResponse Credential
+
+func (response RevokeModuleCredential200JSONResponse) VisitRevokeModuleCredentialResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeModuleCredentialdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RevokeModuleCredentialdefaultApplicationProblemPlusJSONResponse) VisitRevokeModuleCredentialResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RotateModuleCredentialRequestObject struct {
+	Id         ModuleId             `json:"id"`
+	Thumbprint CredentialThumbprint `json:"thumbprint"`
+	Body       *RotateModuleCredentialJSONRequestBody
+}
+
+type RotateModuleCredentialResponseObject interface {
+	VisitRotateModuleCredentialResponse(w http.ResponseWriter) error
+}
+
+type RotateModuleCredential201JSONResponse Credential
+
+func (response RotateModuleCredential201JSONResponse) VisitRotateModuleCredentialResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RotateModuleCredentialdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RotateModuleCredentialdefaultApplicationProblemPlusJSONResponse) VisitRotateModuleCredentialResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListModuleManifestsRequestObject struct {
+	Id     ModuleId `json:"id"`
+	Params ListModuleManifestsParams
+}
+
+type ListModuleManifestsResponseObject interface {
+	VisitListModuleManifestsResponse(w http.ResponseWriter) error
+}
+
+type ListModuleManifests200JSONResponse ModuleManifestList
+
+func (response ListModuleManifests200JSONResponse) VisitListModuleManifestsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListModuleManifestsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListModuleManifestsdefaultApplicationProblemPlusJSONResponse) VisitListModuleManifestsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UploadModuleManifestRequestObject struct {
+	Id   ModuleId `json:"id"`
+	Body io.Reader
+}
+
+type UploadModuleManifestResponseObject interface {
+	VisitUploadModuleManifestResponse(w http.ResponseWriter) error
+}
+
+type UploadModuleManifest201JSONResponse ModuleManifest
+
+func (response UploadModuleManifest201JSONResponse) VisitUploadModuleManifestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UploadModuleManifestdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response UploadModuleManifestdefaultApplicationProblemPlusJSONResponse) VisitUploadModuleManifestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetModuleManifestRequestObject struct {
+	Id         ModuleId   `json:"id"`
+	ManifestId ManifestId `json:"manifestId"`
+}
+
+type GetModuleManifestResponseObject interface {
+	VisitGetModuleManifestResponse(w http.ResponseWriter) error
+}
+
+type GetModuleManifest200JSONResponse ModuleManifest
+
+func (response GetModuleManifest200JSONResponse) VisitGetModuleManifestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetModuleManifestdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetModuleManifestdefaultApplicationProblemPlusJSONResponse) VisitGetModuleManifestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveModuleManifestRequestObject struct {
+	Id         ModuleId   `json:"id"`
+	ManifestId ManifestId `json:"manifestId"`
+}
+
+type ApproveModuleManifestResponseObject interface {
+	VisitApproveModuleManifestResponse(w http.ResponseWriter) error
+}
+
+type ApproveModuleManifest200JSONResponse ModuleManifest
+
+func (response ApproveModuleManifest200JSONResponse) VisitApproveModuleManifestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveModuleManifestdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ApproveModuleManifestdefaultApplicationProblemPlusJSONResponse) VisitApproveModuleManifestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeclineModuleManifestRequestObject struct {
+	Id         ModuleId   `json:"id"`
+	ManifestId ManifestId `json:"manifestId"`
+}
+
+type DeclineModuleManifestResponseObject interface {
+	VisitDeclineModuleManifestResponse(w http.ResponseWriter) error
+}
+
+type DeclineModuleManifest200JSONResponse ModuleManifest
+
+func (response DeclineModuleManifest200JSONResponse) VisitDeclineModuleManifestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeclineModuleManifestdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response DeclineModuleManifestdefaultApplicationProblemPlusJSONResponse) VisitDeclineModuleManifestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RetireModuleManifestRequestObject struct {
+	Id         ModuleId   `json:"id"`
+	ManifestId ManifestId `json:"manifestId"`
+}
+
+type RetireModuleManifestResponseObject interface {
+	VisitRetireModuleManifestResponse(w http.ResponseWriter) error
+}
+
+type RetireModuleManifest200JSONResponse ModuleManifest
+
+func (response RetireModuleManifest200JSONResponse) VisitRetireModuleManifestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RetireModuleManifestdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RetireModuleManifestdefaultApplicationProblemPlusJSONResponse) VisitRetireModuleManifestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeModuleRequestObject struct {
+	Id ModuleId `json:"id"`
+}
+
+type RevokeModuleResponseObject interface {
+	VisitRevokeModuleResponse(w http.ResponseWriter) error
+}
+
+type RevokeModule200JSONResponse Module
+
+func (response RevokeModule200JSONResponse) VisitRevokeModuleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeModuledefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RevokeModuledefaultApplicationProblemPlusJSONResponse) VisitRevokeModuleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListReviewsRequestObject struct {
 	Params ListReviewsParams
 }
@@ -10752,6 +12121,48 @@ type StrictServerInterface interface {
 	// GetMe Get the calling principal
 	// (GET /me)
 	GetMe(ctx context.Context, request GetMeRequestObject) (GetMeResponseObject, error)
+	// ListModules List modules
+	// (GET /modules)
+	ListModules(ctx context.Context, request ListModulesRequestObject) (ListModulesResponseObject, error)
+	// RegisterModule Register a module with its first manifest
+	// (POST /modules)
+	RegisterModule(ctx context.Context, request RegisterModuleRequestObject) (RegisterModuleResponseObject, error)
+	// GetModule Get a module
+	// (GET /modules/{id})
+	GetModule(ctx context.Context, request GetModuleRequestObject) (GetModuleResponseObject, error)
+	// ListModuleCredentials List a module's credentials
+	// (GET /modules/{id}/credentials)
+	ListModuleCredentials(ctx context.Context, request ListModuleCredentialsRequestObject) (ListModuleCredentialsResponseObject, error)
+	// RegisterModuleCredential Register a credential of a module
+	// (POST /modules/{id}/credentials)
+	RegisterModuleCredential(ctx context.Context, request RegisterModuleCredentialRequestObject) (RegisterModuleCredentialResponseObject, error)
+	// RevokeModuleCredential Revoke a credential of a module
+	// (POST /modules/{id}/credentials/{thumbprint}/revoke)
+	RevokeModuleCredential(ctx context.Context, request RevokeModuleCredentialRequestObject) (RevokeModuleCredentialResponseObject, error)
+	// RotateModuleCredential Rotate a credential of a module
+	// (POST /modules/{id}/credentials/{thumbprint}/rotate)
+	RotateModuleCredential(ctx context.Context, request RotateModuleCredentialRequestObject) (RotateModuleCredentialResponseObject, error)
+	// ListModuleManifests List a module's manifests
+	// (GET /modules/{id}/manifests)
+	ListModuleManifests(ctx context.Context, request ListModuleManifestsRequestObject) (ListModuleManifestsResponseObject, error)
+	// UploadModuleManifest Upload a new manifest of a module
+	// (POST /modules/{id}/manifests)
+	UploadModuleManifest(ctx context.Context, request UploadModuleManifestRequestObject) (UploadModuleManifestResponseObject, error)
+	// GetModuleManifest Get a module's manifest
+	// (GET /modules/{id}/manifests/{manifestId})
+	GetModuleManifest(ctx context.Context, request GetModuleManifestRequestObject) (GetModuleManifestResponseObject, error)
+	// ApproveModuleManifest Approve a module's manifest
+	// (POST /modules/{id}/manifests/{manifestId}/approve)
+	ApproveModuleManifest(ctx context.Context, request ApproveModuleManifestRequestObject) (ApproveModuleManifestResponseObject, error)
+	// DeclineModuleManifest Decline a module's manifest
+	// (POST /modules/{id}/manifests/{manifestId}/decline)
+	DeclineModuleManifest(ctx context.Context, request DeclineModuleManifestRequestObject) (DeclineModuleManifestResponseObject, error)
+	// RetireModuleManifest Retire a module's manifest
+	// (POST /modules/{id}/manifests/{manifestId}/retire)
+	RetireModuleManifest(ctx context.Context, request RetireModuleManifestRequestObject) (RetireModuleManifestResponseObject, error)
+	// RevokeModule Revoke a module
+	// (POST /modules/{id}/revoke)
+	RevokeModule(ctx context.Context, request RevokeModuleRequestObject) (RevokeModuleResponseObject, error)
 	// ListReviews List periodic reviews
 	// (GET /reviews)
 	ListReviews(ctx context.Context, request ListReviewsRequestObject) (ListReviewsResponseObject, error)
@@ -12620,6 +14031,394 @@ func (sh *strictHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetMeResponseObject); ok {
 		if err := validResponse.VisitGetMeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListModules operation middleware
+func (sh *strictHandler) ListModules(w http.ResponseWriter, r *http.Request, params ListModulesParams) {
+	var request ListModulesRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListModules(ctx, request.(ListModulesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListModules")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListModulesResponseObject); ok {
+		if err := validResponse.VisitListModulesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RegisterModule operation middleware
+func (sh *strictHandler) RegisterModule(w http.ResponseWriter, r *http.Request) {
+	var request RegisterModuleRequestObject
+
+	request.Body = r.Body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RegisterModule(ctx, request.(RegisterModuleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RegisterModule")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RegisterModuleResponseObject); ok {
+		if err := validResponse.VisitRegisterModuleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetModule operation middleware
+func (sh *strictHandler) GetModule(w http.ResponseWriter, r *http.Request, id ModuleId) {
+	var request GetModuleRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetModule(ctx, request.(GetModuleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetModule")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetModuleResponseObject); ok {
+		if err := validResponse.VisitGetModuleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListModuleCredentials operation middleware
+func (sh *strictHandler) ListModuleCredentials(w http.ResponseWriter, r *http.Request, id ModuleId, params ListModuleCredentialsParams) {
+	var request ListModuleCredentialsRequestObject
+
+	request.Id = id
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListModuleCredentials(ctx, request.(ListModuleCredentialsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListModuleCredentials")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListModuleCredentialsResponseObject); ok {
+		if err := validResponse.VisitListModuleCredentialsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RegisterModuleCredential operation middleware
+func (sh *strictHandler) RegisterModuleCredential(w http.ResponseWriter, r *http.Request, id ModuleId) {
+	var request RegisterModuleCredentialRequestObject
+
+	request.Id = id
+
+	var body RegisterModuleCredentialJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RegisterModuleCredential(ctx, request.(RegisterModuleCredentialRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RegisterModuleCredential")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RegisterModuleCredentialResponseObject); ok {
+		if err := validResponse.VisitRegisterModuleCredentialResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RevokeModuleCredential operation middleware
+func (sh *strictHandler) RevokeModuleCredential(w http.ResponseWriter, r *http.Request, id ModuleId, thumbprint CredentialThumbprint) {
+	var request RevokeModuleCredentialRequestObject
+
+	request.Id = id
+	request.Thumbprint = thumbprint
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RevokeModuleCredential(ctx, request.(RevokeModuleCredentialRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RevokeModuleCredential")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RevokeModuleCredentialResponseObject); ok {
+		if err := validResponse.VisitRevokeModuleCredentialResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RotateModuleCredential operation middleware
+func (sh *strictHandler) RotateModuleCredential(w http.ResponseWriter, r *http.Request, id ModuleId, thumbprint CredentialThumbprint) {
+	var request RotateModuleCredentialRequestObject
+
+	request.Id = id
+	request.Thumbprint = thumbprint
+
+	var body RotateModuleCredentialJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RotateModuleCredential(ctx, request.(RotateModuleCredentialRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RotateModuleCredential")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RotateModuleCredentialResponseObject); ok {
+		if err := validResponse.VisitRotateModuleCredentialResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListModuleManifests operation middleware
+func (sh *strictHandler) ListModuleManifests(w http.ResponseWriter, r *http.Request, id ModuleId, params ListModuleManifestsParams) {
+	var request ListModuleManifestsRequestObject
+
+	request.Id = id
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListModuleManifests(ctx, request.(ListModuleManifestsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListModuleManifests")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListModuleManifestsResponseObject); ok {
+		if err := validResponse.VisitListModuleManifestsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UploadModuleManifest operation middleware
+func (sh *strictHandler) UploadModuleManifest(w http.ResponseWriter, r *http.Request, id ModuleId) {
+	var request UploadModuleManifestRequestObject
+
+	request.Id = id
+
+	request.Body = r.Body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UploadModuleManifest(ctx, request.(UploadModuleManifestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UploadModuleManifest")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UploadModuleManifestResponseObject); ok {
+		if err := validResponse.VisitUploadModuleManifestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetModuleManifest operation middleware
+func (sh *strictHandler) GetModuleManifest(w http.ResponseWriter, r *http.Request, id ModuleId, manifestId ManifestId) {
+	var request GetModuleManifestRequestObject
+
+	request.Id = id
+	request.ManifestId = manifestId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetModuleManifest(ctx, request.(GetModuleManifestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetModuleManifest")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetModuleManifestResponseObject); ok {
+		if err := validResponse.VisitGetModuleManifestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ApproveModuleManifest operation middleware
+func (sh *strictHandler) ApproveModuleManifest(w http.ResponseWriter, r *http.Request, id ModuleId, manifestId ManifestId) {
+	var request ApproveModuleManifestRequestObject
+
+	request.Id = id
+	request.ManifestId = manifestId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ApproveModuleManifest(ctx, request.(ApproveModuleManifestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ApproveModuleManifest")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ApproveModuleManifestResponseObject); ok {
+		if err := validResponse.VisitApproveModuleManifestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeclineModuleManifest operation middleware
+func (sh *strictHandler) DeclineModuleManifest(w http.ResponseWriter, r *http.Request, id ModuleId, manifestId ManifestId) {
+	var request DeclineModuleManifestRequestObject
+
+	request.Id = id
+	request.ManifestId = manifestId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DeclineModuleManifest(ctx, request.(DeclineModuleManifestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeclineModuleManifest")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeclineModuleManifestResponseObject); ok {
+		if err := validResponse.VisitDeclineModuleManifestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RetireModuleManifest operation middleware
+func (sh *strictHandler) RetireModuleManifest(w http.ResponseWriter, r *http.Request, id ModuleId, manifestId ManifestId) {
+	var request RetireModuleManifestRequestObject
+
+	request.Id = id
+	request.ManifestId = manifestId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RetireModuleManifest(ctx, request.(RetireModuleManifestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RetireModuleManifest")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RetireModuleManifestResponseObject); ok {
+		if err := validResponse.VisitRetireModuleManifestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RevokeModule operation middleware
+func (sh *strictHandler) RevokeModule(w http.ResponseWriter, r *http.Request, id ModuleId) {
+	var request RevokeModuleRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RevokeModule(ctx, request.(RevokeModuleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RevokeModule")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RevokeModuleResponseObject); ok {
+		if err := validResponse.VisitRevokeModuleResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

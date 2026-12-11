@@ -209,6 +209,20 @@
     "outcome": "",
     "reason": ""
   },
+  "whitetower.module.manifest_changed.v1": {
+    "action": "approved",
+    "actor_id": "0192f1c2-7a3b-7c4d-8e5f-0000000000a1",
+    "actor_type": "human",
+    "outcome": "success",
+    "reason": ""
+  },
+  "whitetower.module.revoked.v1": {
+    "action": "module.revoked",
+    "actor_id": "0192f1c2-7a3b-7c4d-8e5f-0000000000a1",
+    "actor_type": "human",
+    "outcome": "success",
+    "reason": ""
+  },
   "whitetower.policy.version_approved.v1": {
     "action": "policy.version_approved",
     "actor_id": "0192f1c2-7a3b-7c4d-8e5f-0000000000a2",

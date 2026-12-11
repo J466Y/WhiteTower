@@ -1,10 +1,15 @@
-// Package manifest reads module manifests written in YAML as the core does
-// (docs/contracts/module-contract-v0.1.md, sections 1, 3.1 and 3.2): under
-// the YAML 1.2 Core schema, with the refusals of MAN-1, into the RFC 8785
-// canonical JSON whose SHA-256 identifies the manifest. It is the reference
-// that the manifest vectors are checked with; the core's own reader comes with
-// plan P1-07. The manifest's schema is checked apart, against
+// Package manifest reads module manifests as the core does
+// (docs/contracts/module-contract-v0.1.md, sections 1, 3.1 and 3.2): a JSON
+// manifest as it is, and a YAML manifest under the YAML 1.2 Core schema, with
+// the refusals of MAN-1, into the RFC 8785 canonical JSON whose SHA-256
+// identifies the manifest. Its reader of YAML is the reference that the
+// manifest vectors are checked with (test/conformance/manifest), which the
+// core and wtctl share. The manifest's schema is checked apart, against
 // module-manifest.schema.json.
+//
+// A refusal says what is wrong and on which line, and never repeats what the
+// manifest holds, so that nothing a client wrote is echoed back (threat
+// model, T-10).
 package manifest
 
 import (
@@ -21,7 +26,30 @@ import (
 
 	"github.com/gowebpki/jcs"
 	"go.yaml.in/yaml/v3"
+
+	"github.com/J466Y/WhiteTower/internal/platform/canonical"
 )
+
+// Canonical reads a manifest written in JSON or in YAML and returns its
+// canonical JSON. A manifest whose first character after JSON's whitespace
+// is "{" is JSON text, used as it is: it is read as I-JSON, and refused when
+// it is not (section 1). Any other is YAML, read with Read. A flow mapping
+// of YAML that starts the document is therefore read as JSON, so a manifest
+// has one reading, whichever way it was written.
+func Canonical(data []byte) ([]byte, error) {
+	if !bytes.HasPrefix(bytes.TrimLeft(data, " \t\r\n"), []byte("{")) {
+		return Read(data)
+	}
+	text, err := canonical.ReadIJSON(data)
+	if err != nil {
+		return nil, fmt.Errorf("the manifest is not I-JSON: %w", err)
+	}
+	return text, nil
+}
+
+// yamlLine finds the line in an error of the YAML parser, whose words the
+// reader does not pass on, since some repeat the document's text.
+var yamlLine = regexp.MustCompile(`line (\d+)`)
 
 // decimal is a plain decimal number as JSON writes it, without an exponent:
 // the one form of number that MAN-1 accepts in an unquoted scalar.
@@ -72,7 +100,10 @@ func Read(data []byte) ([]byte, error) {
 		if errors.Is(err, io.EOF) {
 			return nil, errors.New("the manifest has no document")
 		}
-		return nil, fmt.Errorf("the manifest is not YAML: %w", err)
+		if m := yamlLine.FindStringSubmatch(err.Error()); m != nil {
+			return nil, fmt.Errorf("line %s: the manifest is not YAML", m[1])
+		}
+		return nil, errors.New("the manifest is not YAML")
 	}
 	if err := dec.Decode(new(yaml.Node)); !errors.Is(err, io.EOF) {
 		return nil, errors.New("the manifest has more than one document")
@@ -122,7 +153,7 @@ func (r reader) value(n *yaml.Node) (any, error) {
 				return nil, fmt.Errorf("line %d: a key that is not a string", k.Line)
 			}
 			if _, dup := members[name]; dup {
-				return nil, fmt.Errorf("line %d: the key %q twice", k.Line, name)
+				return nil, fmt.Errorf("line %d: a key twice", k.Line)
 			}
 			if members[name], err = r.value(v); err != nil {
 				return nil, err
@@ -168,7 +199,7 @@ func plain(s string) (any, error) {
 	case decimal.MatchString(s):
 		return number(s)
 	case notAString.MatchString(s):
-		return nil, fmt.Errorf("%q is not a string in both YAML 1.1 and YAML 1.2: quote it", s)
+		return nil, errors.New("an unquoted scalar that is not a string in both YAML 1.1 and YAML 1.2: quote it")
 	}
 	return text(s)
 }
@@ -178,7 +209,7 @@ func plain(s string) (any, error) {
 func text(s string) (string, error) {
 	for _, c := range s {
 		if c >= 0xFDD0 && c <= 0xFDEF || c&0xFFFE == 0xFFFE {
-			return "", fmt.Errorf("the noncharacter %U is not I-JSON", c)
+			return "", errors.New("a noncharacter, which is not I-JSON")
 		}
 	}
 	return s, nil
@@ -190,11 +221,11 @@ func text(s string) (string, error) {
 func number(s string) (json.Number, error) {
 	exact, ok := new(big.Rat).SetString(s)
 	if !ok {
-		return "", fmt.Errorf("%s is not a number", s)
+		return "", errors.New("not a number")
 	}
 	if exact.IsInt() {
 		if exact.Num().CmpAbs(maxInteger) > 0 {
-			return "", fmt.Errorf("%s is not I-JSON: an integer's magnitude is at most 2^53 - 1", s)
+			return "", errors.New("an integer beyond 2^53 - 1, which is not I-JSON")
 		}
 		return json.Number(exact.Num().String()), nil
 	}
@@ -205,7 +236,7 @@ func number(s string) (json.Number, error) {
 			return json.Number(s), nil
 		}
 	}
-	return "", fmt.Errorf("%s is not I-JSON: a double cannot hold it", s)
+	return "", errors.New("a number that a double cannot hold, which is not I-JSON")
 }
 
 // tagPositions returns where the document has a '!', as yaml.v3 counts

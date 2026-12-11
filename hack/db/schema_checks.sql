@@ -192,10 +192,9 @@ SELECT pg_temp.must_fail('an agent slug with capitals',
             '00000000-0000-7000-8000-000000000001')$$, '23514');
 
 -- A cluster's network quarantine module is bound to every agent (KIL-10).
-INSERT INTO whitetower.modules (id, slug, name, vendor, module_version, manifest, manifest_sha256, capabilities,
-                                contract_versions, registered_by)
-  VALUES ('00000000-0000-7000-8000-000000000050', 'k8s-quarantine', 'Network quarantine', 'White Tower', '0.1.0', '{}',
-          sha256(convert_to('{}', 'UTF8')), '{runtime-control}', '{v1alpha1}', '00000000-0000-7000-8000-000000000003');
+INSERT INTO whitetower.modules (id, slug, identity, agents, registered_by, registered_at, updated_at)
+  VALUES ('00000000-0000-7000-8000-000000000050', 'k8s-quarantine', 'module', 'all',
+          '00000000-0000-7000-8000-000000000003', now(), now());
 INSERT INTO whitetower.module_agent_bindings (id, module_id, scope, created_by)
   VALUES (gen_random_uuid(), '00000000-0000-7000-8000-000000000050', 'all', '00000000-0000-7000-8000-000000000003');
 INSERT INTO whitetower.module_instances (id, module_id, instance_key, identity_kind, module_version, contract_version,
@@ -365,5 +364,103 @@ SELECT pg_temp.must_fail('runtime role deletes a signing key',
 RESET ROLE;
 SELECT pg_temp.must_fail('owner deletes a signing key',
   $$DELETE FROM whitetower.signing_keys$$, '42501');
+
+-- 9. A module keeps its name, identity and agents, is approved once and
+-- revoked for good; a manifest keeps its content and its hash, comes once
+-- per module, is decided once and retired once, and a revoked module takes
+-- none; neither is deleted (plan P1-07.1).
+SET ROLE wt_app;
+SELECT pg_temp.must_fail('a module registered approved',
+  $$INSERT INTO whitetower.modules (id, slug, identity, agents, status, registered_by, registered_at, updated_at,
+      approved_by, approved_at)
+    VALUES (gen_random_uuid(), 'pre-approved', 'module', 'all', 'approved', '00000000-0000-7000-8000-000000000003',
+            now(), now(), '00000000-0000-7000-8000-000000000003', now())$$, '42501');
+SELECT pg_temp.must_fail('a module that runs as its agent and serves others',
+  $$INSERT INTO whitetower.modules (id, slug, identity, agents, registered_by, registered_at, updated_at)
+    VALUES (gen_random_uuid(), 'embedded-ep', 'agent', 'all', '00000000-0000-7000-8000-000000000003', now(), now())$$,
+  '23514');
+SELECT pg_temp.must_fail('a module renamed',
+  $$UPDATE whitetower.modules SET slug = 'k8s-renamed' WHERE id = '00000000-0000-7000-8000-000000000050'$$, '42501');
+SELECT pg_temp.must_fail('a module approved without its approver',
+  $$UPDATE whitetower.modules SET status = 'approved' WHERE id = '00000000-0000-7000-8000-000000000050'$$, '23514');
+INSERT INTO whitetower.module_manifests (id, module_id, sha256, canonical, module_version, vendor, capabilities,
+                                         contract_versions, emits, status, uploaded_by, uploaded_at)
+  VALUES ('00000000-0000-7000-8000-000000000052', '00000000-0000-7000-8000-000000000050',
+          sha256(convert_to('{"v":1}', 'UTF8')), convert_to('{"v":1}', 'UTF8'), '0.1.0', 'White Tower',
+          '{runtime-control}', '{v1alpha1}', '{whitetower.lease.expired.v1}', 'pending',
+          '00000000-0000-7000-8000-000000000003', now());
+SELECT pg_temp.must_fail('a manifest whose hash is not its text''s',
+  $$INSERT INTO whitetower.module_manifests (id, module_id, sha256, canonical, module_version, vendor, capabilities,
+      contract_versions, emits, status, uploaded_by, uploaded_at)
+    VALUES (gen_random_uuid(), '00000000-0000-7000-8000-000000000050', sha256(convert_to('{"v":2}', 'UTF8')),
+            convert_to('{"v":3}', 'UTF8'), '0.2.0', 'White Tower', '{runtime-control}', '{v1alpha1}', '{}', 'pending',
+            '00000000-0000-7000-8000-000000000003', now())$$, '23514');
+SELECT pg_temp.must_fail('a manifest uploaded twice to a module',
+  $$INSERT INTO whitetower.module_manifests (id, module_id, sha256, canonical, module_version, vendor, capabilities,
+      contract_versions, emits, status, uploaded_by, uploaded_at)
+    VALUES (gen_random_uuid(), '00000000-0000-7000-8000-000000000050', sha256(convert_to('{"v":1}', 'UTF8')),
+            convert_to('{"v":1}', 'UTF8'), '0.1.0', 'White Tower', '{runtime-control}', '{v1alpha1}', '{}', 'pending',
+            '00000000-0000-7000-8000-000000000003', now())$$, '23505');
+SELECT pg_temp.must_fail('a manifest of a reserved capability',
+  $$INSERT INTO whitetower.module_manifests (id, module_id, sha256, canonical, module_version, vendor, capabilities,
+      contract_versions, emits, status, uploaded_by, uploaded_at)
+    VALUES (gen_random_uuid(), '00000000-0000-7000-8000-000000000050', sha256(convert_to('{"v":4}', 'UTF8')),
+            convert_to('{"v":4}', 'UTF8'), '0.4.0', 'White Tower', '{mcp-gateway}', '{v1alpha1}', '{}', 'pending',
+            '00000000-0000-7000-8000-000000000003', now())$$, '23514');
+SELECT pg_temp.must_fail('a manifest uploaded approved',
+  $$INSERT INTO whitetower.module_manifests (id, module_id, sha256, canonical, module_version, vendor, capabilities,
+      contract_versions, emits, status, uploaded_by, uploaded_at, decided_by, decided_at)
+    VALUES (gen_random_uuid(), '00000000-0000-7000-8000-000000000050', sha256(convert_to('{"v":5}', 'UTF8')),
+            convert_to('{"v":5}', 'UTF8'), '0.5.0', 'White Tower', '{runtime-control}', '{v1alpha1}', '{}', 'approved',
+            '00000000-0000-7000-8000-000000000003', now(), '00000000-0000-7000-8000-000000000003', now())$$, '42501');
+SELECT pg_temp.must_fail('a manifest given another text',
+  $$UPDATE whitetower.module_manifests SET canonical = convert_to('{"v":9}', 'UTF8'), sha256 = sha256(convert_to('{"v":9}', 'UTF8'))
+    WHERE id = '00000000-0000-7000-8000-000000000052'$$, '42501');
+SELECT pg_temp.must_fail('a pending manifest retired',
+  $$UPDATE whitetower.module_manifests SET status = 'retired', retired_by = '00000000-0000-7000-8000-000000000003',
+      retired_at = now() WHERE id = '00000000-0000-7000-8000-000000000052'$$, '42501');
+UPDATE whitetower.module_manifests SET status = 'approved', decided_by = '00000000-0000-7000-8000-000000000003',
+  decided_at = now() WHERE id = '00000000-0000-7000-8000-000000000052';
+UPDATE whitetower.modules SET status = 'approved', approved_by = '00000000-0000-7000-8000-000000000003',
+  approved_at = now() WHERE id = '00000000-0000-7000-8000-000000000050';
+SELECT pg_temp.must_fail('an approved manifest declined',
+  $$UPDATE whitetower.module_manifests SET status = 'declined' WHERE id = '00000000-0000-7000-8000-000000000052'$$,
+  '42501');
+SELECT pg_temp.must_fail('a manifest''s decision rewritten',
+  $$UPDATE whitetower.module_manifests SET decided_by = '00000000-0000-7000-8000-000000000001'
+    WHERE id = '00000000-0000-7000-8000-000000000052'$$, '42501');
+SELECT pg_temp.must_fail('a module''s approval rewritten',
+  $$UPDATE whitetower.modules SET approved_by = '00000000-0000-7000-8000-000000000001'
+    WHERE id = '00000000-0000-7000-8000-000000000050'$$, '42501');
+SELECT pg_temp.must_fail('an approved module made pending',
+  $$UPDATE whitetower.modules SET status = 'pending', approved_by = NULL, approved_at = NULL
+    WHERE id = '00000000-0000-7000-8000-000000000050'$$, '42501');
+SELECT pg_temp.must_fail('an agent''s credential revoked by a module''s revocation',
+  $$INSERT INTO whitetower.machine_credentials (id, agent_id, key_id, public_jwk, algorithm, thumbprint, environment,
+      status, created_by, revoked_at, revoked_by, revocation_reason)
+    VALUES (gen_random_uuid(), '00000000-0000-7000-8000-000000000020', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+            '{"kty":"EC","crv":"P-256","x":"abc","y":"def"}', 'ES256', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+            'production', 'revoked', '00000000-0000-7000-8000-000000000003', now(),
+            '00000000-0000-7000-8000-000000000003', 'module_revoked')$$, '23514');
+UPDATE whitetower.module_manifests SET status = 'retired', retired_by = '00000000-0000-7000-8000-000000000003',
+  retired_at = now() WHERE id = '00000000-0000-7000-8000-000000000052';
+UPDATE whitetower.modules SET status = 'revoked', revoked_by = '00000000-0000-7000-8000-000000000003',
+  revoked_at = now() WHERE id = '00000000-0000-7000-8000-000000000050';
+SELECT pg_temp.must_fail('a revoked module approved again',
+  $$UPDATE whitetower.modules SET status = 'approved', revoked_by = NULL, revoked_at = NULL
+    WHERE id = '00000000-0000-7000-8000-000000000050'$$, '42501');
+SELECT pg_temp.must_fail('a manifest uploaded to a revoked module',
+  $$INSERT INTO whitetower.module_manifests (id, module_id, sha256, canonical, module_version, vendor, capabilities,
+      contract_versions, emits, status, uploaded_by, uploaded_at)
+    VALUES (gen_random_uuid(), '00000000-0000-7000-8000-000000000050', sha256(convert_to('{"v":6}', 'UTF8')),
+            convert_to('{"v":6}', 'UTF8'), '0.6.0', 'White Tower', '{runtime-control}', '{v1alpha1}', '{}', 'pending',
+            '00000000-0000-7000-8000-000000000003', now())$$, '42501');
+SELECT pg_temp.must_fail('runtime role deletes a manifest',
+  $$DELETE FROM whitetower.module_manifests$$, '42501');
+SELECT pg_temp.must_fail('runtime role deletes a module',
+  $$DELETE FROM whitetower.modules WHERE id = '00000000-0000-7000-8000-000000000050'$$, '42501');
+RESET ROLE;
+SELECT pg_temp.must_fail('owner deletes a manifest',
+  $$DELETE FROM whitetower.module_manifests$$, '42501');
 
 \echo 'All schema checks passed.'

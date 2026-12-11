@@ -216,7 +216,7 @@ func (s Server) ProposeAgent(ctx context.Context, request gen.ProposeAgentReques
 }
 
 // ImportAgents proposes and edits agents from a YAML file, or says what it
-// would do with them (P1-04, step 11). importBody has checked the body's type
+// would do with them (P1-04, step 11). yamlRequest has checked the body's type
 // and bounded how long the client takes to send it; the inventory reads it.
 func (s Server) ImportAgents(ctx context.Context, request gen.ImportAgentsRequestObject) (gen.ImportAgentsResponseObject, error) {
 	p, err := s.inventoryCaller(ctx)
