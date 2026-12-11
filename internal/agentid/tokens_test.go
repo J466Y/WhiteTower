@@ -863,6 +863,29 @@ func TestTheLastUseIsRecordedHourlyWithoutWaiting(t *testing.T) {
 	}
 	release()
 	equalTime(t, "a use while a writer holds the credential", f.lastUsed(t, agent.thumbprint), epoch.Add(time.Hour))
+
+	// Two replicas that read the credential before either records its use
+	// still record it once an hour: the second finds the first's.
+	f.keys.Refresh(ctx)
+	var read [2]*agentid.Client
+	for i := range read {
+		a, err := agentid.ParseAssertion(f.assertion(t, agent))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if read[i], err = f.issuance.Authenticate(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.issuance.Issue(ctx, read[0], f.moduleAPI); err != nil {
+		t.Fatal(err)
+	}
+	f.clk.Advance(30 * time.Second)
+	f.keys.Refresh(ctx)
+	if _, err := f.issuance.Issue(ctx, read[1], f.moduleAPI); err != nil {
+		t.Fatal(err)
+	}
+	equalTime(t, "a use that another replica recorded within the hour", f.lastUsed(t, agent.thumbprint), epoch.Add(3*time.Hour))
 	if f.logs.Len() > 0 {
 		t.Errorf("the issuance logged %s", f.logs)
 	}
@@ -945,6 +968,36 @@ func TestARevokedCredentialsLiveTokensAreRefused(t *testing.T) {
 	}
 	if _, err := f.verifier.Verify(other); err != nil {
 		t.Errorf("a token of another credential: %v", err)
+	}
+
+	// The replicas keep a revocation as long as a token of the longest
+	// lifetime lives: here, to the last second of a 15-minute token.
+	longest, err := agentid.NewTokens(agentid.TokensOptions{
+		DB: f.pool, Clock: f.clk, Writer: f.opts.Writer, Keys: f.keys.KeySet, Issuer: tokenIssuer, TrustDomain: trustDomain,
+		Lifetime: 15 * time.Minute, Logger: slog.New(slog.DiscardHandler),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := f.agentClient(t, f.agent, "ES256", "production")
+	tokens := map[string]string{}
+	for name, c := range map[string]client{"revoked": last, "kept": kept} {
+		token, err := f.request(longest, f.assertion(t, c), f.moduleAPI)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tokens[name] = token.AccessToken
+	}
+	if _, err := f.creds.Revoke(ctx, f.omar, f.agent, last.thumbprint); err != nil {
+		t.Fatal(err)
+	}
+	f.clk.Advance(15*time.Minute - time.Second)
+	f.keys.Refresh(ctx)
+	if _, err := f.verifier.Verify(tokens["revoked"]); !errors.Is(err, agentid.ErrTokenRefused) {
+		t.Errorf("a token of a credential revoked 15 minutes ago, in its last second: %v", err)
+	}
+	if _, err := f.verifier.Verify(tokens["kept"]); err != nil {
+		t.Errorf("a token of another credential, in its last second: %v", err)
 	}
 }
 

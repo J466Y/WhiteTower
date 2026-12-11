@@ -236,6 +236,7 @@ func TestTheVerifierRefusesWhatTheCoreDoesNotIssue(t *testing.T) {
 		"a subject in upper case":             sign(f.header(), changed(agent, "sub", "spiffe://example.com/agent/"+strings.ToUpper(testClient.String()))),
 		"a subject with more path":            sign(f.header(), changed(agent, "sub", "spiffe://example.com/agent/"+testClient.String()+"/x")),
 		"a subject that is the client ID":     sign(f.header(), changed(agent, "sub", testClient.String())),
+		"a subject without its trust domain":  sign(f.header(), changed(agent, "sub", "agent/"+testClient.String())),
 		"no subject":                          sign(f.header(), changed(agent, "sub", nil)),
 		"another client_id":                   sign(f.header(), changed(agent, "client_id", uuid.Nil.String())),
 		"no client_id":                        sign(f.header(), changed(agent, "client_id", nil)),
