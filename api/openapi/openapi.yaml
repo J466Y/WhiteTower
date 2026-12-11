@@ -44,6 +44,10 @@ tags:
     description: |
       The public keys that agents authenticate with at the core's token
       endpoint (AID-02, AID-05). White Tower never holds their private keys.
+  - name: modules
+    description: |
+      The modules that extend White Tower, their manifests and their
+      credentials (section 3 of the module contracts).
   - name: catalog
     description: |
       MCP servers, tools and models, their review and blocks, and each
@@ -1198,6 +1202,365 @@ paths:
       tags: [credentials]
       parameters:
         - $ref: "#/components/parameters/AgentId"
+        - $ref: "#/components/parameters/CredentialThumbprint"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RotateCredentialRequest"
+      responses:
+        "201":
+          description: The new credential.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Credential"
+        default:
+          $ref: "#/components/responses/Problem"
+  /modules:
+    get:
+      operationId: listModules
+      summary: List modules
+      description: |
+        Lists the registered modules, newest first, revoked ones included,
+        or only those of the status given. Whoever manages modules lists
+        them (`module.manage`): operators.
+      tags: [modules]
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Only the modules of this status.
+          schema:
+            $ref: "#/components/schemas/ModuleStatus"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: A page of the modules.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModuleList"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      operationId: registerModule
+      summary: Register a module with its first manifest
+      description: |
+        Registers a module from its manifest (MAN-1), sent as
+        `application/yaml`: YAML, or JSON, which is YAML too. A manifest
+        whose first character after whitespace is `{` is read as JSON, and
+        must be I-JSON; any other is read as YAML under the YAML 1.2 Core
+        schema, without anchors, aliases, tags or duplicate keys, and with
+        every unquoted scalar that YAML 1.1 would read as something other
+        than a string quoted. The manifest is at most 64 KiB, must match
+        the manifest schema, and may only emit event types of the catalog
+        that the capabilities it declares may emit (MAN-6). It is refused
+        with `bad_request` that names what is wrong and where, and never
+        repeats what the manifest holds. The body must arrive within 30
+        seconds.
+
+        The module takes the manifest's `metadata.name` as its slug, and
+        its `spec.identity` and `spec.agents`, which every later manifest
+        must declare alike (MAN-3). A name registered already is refused
+        (`conflict`), and so is a registration while 100 modules wait for
+        approval. The module and its manifest wait for a person to approve
+        the manifest, which approves the module.
+
+        Only a person who manages modules registers one (`module.manage`),
+        never a service account.
+      tags: [modules]
+      requestBody:
+        required: true
+        content:
+          application/yaml:
+            schema:
+              $ref: "#/components/schemas/ModuleManifestText"
+      responses:
+        "201":
+          description: The pending module and its manifest.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModuleRegistration"
+        default:
+          $ref: "#/components/responses/Problem"
+  /modules/{id}:
+    get:
+      operationId: getModule
+      summary: Get a module
+      description: Returns the module. Whoever manages modules reads it (`module.manage`).
+      tags: [modules]
+      parameters:
+        - $ref: "#/components/parameters/ModuleId"
+      responses:
+        "200":
+          description: The module.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Module"
+        default:
+          $ref: "#/components/responses/Problem"
+  /modules/{id}/revoke:
+    post:
+      operationId: revokeModule
+      summary: Revoke a module
+      description: |
+        Revokes the module at once and for good (MAN-4). In the same
+        change, its approved manifests are retired, its pending manifests
+        declined and its credentials revoked, so that the token endpoint
+        issues its instances no more tokens. A revoked module takes no new
+        manifest and no new credential. A module revoked already is refused
+        (`conflict`). Only a person who manages modules revokes one
+        (`module.manage`), never a service account.
+      tags: [modules]
+      parameters:
+        - $ref: "#/components/parameters/ModuleId"
+      responses:
+        "200":
+          description: The revoked module.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Module"
+        default:
+          $ref: "#/components/responses/Problem"
+  /modules/{id}/manifests:
+    get:
+      operationId: listModuleManifests
+      summary: List a module's manifests
+      description: |
+        Lists the module's manifests, the latest upload first, whatever
+        their status, without their text. Whoever manages modules lists
+        them (`module.manage`).
+      tags: [modules]
+      parameters:
+        - $ref: "#/components/parameters/ModuleId"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: A page of the module's manifests.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModuleManifestList"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      operationId: uploadModuleManifest
+      summary: Upload a new manifest of a module
+      description: |
+        Uploads a new manifest of the module, as `registerModule` reads it
+        and under the same rules, which waits for a person to approve it on
+        its own (MAN-3). It must declare the module's name, identity and
+        agents. A manifest that the module was given already, whatever its
+        status, is refused (`conflict`): a declined or retired manifest
+        never returns, and a change takes a new manifest. A module has at
+        most 5 manifests pending and 20 pending or approved at once; a
+        revoked module takes none. Only a person who manages modules
+        uploads one (`module.manage`), never a service account.
+      tags: [modules]
+      parameters:
+        - $ref: "#/components/parameters/ModuleId"
+      requestBody:
+        required: true
+        content:
+          application/yaml:
+            schema:
+              $ref: "#/components/schemas/ModuleManifestText"
+      responses:
+        "201":
+          description: The pending manifest.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModuleManifest"
+        default:
+          $ref: "#/components/responses/Problem"
+  /modules/{id}/manifests/{manifestId}:
+    get:
+      operationId: getModuleManifest
+      summary: Get a module's manifest
+      description: |
+        Returns the manifest, with its canonical JSON, whose SHA-256 is the
+        manifest's `sha256`. Whoever manages modules reads it
+        (`module.manage`).
+      tags: [modules]
+      parameters:
+        - $ref: "#/components/parameters/ModuleId"
+        - $ref: "#/components/parameters/ManifestId"
+      responses:
+        "200":
+          description: The manifest.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModuleManifest"
+        default:
+          $ref: "#/components/responses/Problem"
+  /modules/{id}/manifests/{manifestId}/approve:
+    post:
+      operationId: approveModuleManifest
+      summary: Approve a module's manifest
+      description: |
+        Approves a pending manifest of the module (MAN-3). The approval of
+        a module's first manifest approves the module, which may then take
+        credentials. A manifest that is not pending, or a module that is
+        revoked, is refused (`conflict`). Only a person who manages modules
+        approves one (`module.manage`), never a service account. In the MVP
+        the person who uploaded the manifest may approve it; from Phase 2
+        another person must (R-19).
+      tags: [modules]
+      parameters:
+        - $ref: "#/components/parameters/ModuleId"
+        - $ref: "#/components/parameters/ManifestId"
+      responses:
+        "200":
+          description: The approved manifest.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModuleManifest"
+        default:
+          $ref: "#/components/responses/Problem"
+  /modules/{id}/manifests/{manifestId}/decline:
+    post:
+      operationId: declineModuleManifest
+      summary: Decline a module's manifest
+      description: |
+        Declines a pending manifest of the module, for good: the same
+        manifest is never uploaded again. A manifest that is not pending is
+        refused (`conflict`). Only a person who manages modules declines
+        one (`module.manage`), never a service account.
+      tags: [modules]
+      parameters:
+        - $ref: "#/components/parameters/ModuleId"
+        - $ref: "#/components/parameters/ManifestId"
+      responses:
+        "200":
+          description: The declined manifest.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModuleManifest"
+        default:
+          $ref: "#/components/responses/Problem"
+  /modules/{id}/manifests/{manifestId}/retire:
+    post:
+      operationId: retireModuleManifest
+      summary: Retire a module's manifest
+      description: |
+        Retires an approved manifest of the module, for good (MAN-3): a new
+        manifest never retires an old one by itself. A manifest that is not
+        approved is refused (`conflict`). Only a person who manages modules
+        retires one (`module.manage`), never a service account.
+      tags: [modules]
+      parameters:
+        - $ref: "#/components/parameters/ModuleId"
+        - $ref: "#/components/parameters/ManifestId"
+      responses:
+        "200":
+          description: The retired manifest.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModuleManifest"
+        default:
+          $ref: "#/components/responses/Problem"
+  /modules/{id}/credentials:
+    get:
+      operationId: listModuleCredentials
+      summary: List a module's credentials
+      description: |
+        Lists the module's credentials, the public keys its instances
+        authenticate with at the token endpoint (AID-02), newest first,
+        revoked ones included. Whoever manages modules lists them
+        (`module.manage`); a service account lists none.
+      tags: [modules]
+      parameters:
+        - $ref: "#/components/parameters/ModuleId"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: A page of the module's credentials.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CredentialList"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      operationId: registerModuleCredential
+      summary: Register a credential of a module
+      description: |
+        Registers a public key as a credential of the module, as
+        `registerAgentCredential` registers one of an agent, and under the
+        same rules of keys, environments and expiry, with at most 10 active
+        at once (AID-02, AID-04). The module's ID is the client ID. Only an
+        approved module whose instances authenticate as the module
+        (`spec.identity` `module`) takes one; an enforcement point that runs
+        inside an agent authenticates as that agent (`conflict`). Only a
+        person who manages modules registers one (`module.manage`), never a
+        service account.
+      tags: [modules]
+      parameters:
+        - $ref: "#/components/parameters/ModuleId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterCredentialRequest"
+      responses:
+        "201":
+          description: The credential.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Credential"
+        default:
+          $ref: "#/components/responses/Problem"
+  /modules/{id}/credentials/{thumbprint}/revoke:
+    post:
+      operationId: revokeModuleCredential
+      summary: Revoke a credential of a module
+      description: |
+        Revokes the credential at once and for good (AID-05). Whoever
+        manages modules revokes one, and so does a service account with the
+        operator role, since a revocation only restricts. A credential
+        revoked already is refused (`conflict`). Revoking the module
+        revokes every credential it has.
+      tags: [modules]
+      parameters:
+        - $ref: "#/components/parameters/ModuleId"
+        - $ref: "#/components/parameters/CredentialThumbprint"
+      responses:
+        "200":
+          description: The revoked credential.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Credential"
+        default:
+          $ref: "#/components/responses/Problem"
+  /modules/{id}/credentials/{thumbprint}/rotate:
+    post:
+      operationId: rotateModuleCredential
+      summary: Rotate a credential of a module
+      description: |
+        Registers a new public key in place of the credential, and revokes
+        the credential, in one change that the audit log links, as
+        `rotateAgentCredential` does for an agent (AID-05). Only an approved
+        module rotates one. Only a person who manages modules rotates one
+        (`module.manage`), never a service account.
+      tags: [modules]
+      parameters:
+        - $ref: "#/components/parameters/ModuleId"
         - $ref: "#/components/parameters/CredentialThumbprint"
       requestBody:
         required: true
@@ -2552,6 +2915,22 @@ components:
       schema:
         type: string
         pattern: "^[A-Za-z0-9_-]{43}$"
+    ModuleId:
+      name: id
+      in: path
+      required: true
+      description: The module's ID.
+      schema:
+        type: string
+        format: uuid
+    ManifestId:
+      name: manifestId
+      in: path
+      required: true
+      description: The manifest's ID.
+      schema:
+        type: string
+        format: uuid
     Cursor:
       name: cursor
       in: query
@@ -3851,9 +4230,9 @@ components:
       type: object
       additionalProperties: false
       description: |
-        A public key that the agent authenticates with at the token
-        endpoint, named by its RFC 7638 JWK thumbprint, the `kid` of the
-        assertions it signs. An expired credential stays active until it is
+        A public key that an agent, or a module's instances, authenticate
+        with at the token endpoint, named by its RFC 7638 JWK thumbprint,
+        the `kid` of the assertions it signs. An expired credential stays active until it is
         revoked, but obtains no token.
       required: [thumbprint, algorithm, environment, status, publicJwk, createdAt, createdBy]
       properties:
@@ -3889,8 +4268,17 @@ components:
           $ref: "#/components/schemas/Actor"
         revocationReason:
           type: string
-          description: Why it was revoked, by whoever revokedBy names; a retirement is the agent's (T14).
-          enum: [revoked, rotated, agent_retired]
+          description: |
+            Why it was revoked, by whoever revokedBy names: `revoked` (a
+            revocation), `rotated` (a rotation replaced it), `agent_retired`
+            (the agent's retirement, T14) or `module_revoked` (its module's
+            revocation, MAN-4). Later plans may add reasons, and a client
+            shows a reason it does not know as it is.
+          x-extensible-enum:
+            - revoked
+            - rotated
+            - agent_retired
+            - module_revoked
         lastUsedAt:
           type: string
           format: date-time
@@ -3907,6 +4295,166 @@ components:
         nextCursor:
           type: string
           nullable: true
+    ModuleStatus:
+      type: string
+      description: |
+        A module waits for the approval of its first manifest (`pending`),
+        is approved with it (`approved`), and its revocation is final
+        (`revoked`).
+      enum: [pending, approved, revoked]
+    Module:
+      type: object
+      additionalProperties: false
+      description: |
+        A module (MAN-3): its slug, which is the `metadata.name` of its
+        manifests, how its instances authenticate and which agents they
+        serve, which every manifest declares alike. What else a manifest
+        declares is in its manifests.
+      required: [id, slug, identity, agents, status, registeredAt, registeredBy]
+      properties:
+        id:
+          type: string
+          format: uuid
+        slug:
+          type: string
+          pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+        identity:
+          type: string
+          description: |
+            How its instances authenticate: as the agent they run inside
+            (`agent`), which only an enforcement point does, or with the
+            module's own credentials (`module`).
+          enum: [agent, module]
+        agents:
+          type: string
+          description: |
+            Which agents its instances serve: the agent they run inside
+            (`self`), the agents an operator binds to the module (`bound`),
+            or every agent (`all`).
+          enum: [self, bound, all]
+        status:
+          $ref: "#/components/schemas/ModuleStatus"
+        registeredAt:
+          type: string
+          format: date-time
+        registeredBy:
+          $ref: "#/components/schemas/Actor"
+        approvedAt:
+          type: string
+          format: date-time
+        approvedBy:
+          $ref: "#/components/schemas/Actor"
+        revokedAt:
+          type: string
+          format: date-time
+        revokedBy:
+          $ref: "#/components/schemas/Actor"
+    ModuleList:
+      type: object
+      additionalProperties: false
+      required: [modules]
+      properties:
+        modules:
+          type: array
+          items:
+            $ref: "#/components/schemas/Module"
+        nextCursor:
+          type: string
+          nullable: true
+    ModuleManifestText:
+      type: string
+      description: |
+        A module manifest (`api/manifest/module-manifest.schema.json`), in
+        YAML or in JSON, of at most 64 KiB.
+      maxLength: 65536
+    ModuleManifest:
+      type: object
+      additionalProperties: false
+      description: |
+        A manifest of a module, named by the SHA-256 of its RFC 8785
+        canonical JSON, with what the core reads of it. It waits for a
+        decision (`pending`), is approved or declined once, and an approved
+        manifest is retired once. A module may have several approved
+        manifests at once, one per version its instances run.
+      required: [id, moduleId, sha256, version, vendor, capabilities, contractVersions, emits, status, uploadedAt, uploadedBy]
+      properties:
+        id:
+          type: string
+          format: uuid
+        moduleId:
+          type: string
+          format: uuid
+        sha256:
+          type: string
+          description: The SHA-256 of the manifest's canonical JSON, in lowercase hexadecimal.
+          pattern: "^[0-9a-f]{64}$"
+        version:
+          type: string
+          description: The module's version that the manifest declares (`metadata.version`).
+        displayName:
+          type: string
+        vendor:
+          type: string
+        capabilities:
+          type: array
+          items:
+            type: string
+            enum: [enforcement-point, policy-engine, runtime-control, event-source]
+        contractVersions:
+          type: array
+          items:
+            type: string
+        emits:
+          type: array
+          description: The event types that the module's instances may publish.
+          items:
+            type: string
+        status:
+          type: string
+          enum: [pending, approved, declined, retired]
+        uploadedAt:
+          type: string
+          format: date-time
+        uploadedBy:
+          $ref: "#/components/schemas/Actor"
+        decidedAt:
+          type: string
+          format: date-time
+          description: When it was approved or declined.
+        decidedBy:
+          $ref: "#/components/schemas/Actor"
+        retiredAt:
+          type: string
+          format: date-time
+        retiredBy:
+          $ref: "#/components/schemas/Actor"
+        canonical:
+          type: string
+          description: |
+            The manifest's canonical JSON, whose SHA-256 is `sha256`. Only
+            `getModuleManifest` answers it.
+    ModuleManifestList:
+      type: object
+      additionalProperties: false
+      required: [manifests]
+      properties:
+        manifests:
+          type: array
+          items:
+            $ref: "#/components/schemas/ModuleManifest"
+        nextCursor:
+          type: string
+          nullable: true
+    ModuleRegistration:
+      type: object
+      additionalProperties: false
+      description: A module that a registration created, and its first manifest.
+      required: [module, manifest]
+      properties:
+        module:
+          $ref: "#/components/schemas/Module"
+        manifest:
+          $ref: "#/components/schemas/ModuleManifest"
     RegisterCredentialRequest:
       type: object
       additionalProperties: false

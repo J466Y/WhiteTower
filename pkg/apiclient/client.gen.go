@@ -384,27 +384,6 @@ func (e CredentialAlgorithm) Valid() bool {
 	}
 }
 
-// Defines values for CredentialRevocationReason.
-const (
-	CredentialRevocationReasonAgentRetired CredentialRevocationReason = "agent_retired"
-	CredentialRevocationReasonRevoked      CredentialRevocationReason = "revoked"
-	CredentialRevocationReasonRotated      CredentialRevocationReason = "rotated"
-)
-
-// Valid indicates whether the value is a known member of the CredentialRevocationReason enum.
-func (e CredentialRevocationReason) Valid() bool {
-	switch e {
-	case CredentialRevocationReasonAgentRetired:
-		return true
-	case CredentialRevocationReasonRevoked:
-		return true
-	case CredentialRevocationReasonRotated:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for CredentialStatus.
 const (
 	CredentialStatusActive  CredentialStatus = "active"
@@ -618,6 +597,114 @@ func (e LifecycleState) Valid() bool {
 	case LifecycleStateSuspended:
 		return true
 	case LifecycleStateValidated:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModuleAgents.
+const (
+	All   ModuleAgents = "all"
+	Bound ModuleAgents = "bound"
+	Self  ModuleAgents = "self"
+)
+
+// Valid indicates whether the value is a known member of the ModuleAgents enum.
+func (e ModuleAgents) Valid() bool {
+	switch e {
+	case All:
+		return true
+	case Bound:
+		return true
+	case Self:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModuleIdentity.
+const (
+	ModuleIdentityAgent  ModuleIdentity = "agent"
+	ModuleIdentityModule ModuleIdentity = "module"
+)
+
+// Valid indicates whether the value is a known member of the ModuleIdentity enum.
+func (e ModuleIdentity) Valid() bool {
+	switch e {
+	case ModuleIdentityAgent:
+		return true
+	case ModuleIdentityModule:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModuleManifestCapabilities.
+const (
+	EnforcementPoint ModuleManifestCapabilities = "enforcement-point"
+	EventSource      ModuleManifestCapabilities = "event-source"
+	PolicyEngine     ModuleManifestCapabilities = "policy-engine"
+	RuntimeControl   ModuleManifestCapabilities = "runtime-control"
+)
+
+// Valid indicates whether the value is a known member of the ModuleManifestCapabilities enum.
+func (e ModuleManifestCapabilities) Valid() bool {
+	switch e {
+	case EnforcementPoint:
+		return true
+	case EventSource:
+		return true
+	case PolicyEngine:
+		return true
+	case RuntimeControl:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModuleManifestStatus.
+const (
+	ModuleManifestStatusApproved ModuleManifestStatus = "approved"
+	ModuleManifestStatusDeclined ModuleManifestStatus = "declined"
+	ModuleManifestStatusPending  ModuleManifestStatus = "pending"
+	ModuleManifestStatusRetired  ModuleManifestStatus = "retired"
+)
+
+// Valid indicates whether the value is a known member of the ModuleManifestStatus enum.
+func (e ModuleManifestStatus) Valid() bool {
+	switch e {
+	case ModuleManifestStatusApproved:
+		return true
+	case ModuleManifestStatusDeclined:
+		return true
+	case ModuleManifestStatusPending:
+		return true
+	case ModuleManifestStatusRetired:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModuleStatus.
+const (
+	ModuleStatusApproved ModuleStatus = "approved"
+	ModuleStatusPending  ModuleStatus = "pending"
+	ModuleStatusRevoked  ModuleStatus = "revoked"
+)
+
+// Valid indicates whether the value is a known member of the ModuleStatus enum.
+func (e ModuleStatus) Valid() bool {
+	switch e {
+	case ModuleStatusApproved:
+		return true
+	case ModuleStatusPending:
+		return true
+	case ModuleStatusRevoked:
 		return true
 	default:
 		return false
@@ -1833,9 +1920,9 @@ type CreatedToken struct {
 	TokenPrefix string `json:"tokenPrefix"`
 }
 
-// Credential A public key that the agent authenticates with at the token
-// endpoint, named by its RFC 7638 JWK thumbprint, the `kid` of the
-// assertions it signs. An expired credential stays active until it is
+// Credential A public key that an agent, or a module's instances, authenticate
+// with at the token endpoint, named by its RFC 7638 JWK thumbprint,
+// the `kid` of the assertions it signs. An expired credential stays active until it is
 // revoked, but obtains no token.
 type Credential struct {
 	// Algorithm The algorithm of the assertions the key signs.
@@ -1857,9 +1944,13 @@ type Credential struct {
 	// PublicJwk The public key, as a JWK with the members that its thumbprint hashes.
 	PublicJwk map[string]string `json:"publicJwk"`
 
-	// RevocationReason Why it was revoked, by whoever revokedBy names; a retirement is the agent's (T14).
-	RevocationReason *CredentialRevocationReason `json:"revocationReason,omitempty"`
-	RevokedAt        *time.Time                  `json:"revokedAt,omitempty"`
+	// RevocationReason Why it was revoked, by whoever revokedBy names: `revoked` (a
+	// revocation), `rotated` (a rotation replaced it), `agent_retired`
+	// (the agent's retirement, T14) or `module_revoked` (its module's
+	// revocation, MAN-4). Later plans may add reasons, and a client
+	// shows a reason it does not know as it is.
+	RevocationReason *string    `json:"revocationReason,omitempty"`
+	RevokedAt        *time.Time `json:"revokedAt,omitempty"`
 
 	// RevokedBy Who made a change, by pseudonymous principal ID. The system is White Tower itself.
 	RevokedBy  *Actor           `json:"revokedBy,omitempty"`
@@ -1869,9 +1960,6 @@ type Credential struct {
 
 // CredentialAlgorithm The algorithm of the assertions the key signs.
 type CredentialAlgorithm string
-
-// CredentialRevocationReason Why it was revoked, by whoever revokedBy names; a retirement is the agent's (T14).
-type CredentialRevocationReason string
 
 // CredentialStatus defines model for Credential.Status.
 type CredentialStatus string
@@ -2242,6 +2330,135 @@ type LifecycleAction string
 
 // LifecycleState Where the agent is in its lifecycle (docs/architecture/lifecycle.md, section 1).
 type LifecycleState string
+
+// Module A module (MAN-3): its slug, which is the `metadata.name` of its
+// manifests, how its instances authenticate and which agents they
+// serve, which every manifest declares alike. What else a manifest
+// declares is in its manifests.
+type Module struct {
+	// Agents Which agents its instances serve: the agent they run inside
+	// (`self`), the agents an operator binds to the module (`bound`),
+	// or every agent (`all`).
+	Agents     ModuleAgents `json:"agents"`
+	ApprovedAt *time.Time   `json:"approvedAt,omitempty"`
+
+	// ApprovedBy Who made a change, by pseudonymous principal ID. The system is White Tower itself.
+	ApprovedBy *Actor             `json:"approvedBy,omitempty"`
+	Id         openapi_types.UUID `json:"id"`
+
+	// Identity How its instances authenticate: as the agent they run inside
+	// (`agent`), which only an enforcement point does, or with the
+	// module's own credentials (`module`).
+	Identity     ModuleIdentity `json:"identity"`
+	RegisteredAt time.Time      `json:"registeredAt"`
+
+	// RegisteredBy Who made a change, by pseudonymous principal ID. The system is White Tower itself.
+	RegisteredBy Actor      `json:"registeredBy"`
+	RevokedAt    *time.Time `json:"revokedAt,omitempty"`
+
+	// RevokedBy Who made a change, by pseudonymous principal ID. The system is White Tower itself.
+	RevokedBy *Actor `json:"revokedBy,omitempty"`
+	Slug      string `json:"slug"`
+
+	// Status A module waits for the approval of its first manifest (`pending`),
+	// is approved with it (`approved`), and its revocation is final
+	// (`revoked`).
+	Status ModuleStatus `json:"status"`
+}
+
+// ModuleAgents Which agents its instances serve: the agent they run inside
+// (`self`), the agents an operator binds to the module (`bound`),
+// or every agent (`all`).
+type ModuleAgents string
+
+// ModuleIdentity How its instances authenticate: as the agent they run inside
+// (`agent`), which only an enforcement point does, or with the
+// module's own credentials (`module`).
+type ModuleIdentity string
+
+// ModuleList defines model for ModuleList.
+type ModuleList struct {
+	Modules    []Module `json:"modules"`
+	NextCursor *string  `json:"nextCursor,omitempty"`
+}
+
+// ModuleManifest A manifest of a module, named by the SHA-256 of its RFC 8785
+// canonical JSON, with what the core reads of it. It waits for a
+// decision (`pending`), is approved or declined once, and an approved
+// manifest is retired once. A module may have several approved
+// manifests at once, one per version its instances run.
+type ModuleManifest struct {
+	// Canonical The manifest's canonical JSON, whose SHA-256 is `sha256`. Only
+	// `getModuleManifest` answers it.
+	Canonical        *string                      `json:"canonical,omitempty"`
+	Capabilities     []ModuleManifestCapabilities `json:"capabilities"`
+	ContractVersions []string                     `json:"contractVersions"`
+
+	// DecidedAt When it was approved or declined.
+	DecidedAt *time.Time `json:"decidedAt,omitempty"`
+
+	// DecidedBy Who made a change, by pseudonymous principal ID. The system is White Tower itself.
+	DecidedBy   *Actor  `json:"decidedBy,omitempty"`
+	DisplayName *string `json:"displayName,omitempty"`
+
+	// Emits The event types that the module's instances may publish.
+	Emits     []string           `json:"emits"`
+	Id        openapi_types.UUID `json:"id"`
+	ModuleId  openapi_types.UUID `json:"moduleId"`
+	RetiredAt *time.Time         `json:"retiredAt,omitempty"`
+
+	// RetiredBy Who made a change, by pseudonymous principal ID. The system is White Tower itself.
+	RetiredBy *Actor `json:"retiredBy,omitempty"`
+
+	// Sha256 The SHA-256 of the manifest's canonical JSON, in lowercase hexadecimal.
+	Sha256     string               `json:"sha256"`
+	Status     ModuleManifestStatus `json:"status"`
+	UploadedAt time.Time            `json:"uploadedAt"`
+
+	// UploadedBy Who made a change, by pseudonymous principal ID. The system is White Tower itself.
+	UploadedBy Actor  `json:"uploadedBy"`
+	Vendor     string `json:"vendor"`
+
+	// Version The module's version that the manifest declares (`metadata.version`).
+	Version string `json:"version"`
+}
+
+// ModuleManifestCapabilities defines model for ModuleManifest.Capabilities.
+type ModuleManifestCapabilities string
+
+// ModuleManifestStatus defines model for ModuleManifest.Status.
+type ModuleManifestStatus string
+
+// ModuleManifestList defines model for ModuleManifestList.
+type ModuleManifestList struct {
+	Manifests  []ModuleManifest `json:"manifests"`
+	NextCursor *string          `json:"nextCursor,omitempty"`
+}
+
+// ModuleManifestText A module manifest (`api/manifest/module-manifest.schema.json`), in
+// YAML or in JSON, of at most 64 KiB.
+type ModuleManifestText = string
+
+// ModuleRegistration A module that a registration created, and its first manifest.
+type ModuleRegistration struct {
+	// Manifest A manifest of a module, named by the SHA-256 of its RFC 8785
+	// canonical JSON, with what the core reads of it. It waits for a
+	// decision (`pending`), is approved or declined once, and an approved
+	// manifest is retired once. A module may have several approved
+	// manifests at once, one per version its instances run.
+	Manifest ModuleManifest `json:"manifest"`
+
+	// Module A module (MAN-3): its slug, which is the `metadata.name` of its
+	// manifests, how its instances authenticate and which agents they
+	// serve, which every manifest declares alike. What else a manifest
+	// declares is in its manifests.
+	Module Module `json:"module"`
+}
+
+// ModuleStatus A module waits for the approval of its first manifest (`pending`),
+// is approved with it (`approved`), and its revocation is final
+// (`revoked`).
+type ModuleStatus string
 
 // OwnerAssignment A principal's assignment as an agent's primary owner or delegate; an ended one records who ended it, and why.
 type OwnerAssignment struct {
@@ -2953,6 +3170,12 @@ type InboxItemId = openapi_types.UUID
 // Limit defines model for Limit.
 type Limit = int
 
+// ManifestId defines model for ManifestId.
+type ManifestId = openapi_types.UUID
+
+// ModuleId defines model for ModuleId.
+type ModuleId = openapi_types.UUID
+
 // ReviewId defines model for ReviewId.
 type ReviewId = openapi_types.UUID
 
@@ -3345,6 +3568,36 @@ type ListInboxItemsParams struct {
 	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// ListModulesParams defines parameters for ListModules.
+type ListModulesParams struct {
+	// Status Only the modules of this status.
+	Status *ModuleStatus `form:"status,omitempty" json:"status,omitempty"`
+
+	// Cursor Where the page starts, as the previous page returned it in `nextCursor`.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Limit The page size.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ListModuleCredentialsParams defines parameters for ListModuleCredentials.
+type ListModuleCredentialsParams struct {
+	// Cursor Where the page starts, as the previous page returned it in `nextCursor`.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Limit The page size.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ListModuleManifestsParams defines parameters for ListModuleManifests.
+type ListModuleManifestsParams struct {
+	// Cursor Where the page starts, as the previous page returned it in `nextCursor`.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Limit The page size.
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
 // ListReviewsParams defines parameters for ListReviews.
 type ListReviewsParams struct {
 	// Status Reviews in any of these statuses.
@@ -3500,6 +3753,12 @@ type CompileUsageRulesJSONRequestBody = CompileUsageRulesRequest
 
 // RevokeAllSessionsAndTokensJSONRequestBody defines body for RevokeAllSessionsAndTokens for application/json ContentType.
 type RevokeAllSessionsAndTokensJSONRequestBody = EmergencyRevocationRequest
+
+// RegisterModuleCredentialJSONRequestBody defines body for RegisterModuleCredential for application/json ContentType.
+type RegisterModuleCredentialJSONRequestBody = RegisterCredentialRequest
+
+// RotateModuleCredentialJSONRequestBody defines body for RotateModuleCredential for application/json ContentType.
+type RotateModuleCredentialJSONRequestBody = RotateCredentialRequest
 
 // CompleteReviewJSONRequestBody defines body for CompleteReview for application/json ContentType.
 type CompleteReviewJSONRequestBody = ReviewAttestation
@@ -4984,6 +5243,214 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /me (the `GetMe` operationId).
 	GetMe(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListModules List modules
+	//
+	// Lists the registered modules, newest first, revoked ones included,
+	// or only those of the status given. Whoever manages modules lists
+	// them (`module.manage`): operators.
+	//
+	// Corresponds with GET /modules (the `ListModules` operationId).
+	ListModules(ctx context.Context, params *ListModulesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RegisterModuleWithBody Register a module with its first manifest
+	//
+	// Registers a module from its manifest (MAN-1), sent as
+	// `application/yaml`: YAML, or JSON, which is YAML too. A manifest
+	// whose first character after whitespace is `{` is read as JSON, and
+	// must be I-JSON; any other is read as YAML under the YAML 1.2 Core
+	// schema, without anchors, aliases, tags or duplicate keys, and with
+	// every unquoted scalar that YAML 1.1 would read as something other
+	// than a string quoted. The manifest is at most 64 KiB, must match
+	// the manifest schema, and may only emit event types of the catalog
+	// that the capabilities it declares may emit (MAN-6). It is refused
+	// with `bad_request` that names what is wrong and where, and never
+	// repeats what the manifest holds. The body must arrive within 30
+	// seconds.
+	//
+	// The module takes the manifest's `metadata.name` as its slug, and
+	// its `spec.identity` and `spec.agents`, which every later manifest
+	// must declare alike (MAN-3). A name registered already is refused
+	// (`conflict`), and so is a registration while 100 modules wait for
+	// approval. The module and its manifest wait for a person to approve
+	// the manifest, which approves the module.
+	//
+	// Only a person who manages modules registers one (`module.manage`),
+	// never a service account.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /modules (the `RegisterModule` operationId).
+	RegisterModuleWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetModule Get a module
+	//
+	// Returns the module. Whoever manages modules reads it (`module.manage`).
+	//
+	// Corresponds with GET /modules/{id} (the `GetModule` operationId).
+	GetModule(ctx context.Context, id ModuleId, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListModuleCredentials List a module's credentials
+	//
+	// Lists the module's credentials, the public keys its instances
+	// authenticate with at the token endpoint (AID-02), newest first,
+	// revoked ones included. Whoever manages modules lists them
+	// (`module.manage`); a service account lists none.
+	//
+	// Corresponds with GET /modules/{id}/credentials (the `ListModuleCredentials` operationId).
+	ListModuleCredentials(ctx context.Context, id ModuleId, params *ListModuleCredentialsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RegisterModuleCredentialWithBody Register a credential of a module
+	//
+	// Registers a public key as a credential of the module, as
+	// `registerAgentCredential` registers one of an agent, and under the
+	// same rules of keys, environments and expiry, with at most 10 active
+	// at once (AID-02, AID-04). The module's ID is the client ID. Only an
+	// approved module whose instances authenticate as the module
+	// (`spec.identity` `module`) takes one; an enforcement point that runs
+	// inside an agent authenticates as that agent (`conflict`). Only a
+	// person who manages modules registers one (`module.manage`), never a
+	// service account.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /modules/{id}/credentials (the `RegisterModuleCredential` operationId).
+	RegisterModuleCredentialWithBody(ctx context.Context, id ModuleId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RegisterModuleCredential Register a credential of a module
+	//
+	// Registers a public key as a credential of the module, as
+	// `registerAgentCredential` registers one of an agent, and under the
+	// same rules of keys, environments and expiry, with at most 10 active
+	// at once (AID-02, AID-04). The module's ID is the client ID. Only an
+	// approved module whose instances authenticate as the module
+	// (`spec.identity` `module`) takes one; an enforcement point that runs
+	// inside an agent authenticates as that agent (`conflict`). Only a
+	// person who manages modules registers one (`module.manage`), never a
+	// service account.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /modules/{id}/credentials (the `RegisterModuleCredential` operationId).
+	RegisterModuleCredential(ctx context.Context, id ModuleId, body RegisterModuleCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RevokeModuleCredential Revoke a credential of a module
+	//
+	// Revokes the credential at once and for good (AID-05). Whoever
+	// manages modules revokes one, and so does a service account with the
+	// operator role, since a revocation only restricts. A credential
+	// revoked already is refused (`conflict`). Revoking the module
+	// revokes every credential it has.
+	//
+	// Corresponds with POST /modules/{id}/credentials/{thumbprint}/revoke (the `RevokeModuleCredential` operationId).
+	RevokeModuleCredential(ctx context.Context, id ModuleId, thumbprint CredentialThumbprint, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RotateModuleCredentialWithBody Rotate a credential of a module
+	//
+	// Registers a new public key in place of the credential, and revokes
+	// the credential, in one change that the audit log links, as
+	// `rotateAgentCredential` does for an agent (AID-05). Only an approved
+	// module rotates one. Only a person who manages modules rotates one
+	// (`module.manage`), never a service account.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /modules/{id}/credentials/{thumbprint}/rotate (the `RotateModuleCredential` operationId).
+	RotateModuleCredentialWithBody(ctx context.Context, id ModuleId, thumbprint CredentialThumbprint, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RotateModuleCredential Rotate a credential of a module
+	//
+	// Registers a new public key in place of the credential, and revokes
+	// the credential, in one change that the audit log links, as
+	// `rotateAgentCredential` does for an agent (AID-05). Only an approved
+	// module rotates one. Only a person who manages modules rotates one
+	// (`module.manage`), never a service account.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /modules/{id}/credentials/{thumbprint}/rotate (the `RotateModuleCredential` operationId).
+	RotateModuleCredential(ctx context.Context, id ModuleId, thumbprint CredentialThumbprint, body RotateModuleCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListModuleManifests List a module's manifests
+	//
+	// Lists the module's manifests, the latest upload first, whatever
+	// their status, without their text. Whoever manages modules lists
+	// them (`module.manage`).
+	//
+	// Corresponds with GET /modules/{id}/manifests (the `ListModuleManifests` operationId).
+	ListModuleManifests(ctx context.Context, id ModuleId, params *ListModuleManifestsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// UploadModuleManifestWithBody Upload a new manifest of a module
+	//
+	// Uploads a new manifest of the module, as `registerModule` reads it
+	// and under the same rules, which waits for a person to approve it on
+	// its own (MAN-3). It must declare the module's name, identity and
+	// agents. A manifest that the module was given already, whatever its
+	// status, is refused (`conflict`): a declined or retired manifest
+	// never returns, and a change takes a new manifest. A module has at
+	// most 5 manifests pending and 20 pending or approved at once; a
+	// revoked module takes none. Only a person who manages modules
+	// uploads one (`module.manage`), never a service account.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /modules/{id}/manifests (the `UploadModuleManifest` operationId).
+	UploadModuleManifestWithBody(ctx context.Context, id ModuleId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetModuleManifest Get a module's manifest
+	//
+	// Returns the manifest, with its canonical JSON, whose SHA-256 is the
+	// manifest's `sha256`. Whoever manages modules reads it
+	// (`module.manage`).
+	//
+	// Corresponds with GET /modules/{id}/manifests/{manifestId} (the `GetModuleManifest` operationId).
+	GetModuleManifest(ctx context.Context, id ModuleId, manifestId ManifestId, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ApproveModuleManifest Approve a module's manifest
+	//
+	// Approves a pending manifest of the module (MAN-3). The approval of
+	// a module's first manifest approves the module, which may then take
+	// credentials. A manifest that is not pending, or a module that is
+	// revoked, is refused (`conflict`). Only a person who manages modules
+	// approves one (`module.manage`), never a service account. In the MVP
+	// the person who uploaded the manifest may approve it; from Phase 2
+	// another person must (R-19).
+	//
+	// Corresponds with POST /modules/{id}/manifests/{manifestId}/approve (the `ApproveModuleManifest` operationId).
+	ApproveModuleManifest(ctx context.Context, id ModuleId, manifestId ManifestId, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeclineModuleManifest Decline a module's manifest
+	//
+	// Declines a pending manifest of the module, for good: the same
+	// manifest is never uploaded again. A manifest that is not pending is
+	// refused (`conflict`). Only a person who manages modules declines
+	// one (`module.manage`), never a service account.
+	//
+	// Corresponds with POST /modules/{id}/manifests/{manifestId}/decline (the `DeclineModuleManifest` operationId).
+	DeclineModuleManifest(ctx context.Context, id ModuleId, manifestId ManifestId, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RetireModuleManifest Retire a module's manifest
+	//
+	// Retires an approved manifest of the module, for good (MAN-3): a new
+	// manifest never retires an old one by itself. A manifest that is not
+	// approved is refused (`conflict`). Only a person who manages modules
+	// retires one (`module.manage`), never a service account.
+	//
+	// Corresponds with POST /modules/{id}/manifests/{manifestId}/retire (the `RetireModuleManifest` operationId).
+	RetireModuleManifest(ctx context.Context, id ModuleId, manifestId ManifestId, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RevokeModule Revoke a module
+	//
+	// Revokes the module at once and for good (MAN-4). In the same
+	// change, its approved manifests are retired, its pending manifests
+	// declined and its credentials revoked, so that the token endpoint
+	// issues its instances no more tokens. A revoked module takes no new
+	// manifest and no new credential. A module revoked already is refused
+	// (`conflict`). Only a person who manages modules revokes one
+	// (`module.manage`), never a service account.
+	//
+	// Corresponds with POST /modules/{id}/revoke (the `RevokeModule` operationId).
+	RevokeModule(ctx context.Context, id ModuleId, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListReviews List periodic reviews
 	//
@@ -7531,6 +7998,374 @@ func (c *Client) DismissInboxItem(ctx context.Context, id InboxItemId, reqEditor
 // Corresponds with GET /me (the `GetMe` operationId).
 func (c *Client) GetMe(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetMeRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListModules List modules
+//
+// Lists the registered modules, newest first, revoked ones included,
+// or only those of the status given. Whoever manages modules lists
+// them (`module.manage`): operators.
+//
+// Corresponds with GET /modules (the `ListModules` operationId).
+func (c *Client) ListModules(ctx context.Context, params *ListModulesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListModulesRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RegisterModuleWithBody Register a module with its first manifest
+//
+// Registers a module from its manifest (MAN-1), sent as
+// `application/yaml`: YAML, or JSON, which is YAML too. A manifest
+// whose first character after whitespace is `{` is read as JSON, and
+// must be I-JSON; any other is read as YAML under the YAML 1.2 Core
+// schema, without anchors, aliases, tags or duplicate keys, and with
+// every unquoted scalar that YAML 1.1 would read as something other
+// than a string quoted. The manifest is at most 64 KiB, must match
+// the manifest schema, and may only emit event types of the catalog
+// that the capabilities it declares may emit (MAN-6). It is refused
+// with `bad_request` that names what is wrong and where, and never
+// repeats what the manifest holds. The body must arrive within 30
+// seconds.
+//
+// The module takes the manifest's `metadata.name` as its slug, and
+// its `spec.identity` and `spec.agents`, which every later manifest
+// must declare alike (MAN-3). A name registered already is refused
+// (`conflict`), and so is a registration while 100 modules wait for
+// approval. The module and its manifest wait for a person to approve
+// the manifest, which approves the module.
+//
+// Only a person who manages modules registers one (`module.manage`),
+// never a service account.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /modules (the `RegisterModule` operationId).
+func (c *Client) RegisterModuleWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRegisterModuleRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetModule Get a module
+//
+// Returns the module. Whoever manages modules reads it (`module.manage`).
+//
+// Corresponds with GET /modules/{id} (the `GetModule` operationId).
+func (c *Client) GetModule(ctx context.Context, id ModuleId, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetModuleRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListModuleCredentials List a module's credentials
+//
+// Lists the module's credentials, the public keys its instances
+// authenticate with at the token endpoint (AID-02), newest first,
+// revoked ones included. Whoever manages modules lists them
+// (`module.manage`); a service account lists none.
+//
+// Corresponds with GET /modules/{id}/credentials (the `ListModuleCredentials` operationId).
+func (c *Client) ListModuleCredentials(ctx context.Context, id ModuleId, params *ListModuleCredentialsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListModuleCredentialsRequest(c.Server, id, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RegisterModuleCredentialWithBody Register a credential of a module
+//
+// Registers a public key as a credential of the module, as
+// `registerAgentCredential` registers one of an agent, and under the
+// same rules of keys, environments and expiry, with at most 10 active
+// at once (AID-02, AID-04). The module's ID is the client ID. Only an
+// approved module whose instances authenticate as the module
+// (`spec.identity` `module`) takes one; an enforcement point that runs
+// inside an agent authenticates as that agent (`conflict`). Only a
+// person who manages modules registers one (`module.manage`), never a
+// service account.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /modules/{id}/credentials (the `RegisterModuleCredential` operationId).
+func (c *Client) RegisterModuleCredentialWithBody(ctx context.Context, id ModuleId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRegisterModuleCredentialRequestWithBody(c.Server, id, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RegisterModuleCredential Register a credential of a module
+//
+// Registers a public key as a credential of the module, as
+// `registerAgentCredential` registers one of an agent, and under the
+// same rules of keys, environments and expiry, with at most 10 active
+// at once (AID-02, AID-04). The module's ID is the client ID. Only an
+// approved module whose instances authenticate as the module
+// (`spec.identity` `module`) takes one; an enforcement point that runs
+// inside an agent authenticates as that agent (`conflict`). Only a
+// person who manages modules registers one (`module.manage`), never a
+// service account.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /modules/{id}/credentials (the `RegisterModuleCredential` operationId).
+func (c *Client) RegisterModuleCredential(ctx context.Context, id ModuleId, body RegisterModuleCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRegisterModuleCredentialRequest(c.Server, id, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RevokeModuleCredential Revoke a credential of a module
+//
+// Revokes the credential at once and for good (AID-05). Whoever
+// manages modules revokes one, and so does a service account with the
+// operator role, since a revocation only restricts. A credential
+// revoked already is refused (`conflict`). Revoking the module
+// revokes every credential it has.
+//
+// Corresponds with POST /modules/{id}/credentials/{thumbprint}/revoke (the `RevokeModuleCredential` operationId).
+func (c *Client) RevokeModuleCredential(ctx context.Context, id ModuleId, thumbprint CredentialThumbprint, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRevokeModuleCredentialRequest(c.Server, id, thumbprint)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RotateModuleCredentialWithBody Rotate a credential of a module
+//
+// Registers a new public key in place of the credential, and revokes
+// the credential, in one change that the audit log links, as
+// `rotateAgentCredential` does for an agent (AID-05). Only an approved
+// module rotates one. Only a person who manages modules rotates one
+// (`module.manage`), never a service account.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /modules/{id}/credentials/{thumbprint}/rotate (the `RotateModuleCredential` operationId).
+func (c *Client) RotateModuleCredentialWithBody(ctx context.Context, id ModuleId, thumbprint CredentialThumbprint, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRotateModuleCredentialRequestWithBody(c.Server, id, thumbprint, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RotateModuleCredential Rotate a credential of a module
+//
+// Registers a new public key in place of the credential, and revokes
+// the credential, in one change that the audit log links, as
+// `rotateAgentCredential` does for an agent (AID-05). Only an approved
+// module rotates one. Only a person who manages modules rotates one
+// (`module.manage`), never a service account.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /modules/{id}/credentials/{thumbprint}/rotate (the `RotateModuleCredential` operationId).
+func (c *Client) RotateModuleCredential(ctx context.Context, id ModuleId, thumbprint CredentialThumbprint, body RotateModuleCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRotateModuleCredentialRequest(c.Server, id, thumbprint, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListModuleManifests List a module's manifests
+//
+// Lists the module's manifests, the latest upload first, whatever
+// their status, without their text. Whoever manages modules lists
+// them (`module.manage`).
+//
+// Corresponds with GET /modules/{id}/manifests (the `ListModuleManifests` operationId).
+func (c *Client) ListModuleManifests(ctx context.Context, id ModuleId, params *ListModuleManifestsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListModuleManifestsRequest(c.Server, id, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UploadModuleManifestWithBody Upload a new manifest of a module
+//
+// Uploads a new manifest of the module, as `registerModule` reads it
+// and under the same rules, which waits for a person to approve it on
+// its own (MAN-3). It must declare the module's name, identity and
+// agents. A manifest that the module was given already, whatever its
+// status, is refused (`conflict`): a declined or retired manifest
+// never returns, and a change takes a new manifest. A module has at
+// most 5 manifests pending and 20 pending or approved at once; a
+// revoked module takes none. Only a person who manages modules
+// uploads one (`module.manage`), never a service account.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /modules/{id}/manifests (the `UploadModuleManifest` operationId).
+func (c *Client) UploadModuleManifestWithBody(ctx context.Context, id ModuleId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUploadModuleManifestRequestWithBody(c.Server, id, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetModuleManifest Get a module's manifest
+//
+// Returns the manifest, with its canonical JSON, whose SHA-256 is the
+// manifest's `sha256`. Whoever manages modules reads it
+// (`module.manage`).
+//
+// Corresponds with GET /modules/{id}/manifests/{manifestId} (the `GetModuleManifest` operationId).
+func (c *Client) GetModuleManifest(ctx context.Context, id ModuleId, manifestId ManifestId, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetModuleManifestRequest(c.Server, id, manifestId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ApproveModuleManifest Approve a module's manifest
+//
+// Approves a pending manifest of the module (MAN-3). The approval of
+// a module's first manifest approves the module, which may then take
+// credentials. A manifest that is not pending, or a module that is
+// revoked, is refused (`conflict`). Only a person who manages modules
+// approves one (`module.manage`), never a service account. In the MVP
+// the person who uploaded the manifest may approve it; from Phase 2
+// another person must (R-19).
+//
+// Corresponds with POST /modules/{id}/manifests/{manifestId}/approve (the `ApproveModuleManifest` operationId).
+func (c *Client) ApproveModuleManifest(ctx context.Context, id ModuleId, manifestId ManifestId, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewApproveModuleManifestRequest(c.Server, id, manifestId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeclineModuleManifest Decline a module's manifest
+//
+// Declines a pending manifest of the module, for good: the same
+// manifest is never uploaded again. A manifest that is not pending is
+// refused (`conflict`). Only a person who manages modules declines
+// one (`module.manage`), never a service account.
+//
+// Corresponds with POST /modules/{id}/manifests/{manifestId}/decline (the `DeclineModuleManifest` operationId).
+func (c *Client) DeclineModuleManifest(ctx context.Context, id ModuleId, manifestId ManifestId, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeclineModuleManifestRequest(c.Server, id, manifestId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RetireModuleManifest Retire a module's manifest
+//
+// Retires an approved manifest of the module, for good (MAN-3): a new
+// manifest never retires an old one by itself. A manifest that is not
+// approved is refused (`conflict`). Only a person who manages modules
+// retires one (`module.manage`), never a service account.
+//
+// Corresponds with POST /modules/{id}/manifests/{manifestId}/retire (the `RetireModuleManifest` operationId).
+func (c *Client) RetireModuleManifest(ctx context.Context, id ModuleId, manifestId ManifestId, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRetireModuleManifestRequest(c.Server, id, manifestId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RevokeModule Revoke a module
+//
+// Revokes the module at once and for good (MAN-4). In the same
+// change, its approved manifests are retired, its pending manifests
+// declined and its credentials revoked, so that the token endpoint
+// issues its instances no more tokens. A revoked module takes no new
+// manifest and no new credential. A module revoked already is refused
+// (`conflict`). Only a person who manages modules revokes one
+// (`module.manage`), never a service account.
+//
+// Corresponds with POST /modules/{id}/revoke (the `RevokeModule` operationId).
+func (c *Client) RevokeModule(ctx context.Context, id ModuleId, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRevokeModuleRequest(c.Server, id)
 	if err != nil {
 		return nil, err
 	}
@@ -11729,6 +12564,669 @@ func NewGetMeRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewListModulesRequest constructs an http.Request for the ListModules method
+func NewListModulesRequest(server string, params *ListModulesParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/modules")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Status != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "status", *params.Status, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Cursor != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewRegisterModuleRequestWithBody constructs an http.Request for the RegisterModule method, with any body, and a specified content type
+func NewRegisterModuleRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/modules")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetModuleRequest constructs an http.Request for the GetModule method
+func NewGetModuleRequest(server string, id ModuleId) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/modules/%s", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewListModuleCredentialsRequest constructs an http.Request for the ListModuleCredentials method
+func NewListModuleCredentialsRequest(server string, id ModuleId, params *ListModuleCredentialsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/modules/%s/credentials", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Cursor != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewRegisterModuleCredentialRequest calls the generic RegisterModuleCredential builder with application/json body
+func NewRegisterModuleCredentialRequest(server string, id ModuleId, body RegisterModuleCredentialJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRegisterModuleCredentialRequestWithBody(server, id, "application/json", bodyReader)
+}
+
+// NewRegisterModuleCredentialRequestWithBody constructs an http.Request for the RegisterModuleCredential method, with any body, and a specified content type
+func NewRegisterModuleCredentialRequestWithBody(server string, id ModuleId, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/modules/%s/credentials", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewRevokeModuleCredentialRequest constructs an http.Request for the RevokeModuleCredential method
+func NewRevokeModuleCredentialRequest(server string, id ModuleId, thumbprint CredentialThumbprint) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "thumbprint", thumbprint, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/modules/%s/credentials/%s/revoke", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewRotateModuleCredentialRequest calls the generic RotateModuleCredential builder with application/json body
+func NewRotateModuleCredentialRequest(server string, id ModuleId, thumbprint CredentialThumbprint, body RotateModuleCredentialJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRotateModuleCredentialRequestWithBody(server, id, thumbprint, "application/json", bodyReader)
+}
+
+// NewRotateModuleCredentialRequestWithBody constructs an http.Request for the RotateModuleCredential method, with any body, and a specified content type
+func NewRotateModuleCredentialRequestWithBody(server string, id ModuleId, thumbprint CredentialThumbprint, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "thumbprint", thumbprint, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/modules/%s/credentials/%s/rotate", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewListModuleManifestsRequest constructs an http.Request for the ListModuleManifests method
+func NewListModuleManifestsRequest(server string, id ModuleId, params *ListModuleManifestsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/modules/%s/manifests", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Cursor != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewUploadModuleManifestRequestWithBody constructs an http.Request for the UploadModuleManifest method, with any body, and a specified content type
+func NewUploadModuleManifestRequestWithBody(server string, id ModuleId, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/modules/%s/manifests", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetModuleManifestRequest constructs an http.Request for the GetModuleManifest method
+func NewGetModuleManifestRequest(server string, id ModuleId, manifestId ManifestId) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "manifestId", manifestId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/modules/%s/manifests/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewApproveModuleManifestRequest constructs an http.Request for the ApproveModuleManifest method
+func NewApproveModuleManifestRequest(server string, id ModuleId, manifestId ManifestId) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "manifestId", manifestId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/modules/%s/manifests/%s/approve", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewDeclineModuleManifestRequest constructs an http.Request for the DeclineModuleManifest method
+func NewDeclineModuleManifestRequest(server string, id ModuleId, manifestId ManifestId) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "manifestId", manifestId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/modules/%s/manifests/%s/decline", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewRetireModuleManifestRequest constructs an http.Request for the RetireModuleManifest method
+func NewRetireModuleManifestRequest(server string, id ModuleId, manifestId ManifestId) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "manifestId", manifestId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/modules/%s/manifests/%s/retire", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewRevokeModuleRequest constructs an http.Request for the RevokeModule method
+func NewRevokeModuleRequest(server string, id ModuleId) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/modules/%s/revoke", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewListReviewsRequest constructs an http.Request for the ListReviews method
 func NewListReviewsRequest(server string, params *ListReviewsParams) (*http.Request, error) {
 	var err error
@@ -14055,6 +15553,234 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /me (the `GetMe` operationId).
 	GetMeWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetMeResponse, error)
+
+	// ListModulesWithResponse List modules
+	//
+	// Lists the registered modules, newest first, revoked ones included,
+	// or only those of the status given. Whoever manages modules lists
+	// them (`module.manage`): operators.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /modules (the `ListModules` operationId).
+	ListModulesWithResponse(ctx context.Context, params *ListModulesParams, reqEditors ...RequestEditorFn) (*ListModulesResponse, error)
+
+	// RegisterModuleWithBodyWithResponse Register a module with its first manifest
+	//
+	// Registers a module from its manifest (MAN-1), sent as
+	// `application/yaml`: YAML, or JSON, which is YAML too. A manifest
+	// whose first character after whitespace is `{` is read as JSON, and
+	// must be I-JSON; any other is read as YAML under the YAML 1.2 Core
+	// schema, without anchors, aliases, tags or duplicate keys, and with
+	// every unquoted scalar that YAML 1.1 would read as something other
+	// than a string quoted. The manifest is at most 64 KiB, must match
+	// the manifest schema, and may only emit event types of the catalog
+	// that the capabilities it declares may emit (MAN-6). It is refused
+	// with `bad_request` that names what is wrong and where, and never
+	// repeats what the manifest holds. The body must arrive within 30
+	// seconds.
+	//
+	// The module takes the manifest's `metadata.name` as its slug, and
+	// its `spec.identity` and `spec.agents`, which every later manifest
+	// must declare alike (MAN-3). A name registered already is refused
+	// (`conflict`), and so is a registration while 100 modules wait for
+	// approval. The module and its manifest wait for a person to approve
+	// the manifest, which approves the module.
+	//
+	// Only a person who manages modules registers one (`module.manage`),
+	// never a service account.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /modules (the `RegisterModule` operationId).
+	RegisterModuleWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RegisterModuleResponse, error)
+
+	// GetModuleWithResponse Get a module
+	//
+	// Returns the module. Whoever manages modules reads it (`module.manage`).
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /modules/{id} (the `GetModule` operationId).
+	GetModuleWithResponse(ctx context.Context, id ModuleId, reqEditors ...RequestEditorFn) (*GetModuleResponse, error)
+
+	// ListModuleCredentialsWithResponse List a module's credentials
+	//
+	// Lists the module's credentials, the public keys its instances
+	// authenticate with at the token endpoint (AID-02), newest first,
+	// revoked ones included. Whoever manages modules lists them
+	// (`module.manage`); a service account lists none.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /modules/{id}/credentials (the `ListModuleCredentials` operationId).
+	ListModuleCredentialsWithResponse(ctx context.Context, id ModuleId, params *ListModuleCredentialsParams, reqEditors ...RequestEditorFn) (*ListModuleCredentialsResponse, error)
+
+	// RegisterModuleCredentialWithBodyWithResponse Register a credential of a module
+	//
+	// Registers a public key as a credential of the module, as
+	// `registerAgentCredential` registers one of an agent, and under the
+	// same rules of keys, environments and expiry, with at most 10 active
+	// at once (AID-02, AID-04). The module's ID is the client ID. Only an
+	// approved module whose instances authenticate as the module
+	// (`spec.identity` `module`) takes one; an enforcement point that runs
+	// inside an agent authenticates as that agent (`conflict`). Only a
+	// person who manages modules registers one (`module.manage`), never a
+	// service account.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /modules/{id}/credentials (the `RegisterModuleCredential` operationId).
+	RegisterModuleCredentialWithBodyWithResponse(ctx context.Context, id ModuleId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RegisterModuleCredentialResponse, error)
+
+	// RegisterModuleCredentialWithResponse Register a credential of a module
+	//
+	// Registers a public key as a credential of the module, as
+	// `registerAgentCredential` registers one of an agent, and under the
+	// same rules of keys, environments and expiry, with at most 10 active
+	// at once (AID-02, AID-04). The module's ID is the client ID. Only an
+	// approved module whose instances authenticate as the module
+	// (`spec.identity` `module`) takes one; an enforcement point that runs
+	// inside an agent authenticates as that agent (`conflict`). Only a
+	// person who manages modules registers one (`module.manage`), never a
+	// service account.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /modules/{id}/credentials (the `RegisterModuleCredential` operationId).
+	RegisterModuleCredentialWithResponse(ctx context.Context, id ModuleId, body RegisterModuleCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*RegisterModuleCredentialResponse, error)
+
+	// RevokeModuleCredentialWithResponse Revoke a credential of a module
+	//
+	// Revokes the credential at once and for good (AID-05). Whoever
+	// manages modules revokes one, and so does a service account with the
+	// operator role, since a revocation only restricts. A credential
+	// revoked already is refused (`conflict`). Revoking the module
+	// revokes every credential it has.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /modules/{id}/credentials/{thumbprint}/revoke (the `RevokeModuleCredential` operationId).
+	RevokeModuleCredentialWithResponse(ctx context.Context, id ModuleId, thumbprint CredentialThumbprint, reqEditors ...RequestEditorFn) (*RevokeModuleCredentialResponse, error)
+
+	// RotateModuleCredentialWithBodyWithResponse Rotate a credential of a module
+	//
+	// Registers a new public key in place of the credential, and revokes
+	// the credential, in one change that the audit log links, as
+	// `rotateAgentCredential` does for an agent (AID-05). Only an approved
+	// module rotates one. Only a person who manages modules rotates one
+	// (`module.manage`), never a service account.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /modules/{id}/credentials/{thumbprint}/rotate (the `RotateModuleCredential` operationId).
+	RotateModuleCredentialWithBodyWithResponse(ctx context.Context, id ModuleId, thumbprint CredentialThumbprint, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RotateModuleCredentialResponse, error)
+
+	// RotateModuleCredentialWithResponse Rotate a credential of a module
+	//
+	// Registers a new public key in place of the credential, and revokes
+	// the credential, in one change that the audit log links, as
+	// `rotateAgentCredential` does for an agent (AID-05). Only an approved
+	// module rotates one. Only a person who manages modules rotates one
+	// (`module.manage`), never a service account.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /modules/{id}/credentials/{thumbprint}/rotate (the `RotateModuleCredential` operationId).
+	RotateModuleCredentialWithResponse(ctx context.Context, id ModuleId, thumbprint CredentialThumbprint, body RotateModuleCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*RotateModuleCredentialResponse, error)
+
+	// ListModuleManifestsWithResponse List a module's manifests
+	//
+	// Lists the module's manifests, the latest upload first, whatever
+	// their status, without their text. Whoever manages modules lists
+	// them (`module.manage`).
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /modules/{id}/manifests (the `ListModuleManifests` operationId).
+	ListModuleManifestsWithResponse(ctx context.Context, id ModuleId, params *ListModuleManifestsParams, reqEditors ...RequestEditorFn) (*ListModuleManifestsResponse, error)
+
+	// UploadModuleManifestWithBodyWithResponse Upload a new manifest of a module
+	//
+	// Uploads a new manifest of the module, as `registerModule` reads it
+	// and under the same rules, which waits for a person to approve it on
+	// its own (MAN-3). It must declare the module's name, identity and
+	// agents. A manifest that the module was given already, whatever its
+	// status, is refused (`conflict`): a declined or retired manifest
+	// never returns, and a change takes a new manifest. A module has at
+	// most 5 manifests pending and 20 pending or approved at once; a
+	// revoked module takes none. Only a person who manages modules
+	// uploads one (`module.manage`), never a service account.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /modules/{id}/manifests (the `UploadModuleManifest` operationId).
+	UploadModuleManifestWithBodyWithResponse(ctx context.Context, id ModuleId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UploadModuleManifestResponse, error)
+
+	// GetModuleManifestWithResponse Get a module's manifest
+	//
+	// Returns the manifest, with its canonical JSON, whose SHA-256 is the
+	// manifest's `sha256`. Whoever manages modules reads it
+	// (`module.manage`).
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /modules/{id}/manifests/{manifestId} (the `GetModuleManifest` operationId).
+	GetModuleManifestWithResponse(ctx context.Context, id ModuleId, manifestId ManifestId, reqEditors ...RequestEditorFn) (*GetModuleManifestResponse, error)
+
+	// ApproveModuleManifestWithResponse Approve a module's manifest
+	//
+	// Approves a pending manifest of the module (MAN-3). The approval of
+	// a module's first manifest approves the module, which may then take
+	// credentials. A manifest that is not pending, or a module that is
+	// revoked, is refused (`conflict`). Only a person who manages modules
+	// approves one (`module.manage`), never a service account. In the MVP
+	// the person who uploaded the manifest may approve it; from Phase 2
+	// another person must (R-19).
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /modules/{id}/manifests/{manifestId}/approve (the `ApproveModuleManifest` operationId).
+	ApproveModuleManifestWithResponse(ctx context.Context, id ModuleId, manifestId ManifestId, reqEditors ...RequestEditorFn) (*ApproveModuleManifestResponse, error)
+
+	// DeclineModuleManifestWithResponse Decline a module's manifest
+	//
+	// Declines a pending manifest of the module, for good: the same
+	// manifest is never uploaded again. A manifest that is not pending is
+	// refused (`conflict`). Only a person who manages modules declines
+	// one (`module.manage`), never a service account.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /modules/{id}/manifests/{manifestId}/decline (the `DeclineModuleManifest` operationId).
+	DeclineModuleManifestWithResponse(ctx context.Context, id ModuleId, manifestId ManifestId, reqEditors ...RequestEditorFn) (*DeclineModuleManifestResponse, error)
+
+	// RetireModuleManifestWithResponse Retire a module's manifest
+	//
+	// Retires an approved manifest of the module, for good (MAN-3): a new
+	// manifest never retires an old one by itself. A manifest that is not
+	// approved is refused (`conflict`). Only a person who manages modules
+	// retires one (`module.manage`), never a service account.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /modules/{id}/manifests/{manifestId}/retire (the `RetireModuleManifest` operationId).
+	RetireModuleManifestWithResponse(ctx context.Context, id ModuleId, manifestId ManifestId, reqEditors ...RequestEditorFn) (*RetireModuleManifestResponse, error)
+
+	// RevokeModuleWithResponse Revoke a module
+	//
+	// Revokes the module at once and for good (MAN-4). In the same
+	// change, its approved manifests are retired, its pending manifests
+	// declined and its credentials revoked, so that the token endpoint
+	// issues its instances no more tokens. A revoked module takes no new
+	// manifest and no new credential. A module revoked already is refused
+	// (`conflict`). Only a person who manages modules revokes one
+	// (`module.manage`), never a service account.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /modules/{id}/revoke (the `RevokeModule` operationId).
+	RevokeModuleWithResponse(ctx context.Context, id ModuleId, reqEditors ...RequestEditorFn) (*RevokeModuleResponse, error)
 
 	// ListReviewsWithResponse List periodic reviews
 	//
@@ -17417,6 +19143,678 @@ func (r GetMeResponse) ContentType() string {
 	return ""
 }
 
+type ListModulesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModuleList
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListModulesResponse) GetJSON200() *ModuleList {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ListModulesResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListModulesResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListModulesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListModulesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListModulesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RegisterModuleResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *ModuleRegistration
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r RegisterModuleResponse) GetJSON201() *ModuleRegistration {
+	return r.JSON201
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r RegisterModuleResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RegisterModuleResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RegisterModuleResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RegisterModuleResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RegisterModuleResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetModuleResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Module
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetModuleResponse) GetJSON200() *Module {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetModuleResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetModuleResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetModuleResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetModuleResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetModuleResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListModuleCredentialsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *CredentialList
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListModuleCredentialsResponse) GetJSON200() *CredentialList {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ListModuleCredentialsResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListModuleCredentialsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListModuleCredentialsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListModuleCredentialsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListModuleCredentialsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RegisterModuleCredentialResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *Credential
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r RegisterModuleCredentialResponse) GetJSON201() *Credential {
+	return r.JSON201
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r RegisterModuleCredentialResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RegisterModuleCredentialResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RegisterModuleCredentialResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RegisterModuleCredentialResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RegisterModuleCredentialResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RevokeModuleCredentialResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Credential
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RevokeModuleCredentialResponse) GetJSON200() *Credential {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r RevokeModuleCredentialResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RevokeModuleCredentialResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RevokeModuleCredentialResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RevokeModuleCredentialResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RevokeModuleCredentialResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RotateModuleCredentialResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *Credential
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r RotateModuleCredentialResponse) GetJSON201() *Credential {
+	return r.JSON201
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r RotateModuleCredentialResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RotateModuleCredentialResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RotateModuleCredentialResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RotateModuleCredentialResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RotateModuleCredentialResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListModuleManifestsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModuleManifestList
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListModuleManifestsResponse) GetJSON200() *ModuleManifestList {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ListModuleManifestsResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListModuleManifestsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListModuleManifestsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListModuleManifestsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListModuleManifestsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type UploadModuleManifestResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *ModuleManifest
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r UploadModuleManifestResponse) GetJSON201() *ModuleManifest {
+	return r.JSON201
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r UploadModuleManifestResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r UploadModuleManifestResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UploadModuleManifestResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UploadModuleManifestResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UploadModuleManifestResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetModuleManifestResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModuleManifest
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetModuleManifestResponse) GetJSON200() *ModuleManifest {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetModuleManifestResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetModuleManifestResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetModuleManifestResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetModuleManifestResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetModuleManifestResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ApproveModuleManifestResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModuleManifest
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ApproveModuleManifestResponse) GetJSON200() *ModuleManifest {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ApproveModuleManifestResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ApproveModuleManifestResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ApproveModuleManifestResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ApproveModuleManifestResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ApproveModuleManifestResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DeclineModuleManifestResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModuleManifest
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r DeclineModuleManifestResponse) GetJSON200() *ModuleManifest {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r DeclineModuleManifestResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r DeclineModuleManifestResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeclineModuleManifestResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeclineModuleManifestResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeclineModuleManifestResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RetireModuleManifestResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModuleManifest
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RetireModuleManifestResponse) GetJSON200() *ModuleManifest {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r RetireModuleManifestResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RetireModuleManifestResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RetireModuleManifestResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RetireModuleManifestResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RetireModuleManifestResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RevokeModuleResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Module
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RevokeModuleResponse) GetJSON200() *Module {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r RevokeModuleResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RevokeModuleResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RevokeModuleResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RevokeModuleResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RevokeModuleResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListReviewsResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -20202,6 +22600,330 @@ func (c *ClientWithResponses) GetMeWithResponse(ctx context.Context, reqEditors 
 	return ParseGetMeResponse(rsp)
 }
 
+// ListModulesWithResponse List modules
+//
+// Lists the registered modules, newest first, revoked ones included,
+// or only those of the status given. Whoever manages modules lists
+// them (`module.manage`): operators.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /modules (the `ListModules` operationId).
+func (c *ClientWithResponses) ListModulesWithResponse(ctx context.Context, params *ListModulesParams, reqEditors ...RequestEditorFn) (*ListModulesResponse, error) {
+	rsp, err := c.ListModules(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListModulesResponse(rsp)
+}
+
+// RegisterModuleWithBodyWithResponse Register a module with its first manifest
+//
+// Registers a module from its manifest (MAN-1), sent as
+// `application/yaml`: YAML, or JSON, which is YAML too. A manifest
+// whose first character after whitespace is `{` is read as JSON, and
+// must be I-JSON; any other is read as YAML under the YAML 1.2 Core
+// schema, without anchors, aliases, tags or duplicate keys, and with
+// every unquoted scalar that YAML 1.1 would read as something other
+// than a string quoted. The manifest is at most 64 KiB, must match
+// the manifest schema, and may only emit event types of the catalog
+// that the capabilities it declares may emit (MAN-6). It is refused
+// with `bad_request` that names what is wrong and where, and never
+// repeats what the manifest holds. The body must arrive within 30
+// seconds.
+//
+// The module takes the manifest's `metadata.name` as its slug, and
+// its `spec.identity` and `spec.agents`, which every later manifest
+// must declare alike (MAN-3). A name registered already is refused
+// (`conflict`), and so is a registration while 100 modules wait for
+// approval. The module and its manifest wait for a person to approve
+// the manifest, which approves the module.
+//
+// Only a person who manages modules registers one (`module.manage`),
+// never a service account.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /modules (the `RegisterModule` operationId).
+func (c *ClientWithResponses) RegisterModuleWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RegisterModuleResponse, error) {
+	rsp, err := c.RegisterModuleWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRegisterModuleResponse(rsp)
+}
+
+// GetModuleWithResponse Get a module
+//
+// Returns the module. Whoever manages modules reads it (`module.manage`).
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /modules/{id} (the `GetModule` operationId).
+func (c *ClientWithResponses) GetModuleWithResponse(ctx context.Context, id ModuleId, reqEditors ...RequestEditorFn) (*GetModuleResponse, error) {
+	rsp, err := c.GetModule(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetModuleResponse(rsp)
+}
+
+// ListModuleCredentialsWithResponse List a module's credentials
+//
+// Lists the module's credentials, the public keys its instances
+// authenticate with at the token endpoint (AID-02), newest first,
+// revoked ones included. Whoever manages modules lists them
+// (`module.manage`); a service account lists none.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /modules/{id}/credentials (the `ListModuleCredentials` operationId).
+func (c *ClientWithResponses) ListModuleCredentialsWithResponse(ctx context.Context, id ModuleId, params *ListModuleCredentialsParams, reqEditors ...RequestEditorFn) (*ListModuleCredentialsResponse, error) {
+	rsp, err := c.ListModuleCredentials(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListModuleCredentialsResponse(rsp)
+}
+
+// RegisterModuleCredentialWithBodyWithResponse Register a credential of a module
+//
+// Registers a public key as a credential of the module, as
+// `registerAgentCredential` registers one of an agent, and under the
+// same rules of keys, environments and expiry, with at most 10 active
+// at once (AID-02, AID-04). The module's ID is the client ID. Only an
+// approved module whose instances authenticate as the module
+// (`spec.identity` `module`) takes one; an enforcement point that runs
+// inside an agent authenticates as that agent (`conflict`). Only a
+// person who manages modules registers one (`module.manage`), never a
+// service account.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /modules/{id}/credentials (the `RegisterModuleCredential` operationId).
+func (c *ClientWithResponses) RegisterModuleCredentialWithBodyWithResponse(ctx context.Context, id ModuleId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RegisterModuleCredentialResponse, error) {
+	rsp, err := c.RegisterModuleCredentialWithBody(ctx, id, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRegisterModuleCredentialResponse(rsp)
+}
+
+// RegisterModuleCredentialWithResponse Register a credential of a module
+//
+// Registers a public key as a credential of the module, as
+// `registerAgentCredential` registers one of an agent, and under the
+// same rules of keys, environments and expiry, with at most 10 active
+// at once (AID-02, AID-04). The module's ID is the client ID. Only an
+// approved module whose instances authenticate as the module
+// (`spec.identity` `module`) takes one; an enforcement point that runs
+// inside an agent authenticates as that agent (`conflict`). Only a
+// person who manages modules registers one (`module.manage`), never a
+// service account.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /modules/{id}/credentials (the `RegisterModuleCredential` operationId).
+func (c *ClientWithResponses) RegisterModuleCredentialWithResponse(ctx context.Context, id ModuleId, body RegisterModuleCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*RegisterModuleCredentialResponse, error) {
+	rsp, err := c.RegisterModuleCredential(ctx, id, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRegisterModuleCredentialResponse(rsp)
+}
+
+// RevokeModuleCredentialWithResponse Revoke a credential of a module
+//
+// Revokes the credential at once and for good (AID-05). Whoever
+// manages modules revokes one, and so does a service account with the
+// operator role, since a revocation only restricts. A credential
+// revoked already is refused (`conflict`). Revoking the module
+// revokes every credential it has.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /modules/{id}/credentials/{thumbprint}/revoke (the `RevokeModuleCredential` operationId).
+func (c *ClientWithResponses) RevokeModuleCredentialWithResponse(ctx context.Context, id ModuleId, thumbprint CredentialThumbprint, reqEditors ...RequestEditorFn) (*RevokeModuleCredentialResponse, error) {
+	rsp, err := c.RevokeModuleCredential(ctx, id, thumbprint, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRevokeModuleCredentialResponse(rsp)
+}
+
+// RotateModuleCredentialWithBodyWithResponse Rotate a credential of a module
+//
+// Registers a new public key in place of the credential, and revokes
+// the credential, in one change that the audit log links, as
+// `rotateAgentCredential` does for an agent (AID-05). Only an approved
+// module rotates one. Only a person who manages modules rotates one
+// (`module.manage`), never a service account.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /modules/{id}/credentials/{thumbprint}/rotate (the `RotateModuleCredential` operationId).
+func (c *ClientWithResponses) RotateModuleCredentialWithBodyWithResponse(ctx context.Context, id ModuleId, thumbprint CredentialThumbprint, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RotateModuleCredentialResponse, error) {
+	rsp, err := c.RotateModuleCredentialWithBody(ctx, id, thumbprint, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRotateModuleCredentialResponse(rsp)
+}
+
+// RotateModuleCredentialWithResponse Rotate a credential of a module
+//
+// Registers a new public key in place of the credential, and revokes
+// the credential, in one change that the audit log links, as
+// `rotateAgentCredential` does for an agent (AID-05). Only an approved
+// module rotates one. Only a person who manages modules rotates one
+// (`module.manage`), never a service account.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /modules/{id}/credentials/{thumbprint}/rotate (the `RotateModuleCredential` operationId).
+func (c *ClientWithResponses) RotateModuleCredentialWithResponse(ctx context.Context, id ModuleId, thumbprint CredentialThumbprint, body RotateModuleCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*RotateModuleCredentialResponse, error) {
+	rsp, err := c.RotateModuleCredential(ctx, id, thumbprint, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRotateModuleCredentialResponse(rsp)
+}
+
+// ListModuleManifestsWithResponse List a module's manifests
+//
+// Lists the module's manifests, the latest upload first, whatever
+// their status, without their text. Whoever manages modules lists
+// them (`module.manage`).
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /modules/{id}/manifests (the `ListModuleManifests` operationId).
+func (c *ClientWithResponses) ListModuleManifestsWithResponse(ctx context.Context, id ModuleId, params *ListModuleManifestsParams, reqEditors ...RequestEditorFn) (*ListModuleManifestsResponse, error) {
+	rsp, err := c.ListModuleManifests(ctx, id, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListModuleManifestsResponse(rsp)
+}
+
+// UploadModuleManifestWithBodyWithResponse Upload a new manifest of a module
+//
+// Uploads a new manifest of the module, as `registerModule` reads it
+// and under the same rules, which waits for a person to approve it on
+// its own (MAN-3). It must declare the module's name, identity and
+// agents. A manifest that the module was given already, whatever its
+// status, is refused (`conflict`): a declined or retired manifest
+// never returns, and a change takes a new manifest. A module has at
+// most 5 manifests pending and 20 pending or approved at once; a
+// revoked module takes none. Only a person who manages modules
+// uploads one (`module.manage`), never a service account.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /modules/{id}/manifests (the `UploadModuleManifest` operationId).
+func (c *ClientWithResponses) UploadModuleManifestWithBodyWithResponse(ctx context.Context, id ModuleId, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UploadModuleManifestResponse, error) {
+	rsp, err := c.UploadModuleManifestWithBody(ctx, id, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUploadModuleManifestResponse(rsp)
+}
+
+// GetModuleManifestWithResponse Get a module's manifest
+//
+// Returns the manifest, with its canonical JSON, whose SHA-256 is the
+// manifest's `sha256`. Whoever manages modules reads it
+// (`module.manage`).
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /modules/{id}/manifests/{manifestId} (the `GetModuleManifest` operationId).
+func (c *ClientWithResponses) GetModuleManifestWithResponse(ctx context.Context, id ModuleId, manifestId ManifestId, reqEditors ...RequestEditorFn) (*GetModuleManifestResponse, error) {
+	rsp, err := c.GetModuleManifest(ctx, id, manifestId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetModuleManifestResponse(rsp)
+}
+
+// ApproveModuleManifestWithResponse Approve a module's manifest
+//
+// Approves a pending manifest of the module (MAN-3). The approval of
+// a module's first manifest approves the module, which may then take
+// credentials. A manifest that is not pending, or a module that is
+// revoked, is refused (`conflict`). Only a person who manages modules
+// approves one (`module.manage`), never a service account. In the MVP
+// the person who uploaded the manifest may approve it; from Phase 2
+// another person must (R-19).
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /modules/{id}/manifests/{manifestId}/approve (the `ApproveModuleManifest` operationId).
+func (c *ClientWithResponses) ApproveModuleManifestWithResponse(ctx context.Context, id ModuleId, manifestId ManifestId, reqEditors ...RequestEditorFn) (*ApproveModuleManifestResponse, error) {
+	rsp, err := c.ApproveModuleManifest(ctx, id, manifestId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseApproveModuleManifestResponse(rsp)
+}
+
+// DeclineModuleManifestWithResponse Decline a module's manifest
+//
+// Declines a pending manifest of the module, for good: the same
+// manifest is never uploaded again. A manifest that is not pending is
+// refused (`conflict`). Only a person who manages modules declines
+// one (`module.manage`), never a service account.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /modules/{id}/manifests/{manifestId}/decline (the `DeclineModuleManifest` operationId).
+func (c *ClientWithResponses) DeclineModuleManifestWithResponse(ctx context.Context, id ModuleId, manifestId ManifestId, reqEditors ...RequestEditorFn) (*DeclineModuleManifestResponse, error) {
+	rsp, err := c.DeclineModuleManifest(ctx, id, manifestId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeclineModuleManifestResponse(rsp)
+}
+
+// RetireModuleManifestWithResponse Retire a module's manifest
+//
+// Retires an approved manifest of the module, for good (MAN-3): a new
+// manifest never retires an old one by itself. A manifest that is not
+// approved is refused (`conflict`). Only a person who manages modules
+// retires one (`module.manage`), never a service account.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /modules/{id}/manifests/{manifestId}/retire (the `RetireModuleManifest` operationId).
+func (c *ClientWithResponses) RetireModuleManifestWithResponse(ctx context.Context, id ModuleId, manifestId ManifestId, reqEditors ...RequestEditorFn) (*RetireModuleManifestResponse, error) {
+	rsp, err := c.RetireModuleManifest(ctx, id, manifestId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRetireModuleManifestResponse(rsp)
+}
+
+// RevokeModuleWithResponse Revoke a module
+//
+// Revokes the module at once and for good (MAN-4). In the same
+// change, its approved manifests are retired, its pending manifests
+// declined and its credentials revoked, so that the token endpoint
+// issues its instances no more tokens. A revoked module takes no new
+// manifest and no new credential. A module revoked already is refused
+// (`conflict`). Only a person who manages modules revokes one
+// (`module.manage`), never a service account.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /modules/{id}/revoke (the `RevokeModule` operationId).
+func (c *ClientWithResponses) RevokeModuleWithResponse(ctx context.Context, id ModuleId, reqEditors ...RequestEditorFn) (*RevokeModuleResponse, error) {
+	rsp, err := c.RevokeModule(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRevokeModuleResponse(rsp)
+}
+
 // ListReviewsWithResponse List periodic reviews
 //
 // Lists the periodic reviews of every agent the caller may see that
@@ -22888,6 +25610,468 @@ func ParseGetMeResponse(rsp *http.Response) (*GetMeResponse, error) {
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest Principal
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListModulesResponse parses an HTTP response from a ListModulesWithResponse call
+func ParseListModulesResponse(rsp *http.Response) (*ListModulesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListModulesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModuleList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRegisterModuleResponse parses an HTTP response from a RegisterModuleWithResponse call
+func ParseRegisterModuleResponse(rsp *http.Response) (*RegisterModuleResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RegisterModuleResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest ModuleRegistration
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetModuleResponse parses an HTTP response from a GetModuleWithResponse call
+func ParseGetModuleResponse(rsp *http.Response) (*GetModuleResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetModuleResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Module
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListModuleCredentialsResponse parses an HTTP response from a ListModuleCredentialsWithResponse call
+func ParseListModuleCredentialsResponse(rsp *http.Response) (*ListModuleCredentialsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListModuleCredentialsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest CredentialList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRegisterModuleCredentialResponse parses an HTTP response from a RegisterModuleCredentialWithResponse call
+func ParseRegisterModuleCredentialResponse(rsp *http.Response) (*RegisterModuleCredentialResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RegisterModuleCredentialResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest Credential
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRevokeModuleCredentialResponse parses an HTTP response from a RevokeModuleCredentialWithResponse call
+func ParseRevokeModuleCredentialResponse(rsp *http.Response) (*RevokeModuleCredentialResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RevokeModuleCredentialResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Credential
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRotateModuleCredentialResponse parses an HTTP response from a RotateModuleCredentialWithResponse call
+func ParseRotateModuleCredentialResponse(rsp *http.Response) (*RotateModuleCredentialResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RotateModuleCredentialResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest Credential
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListModuleManifestsResponse parses an HTTP response from a ListModuleManifestsWithResponse call
+func ParseListModuleManifestsResponse(rsp *http.Response) (*ListModuleManifestsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListModuleManifestsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModuleManifestList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUploadModuleManifestResponse parses an HTTP response from a UploadModuleManifestWithResponse call
+func ParseUploadModuleManifestResponse(rsp *http.Response) (*UploadModuleManifestResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UploadModuleManifestResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest ModuleManifest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetModuleManifestResponse parses an HTTP response from a GetModuleManifestWithResponse call
+func ParseGetModuleManifestResponse(rsp *http.Response) (*GetModuleManifestResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetModuleManifestResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModuleManifest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseApproveModuleManifestResponse parses an HTTP response from a ApproveModuleManifestWithResponse call
+func ParseApproveModuleManifestResponse(rsp *http.Response) (*ApproveModuleManifestResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ApproveModuleManifestResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModuleManifest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeclineModuleManifestResponse parses an HTTP response from a DeclineModuleManifestWithResponse call
+func ParseDeclineModuleManifestResponse(rsp *http.Response) (*DeclineModuleManifestResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeclineModuleManifestResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModuleManifest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRetireModuleManifestResponse parses an HTTP response from a RetireModuleManifestWithResponse call
+func ParseRetireModuleManifestResponse(rsp *http.Response) (*RetireModuleManifestResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RetireModuleManifestResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModuleManifest
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRevokeModuleResponse parses an HTTP response from a RevokeModuleWithResponse call
+func ParseRevokeModuleResponse(rsp *http.Response) (*RevokeModuleResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RevokeModuleResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Module
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

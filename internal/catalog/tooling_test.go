@@ -15,10 +15,12 @@ import (
 func (f *fixture) instance(t *testing.T) uuid.UUID {
 	t.Helper()
 	module, instance := uuid.New(), uuid.New()
-	if err := f.exec(t, `INSERT INTO whitetower.modules (id, slug, name, vendor, module_version, manifest, manifest_sha256, capabilities,
-		contract_versions, status, registered_by)
-		VALUES ($1, $3, 'EP', 'Acme', '1.0.0', '{}', sha256('{}'), '{enforcement-point}', '{v1alpha1}', 'approved', $2)`,
-		module, uuid.MustParse(f.adam.ID), "ep-"+module.String()[:8]); err != nil {
+	if err := f.exec(t, `INSERT INTO whitetower.modules (id, slug, identity, agents, registered_by, registered_at, updated_at)
+		VALUES ($1, $3, 'module', 'bound', $2, $4, $4)`, module, uuid.MustParse(f.adam.ID), "ep-"+module.String()[:8], epoch); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.exec(t, `UPDATE whitetower.modules SET status = 'approved', approved_by = $2, approved_at = $3 WHERE id = $1`,
+		module, uuid.MustParse(f.adam.ID), epoch); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.exec(t, `INSERT INTO whitetower.module_instances (id, module_id, instance_key, identity_kind, module_version,

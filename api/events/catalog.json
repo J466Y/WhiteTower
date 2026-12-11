@@ -217,7 +217,7 @@
     },
     {
       "type": "whitetower.credential.revoked.v1",
-      "summary": "A credential of an agent or a module was revoked, by a person or a service account, by a rotation or by the agent's retirement (AID-05). The key is named by its JWK thumbprint.",
+      "summary": "A credential of an agent or a module was revoked, by a person or a service account, by a rotation, by the agent's retirement or by the module's revocation (AID-05, MAN-4). The key is named by its JWK thumbprint.",
       "emitters": [
         "core"
       ],
@@ -264,6 +264,26 @@
       "subject": "optional",
       "schema": "schemas/whitetower.access_token.refused.v1.json",
       "example": "examples/whitetower.access_token.refused.v1.json"
+    },
+    {
+      "type": "whitetower.module.manifest_changed.v1",
+      "summary": "A person uploaded, approved, declined or retired a module's manifest, which is named by the SHA-256 of its canonical JSON; the approval of a module's first manifest approves the module (MAN-3).",
+      "emitters": [
+        "core"
+      ],
+      "subject": "none",
+      "schema": "schemas/whitetower.module.manifest_changed.v1.json",
+      "example": "examples/whitetower.module.manifest_changed.v1.json"
+    },
+    {
+      "type": "whitetower.module.revoked.v1",
+      "summary": "A person revoked a module for good: its approved manifests were retired, its pending manifests declined and its credentials revoked, in the same transaction (MAN-4).",
+      "emitters": [
+        "core"
+      ],
+      "subject": "none",
+      "schema": "schemas/whitetower.module.revoked.v1.json",
+      "example": "examples/whitetower.module.revoked.v1.json"
     },
     {
       "type": "whitetower.policy.version_approved.v1",

@@ -189,7 +189,7 @@ func TestCredentialsThroughTheAPI(t *testing.T) {
 	res = asBot(http.MethodPost, path+"/"+second.Thumbprint+"/revoke", "", "", nil)
 	var revoked gen.Credential
 	if res.status != http.StatusOK || json.Unmarshal(res.body, &revoked) != nil || revoked.Status != gen.CredentialStatusRevoked ||
-		revoked.RevocationReason == nil || *revoked.RevocationReason != gen.CredentialRevocationReasonRevoked ||
+		revoked.RevocationReason == nil || *revoked.RevocationReason != "revoked" ||
 		revoked.RevokedBy == nil || revoked.RevokedBy.Type != gen.ActorTypeServiceAccount {
 		t.Fatalf("revokeAgentCredential by a service account: %d %s", res.status, res.body)
 	}

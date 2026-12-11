@@ -288,6 +288,17 @@ Each test failed with its rule broken: each of the three times that a clock behi
 
 **The review's decision on Secret propagation (2026-12-10).** A key added to a Kubernetes Secret mounted whole reaches the pods within about two minutes, the kubelet's sync period plus its cache, so a replica may publish a new key later than the leader. The promotion delay grows to cover it: `secretPropagation` (2 minutes) plus the cache's 300 s plus 60 s of skew, 8 minutes, and a test holds that `secretPropagation` is no shorter than `staleAfter`, so it covers a replica's late read of the database too. The retired window stays at 16 minutes 30 seconds.
 
+### 2026-12-10: the credentials of a revoked module (P1-07.1 pull request 3)
+
+P1-07.1's third pull request serves the module credentials of step 7 and revokes them with their module (MAN-4). The review decided how, on 2026-12-10 (P1-07.1's decision 8); it binds the credential writers that come later too.
+
+| Question | Decision |
+| --- | --- |
+| The order of a module's revocation | Every check that can refuse the caller, without a lock; the module's row, `FOR NO KEY UPDATE`; then the module's "WTcr" lock, through `agentid.Retirement.RevokeModule`; the module's state again; every active credential revoked, one event each; the approved manifests retired and the pending ones declined; the module revoked; its event. A credential writer takes "WTcr", then reads the module with a plain read, and never locks its row: the foreign key of its insert takes `KEY SHARE` of the module's row, which `FOR NO KEY UPDATE` lets through, so the two never wait for each other in a cycle. A registration that commits first is revoked by the revocation; one that waits for the lock finds the module revoked, and is refused |
+| The revocation's reason | A new reason, `module_revoked`, an additive value of the enum of `whitetower.credential.revoked.v1`. Migration `00021` replaces `00019`'s check of `revocation_reason`, and allows the new reason only for a module's credential |
+
+The module credentials' operations follow pull request 1's decisions: `ListForModule`, `RevokeForModule` and `RotateForModule` beside `RegisterForModule`, for whoever holds `module.manage`; a service account may only revoke one. A revocation works whatever the module's status; a registration and a rotation need an approved module whose manifests declare `identity: module`, since the instances of a module that declares `identity: agent` authenticate as the agent they run inside.
+
 ### 2026-12-10: token endpoint, gate and access tokens (pull request 3)
 
 The agent proposed the design before writing code, and the review decided its questions. They bind pull request 4 too.

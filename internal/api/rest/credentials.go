@@ -161,7 +161,7 @@ func credentialOf(c *agentid.Credential) gen.Credential {
 		out.RevokedBy = &by
 	}
 	if c.RevocationReason != "" {
-		reason := gen.CredentialRevocationReason(c.RevocationReason)
+		reason := c.RevocationReason
 		out.RevocationReason = &reason
 	}
 	return out

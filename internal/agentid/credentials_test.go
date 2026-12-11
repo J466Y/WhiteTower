@@ -129,23 +129,29 @@ func (f *fixture) addAgent(t *testing.T, slug, state string) uuid.UUID {
 	return agent
 }
 
-// addModule adds a module in the status given.
+// addModule adds a module whose instances authenticate as the module, in
+// the status given.
 func (f *fixture) addModule(t *testing.T, slug, status string) uuid.UUID {
+	t.Helper()
+	return f.addModuleAs(t, slug, status, "module")
+}
+
+// addModuleAs adds a module whose instances authenticate as identity says,
+// in the status given: pending, as a registration writes it, then approved
+// and revoked, as the registry would.
+func (f *fixture) addModuleAs(t *testing.T, slug, status, identity string) uuid.UUID {
 	t.Helper()
 	id := uuid.Must(uuid.NewV7())
 	omar := uuid.MustParse(f.omar.ID)
-	var approvedBy *uuid.UUID
-	var approvedAt, revokedAt *time.Time
+	agents := map[string]string{"agent": "self", "module": "all"}[identity]
+	f.exec(t, `INSERT INTO whitetower.modules (id, slug, identity, agents, registered_by, registered_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $6)`, id, slug, identity, agents, omar, epoch)
 	if status != "pending" {
-		approvedBy, approvedAt = &omar, &epoch
+		f.exec(t, `UPDATE whitetower.modules SET status = 'approved', approved_by = $2, approved_at = $3 WHERE id = $1`, id, omar, epoch)
 	}
 	if status == "revoked" {
-		revokedAt = &epoch
+		f.exec(t, `UPDATE whitetower.modules SET status = 'revoked', revoked_by = $2, revoked_at = $3 WHERE id = $1`, id, omar, epoch)
 	}
-	f.exec(t, `INSERT INTO whitetower.modules (id, slug, name, vendor, module_version, manifest, manifest_sha256,
-		  capabilities, contract_versions, status, registered_by, approved_by, approved_at, revoked_at)
-		VALUES ($1, $2, $2, 'Example', '1.0.0', '{}', sha256(convert_to($2, 'UTF8')), '{runtime-control}', '{v1alpha1}',
-		  $3, $4, $5, $6, $7)`, id, slug, status, omar, approvedBy, approvedAt, revokedAt)
 	return id
 }
 
@@ -656,6 +662,9 @@ func TestAnApprovedModuleTakesCredentialsWithAnEnvironment(t *testing.T) {
 		"a module that does not exist":  {f.omar, uuid.Must(uuid.NewV7()), "production", agentid.NotFound},
 		"an agent's owner":              {f.olivia, approved, "production", agentid.Forbidden},
 		"a service account":             {f.bot, approved, "production", agentid.Forbidden},
+		"an enforcement point that runs as its agent": {
+			f.omar, f.addModuleAs(t, "embedded-ep", "approved", "agent"), "production", agentid.Conflict,
+		},
 	} {
 		_, err := f.creds.RegisterForModule(ctx, tt.caller, tt.module, newKey(t).input(), tt.environment, nil)
 		refusedWith(t, name, err, tt.kind)

@@ -37,7 +37,7 @@ func importAgentYAML(slug string, useCase uuid.UUID, extra ...string) string {
 	return strings.Join(lines, "\n") + "\n"
 }
 
-// yamlBody is the header of a file sent to importAgents.
+// yamlBody is the header of a file sent to importAgents, or of a manifest.
 var yamlBody = http.Header{"Content-Type": []string{"application/yaml"}}
 
 // importResultOf decodes the answer of an import, with the members of

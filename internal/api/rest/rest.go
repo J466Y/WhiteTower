@@ -23,6 +23,7 @@ import (
 	"github.com/J466Y/WhiteTower/internal/authz"
 	"github.com/J466Y/WhiteTower/internal/catalog"
 	"github.com/J466Y/WhiteTower/internal/inventory"
+	"github.com/J466Y/WhiteTower/internal/modules"
 	"github.com/J466Y/WhiteTower/internal/platform/auth"
 	"github.com/J466Y/WhiteTower/internal/platform/logging"
 	"github.com/J466Y/WhiteTower/internal/platform/ratelimit"
@@ -66,8 +67,10 @@ type Options struct {
 	// Catalog keeps the MCP servers, tools and models of the organization
 	// (plan P1-16).
 	Catalog *catalog.Catalog
-	// Credentials keeps the credentials of agents (plan P1-05).
+	// Credentials keeps the credentials of agents and modules (plan P1-05).
 	Credentials *agentid.Credentials
+	// Modules keeps the modules and their manifests (plan P1-07.1).
+	Modules *modules.Modules
 }
 
 // TokenExchanger validates and exchanges an OpenID Connect ID token for an API token.
@@ -85,11 +88,12 @@ type Server struct {
 	inventory   *inventory.Inventory
 	catalog     *catalog.Catalog
 	credentials *agentid.Credentials
+	modules     *modules.Modules
 	logger      *slog.Logger
 }
 
 // NewServer creates a new Server instance.
-func NewServer(tokens *authn.TokenStore, principals *authn.PrincipalStore, exchanger TokenExchanger, revocation *authn.EmergencyRevocation, auditLog *audit.Log, inv *inventory.Inventory, cat *catalog.Catalog, creds *agentid.Credentials, logger *slog.Logger) Server {
+func NewServer(tokens *authn.TokenStore, principals *authn.PrincipalStore, exchanger TokenExchanger, revocation *authn.EmergencyRevocation, auditLog *audit.Log, inv *inventory.Inventory, cat *catalog.Catalog, creds *agentid.Credentials, mods *modules.Modules, logger *slog.Logger) Server {
 	return Server{
 		tokens:      tokens,
 		principals:  principals,
@@ -99,6 +103,7 @@ func NewServer(tokens *authn.TokenStore, principals *authn.PrincipalStore, excha
 		inventory:   inv,
 		catalog:     cat,
 		credentials: creds,
+		modules:     mods,
 		logger:      logger,
 	}
 }
@@ -488,7 +493,7 @@ func (s Server) ExchangeToken(ctx context.Context, request gen.ExchangeTokenRequ
 func Handler(opts Options) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET "+BasePath+"/openapi.json", documentHandler())
-	strict := gen.NewStrictHandlerWithOptions(NewServer(opts.Tokens, opts.Principals, opts.Exchanger, opts.Revocation, opts.AuditLog, opts.Inventory, opts.Catalog, opts.Credentials, opts.Logger), []gen.StrictMiddlewareFunc{importBody, authorize(opts.Authorizer)},
+	strict := gen.NewStrictHandlerWithOptions(NewServer(opts.Tokens, opts.Principals, opts.Exchanger, opts.Revocation, opts.AuditLog, opts.Inventory, opts.Catalog, opts.Credentials, opts.Modules, opts.Logger), []gen.StrictMiddlewareFunc{yamlRequest, authorize(opts.Authorizer)},
 		gen.StrictHTTPServerOptions{
 			RequestErrorHandlerFunc:  requestError,
 			ResponseErrorHandlerFunc: responseError(opts.Logger),

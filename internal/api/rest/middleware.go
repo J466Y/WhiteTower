@@ -194,26 +194,35 @@ func authorize(az auth.Authorizer) gen.StrictMiddlewareFunc {
 	}
 }
 
-// importReadDeadline bounds how long the client of an import takes to send
-// its file, at most 1 MiB, so that a slow client cannot hold its place in
-// the gate of imports. It is a deadline of the network, on the real time
-// that net/http needs: nothing stores or compares it.
-const importReadDeadline = 30 * time.Second
-
-// importBody prepares the body of an import before the operation reads it,
-// once authorize has let the caller through: a file not sent as
-// application/yaml is refused, and the client has importReadDeadline to send
+// yamlReadDeadline bounds how long a client takes to send a YAML body: an
+// import's file, at most 1 MiB, so that a slow client cannot hold its place
+// in the gate of imports, or a module's manifest. It is a deadline of the
+// network, on the real time that net/http needs: nothing stores or compares
 // it.
-func importBody(next gen.StrictHandlerFunc, operation string) gen.StrictHandlerFunc {
-	if operation != "ImportAgents" {
+const yamlReadDeadline = 30 * time.Second
+
+// yamlBodies names what the body of each operation that takes YAML holds.
+var yamlBodies = map[string]string{
+	"ImportAgents":         "the file",
+	"RegisterModule":       "the manifest",
+	"UploadModuleManifest": "the manifest",
+}
+
+// yamlRequest prepares a YAML body, an import's file or a module's manifest,
+// before the operation reads it, once authorize has let the caller through:
+// a body not sent as application/yaml is refused, and the client has
+// yamlReadDeadline to send it.
+func yamlRequest(next gen.StrictHandlerFunc, operation string) gen.StrictHandlerFunc {
+	what, ok := yamlBodies[operation]
+	if !ok {
 		return next
 	}
 	return func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
 		if media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || media != "application/yaml" {
-			return nil, problem.New(problem.BadRequest, "the file must be sent as application/yaml")
+			return nil, problem.New(problem.BadRequest, what+" must be sent as application/yaml")
 		}
-		if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(importReadDeadline)); err != nil && !errors.Is(err, http.ErrNotSupported) {
-			return nil, fmt.Errorf("bounding the read of the file: %w", err)
+		if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(yamlReadDeadline)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			return nil, fmt.Errorf("bounding the read of the body: %w", err)
 		}
 		return next(ctx, w, r, request)
 	}

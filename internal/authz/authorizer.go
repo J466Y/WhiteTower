@@ -66,7 +66,17 @@ func (az *Authorizer) registerDefaults() {
 	az.operations["approveGlobalPolicy"] = PermissionPolicyGlobalApprove
 	az.operations["authorAgentPolicy"] = PermissionPolicyAgentAuthor
 	az.operations["approveAgentPolicy"] = PermissionPolicyAgentApprove
-	az.operations["manageModules"] = PermissionModuleManage
+	// Modules, their manifests and their credentials (plan P1-07.1): the
+	// registry and the credentials also refuse a service account every
+	// change but the revocation of a module's credential.
+	for _, op := range []string{
+		"listModules", "registerModule", "getModule", "revokeModule",
+		"listModuleManifests", "uploadModuleManifest", "getModuleManifest",
+		"approveModuleManifest", "declineModuleManifest", "retireModuleManifest",
+		"listModuleCredentials", "registerModuleCredential", "revokeModuleCredential", "rotateModuleCredential",
+	} {
+		az.operations[op] = PermissionModuleManage
+	}
 	az.operations["manageSettings"] = PermissionSettingsManage
 	az.operations["listTokens"] = PermissionIdentityMeRead
 	az.operations["createToken"] = PermissionIdentityMeRead

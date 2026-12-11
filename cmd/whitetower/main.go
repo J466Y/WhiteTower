@@ -30,6 +30,7 @@ import (
 	"github.com/J466Y/WhiteTower/internal/catalog"
 	"github.com/J466Y/WhiteTower/internal/govstate"
 	"github.com/J466Y/WhiteTower/internal/inventory"
+	"github.com/J466Y/WhiteTower/internal/modules"
 	"github.com/J466Y/WhiteTower/internal/platform/clock"
 	"github.com/J466Y/WhiteTower/internal/platform/config"
 	"github.com/J466Y/WhiteTower/internal/platform/db"
@@ -316,6 +317,9 @@ func serve(ctx context.Context, cfg config.Config, stdout io.Writer) error {
 	// their candidates to disable, and the job that keeps it from the audit
 	// log.
 	usage := catalog.NewUsage(catalog.UsageOptions{DB: database, Clock: clock.System, Logger: logger})
+	// Retiring an agent, or revoking a module, revokes every credential it
+	// has (T14, MAN-4), and tells every replica once it commits.
+	retirement := agentid.NewRetirement(writer, bus, logger)
 	inv := inventory.New(inventory.Options{
 		DB:          database,
 		Clock:       clock.System,
@@ -335,9 +339,8 @@ func serve(ctx context.Context, cfg config.Config, stdout io.Writer) error {
 		// Until plan P1-08 brings halts and drills, none covers an agent, so
 		// no agent reaches coverage C3.
 		HaltCoverage: inventory.NoHaltCoverage{},
-		// Retiring an agent revokes every credential it has (T14), and
-		// tells every replica once it commits.
-		Credentials: agentid.NewRetirement(writer, bus, logger),
+		// Retiring an agent revokes every credential it has (T14).
+		Credentials: retirement,
 	})
 	// The catalog of MCP servers, tools and models. The tooling reports that
 	// fill it arrive through the module API once plan P1-07 wires them. No
@@ -351,10 +354,19 @@ func serve(ctx context.Context, cfg config.Config, stdout io.Writer) error {
 	})
 
 	// The credentials of agents, which the inventory tells the owners of,
-	// and of modules, which plan P1-07 registers when it approves one.
+	// and of approved modules.
 	creds := agentid.New(agentid.Options{
 		DB: database, Clock: clock.System, Writer: writer, Authorizer: authorizer, Agents: inv, Bus: bus, Logger: logger,
 	})
+	// The modules and their manifests, whose events the catalog's emitters
+	// bind (MAN-6).
+	mods, err := modules.New(modules.Options{
+		DB: database, Clock: clock.System, Writer: writer, Authorizer: authorizer, Catalog: eventCatalog,
+		Credentials: retirement,
+	})
+	if err != nil {
+		return err
+	}
 	// The keys that sign access tokens: each replica reads their private
 	// halves from its key directory, and their rotation state from the
 	// database, which a leader job keeps, and serves their JWKS from memory.
@@ -412,6 +424,7 @@ func serve(ctx context.Context, cfg config.Config, stdout io.Writer) error {
 		Inventory:     inv,
 		Catalog:       cat,
 		Credentials:   creds,
+		Modules:       mods,
 	})
 	drain := server.NewDrain()
 	ready := health.NewReadiness(logger)

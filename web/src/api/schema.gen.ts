@@ -903,6 +903,310 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/modules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List modules
+         * @description Lists the registered modules, newest first, revoked ones included,
+         *     or only those of the status given. Whoever manages modules lists
+         *     them (`module.manage`): operators.
+         */
+        get: operations["listModules"];
+        put?: never;
+        /**
+         * Register a module with its first manifest
+         * @description Registers a module from its manifest (MAN-1), sent as
+         *     `application/yaml`: YAML, or JSON, which is YAML too. A manifest
+         *     whose first character after whitespace is `{` is read as JSON, and
+         *     must be I-JSON; any other is read as YAML under the YAML 1.2 Core
+         *     schema, without anchors, aliases, tags or duplicate keys, and with
+         *     every unquoted scalar that YAML 1.1 would read as something other
+         *     than a string quoted. The manifest is at most 64 KiB, must match
+         *     the manifest schema, and may only emit event types of the catalog
+         *     that the capabilities it declares may emit (MAN-6). It is refused
+         *     with `bad_request` that names what is wrong and where, and never
+         *     repeats what the manifest holds. The body must arrive within 30
+         *     seconds.
+         *
+         *     The module takes the manifest's `metadata.name` as its slug, and
+         *     its `spec.identity` and `spec.agents`, which every later manifest
+         *     must declare alike (MAN-3). A name registered already is refused
+         *     (`conflict`), and so is a registration while 100 modules wait for
+         *     approval. The module and its manifest wait for a person to approve
+         *     the manifest, which approves the module.
+         *
+         *     Only a person who manages modules registers one (`module.manage`),
+         *     never a service account.
+         */
+        post: operations["registerModule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/modules/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a module
+         * @description Returns the module. Whoever manages modules reads it (`module.manage`).
+         */
+        get: operations["getModule"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/modules/{id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke a module
+         * @description Revokes the module at once and for good (MAN-4). In the same
+         *     change, its approved manifests are retired, its pending manifests
+         *     declined and its credentials revoked, so that the token endpoint
+         *     issues its instances no more tokens. A revoked module takes no new
+         *     manifest and no new credential. A module revoked already is refused
+         *     (`conflict`). Only a person who manages modules revokes one
+         *     (`module.manage`), never a service account.
+         */
+        post: operations["revokeModule"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/modules/{id}/manifests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a module's manifests
+         * @description Lists the module's manifests, the latest upload first, whatever
+         *     their status, without their text. Whoever manages modules lists
+         *     them (`module.manage`).
+         */
+        get: operations["listModuleManifests"];
+        put?: never;
+        /**
+         * Upload a new manifest of a module
+         * @description Uploads a new manifest of the module, as `registerModule` reads it
+         *     and under the same rules, which waits for a person to approve it on
+         *     its own (MAN-3). It must declare the module's name, identity and
+         *     agents. A manifest that the module was given already, whatever its
+         *     status, is refused (`conflict`): a declined or retired manifest
+         *     never returns, and a change takes a new manifest. A module has at
+         *     most 5 manifests pending and 20 pending or approved at once; a
+         *     revoked module takes none. Only a person who manages modules
+         *     uploads one (`module.manage`), never a service account.
+         */
+        post: operations["uploadModuleManifest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/modules/{id}/manifests/{manifestId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a module's manifest
+         * @description Returns the manifest, with its canonical JSON, whose SHA-256 is the
+         *     manifest's `sha256`. Whoever manages modules reads it
+         *     (`module.manage`).
+         */
+        get: operations["getModuleManifest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/modules/{id}/manifests/{manifestId}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve a module's manifest
+         * @description Approves a pending manifest of the module (MAN-3). The approval of
+         *     a module's first manifest approves the module, which may then take
+         *     credentials. A manifest that is not pending, or a module that is
+         *     revoked, is refused (`conflict`). Only a person who manages modules
+         *     approves one (`module.manage`), never a service account. In the MVP
+         *     the person who uploaded the manifest may approve it; from Phase 2
+         *     another person must (R-19).
+         */
+        post: operations["approveModuleManifest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/modules/{id}/manifests/{manifestId}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decline a module's manifest
+         * @description Declines a pending manifest of the module, for good: the same
+         *     manifest is never uploaded again. A manifest that is not pending is
+         *     refused (`conflict`). Only a person who manages modules declines
+         *     one (`module.manage`), never a service account.
+         */
+        post: operations["declineModuleManifest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/modules/{id}/manifests/{manifestId}/retire": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retire a module's manifest
+         * @description Retires an approved manifest of the module, for good (MAN-3): a new
+         *     manifest never retires an old one by itself. A manifest that is not
+         *     approved is refused (`conflict`). Only a person who manages modules
+         *     retires one (`module.manage`), never a service account.
+         */
+        post: operations["retireModuleManifest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/modules/{id}/credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a module's credentials
+         * @description Lists the module's credentials, the public keys its instances
+         *     authenticate with at the token endpoint (AID-02), newest first,
+         *     revoked ones included. Whoever manages modules lists them
+         *     (`module.manage`); a service account lists none.
+         */
+        get: operations["listModuleCredentials"];
+        put?: never;
+        /**
+         * Register a credential of a module
+         * @description Registers a public key as a credential of the module, as
+         *     `registerAgentCredential` registers one of an agent, and under the
+         *     same rules of keys, environments and expiry, with at most 10 active
+         *     at once (AID-02, AID-04). The module's ID is the client ID. Only an
+         *     approved module whose instances authenticate as the module
+         *     (`spec.identity` `module`) takes one; an enforcement point that runs
+         *     inside an agent authenticates as that agent (`conflict`). Only a
+         *     person who manages modules registers one (`module.manage`), never a
+         *     service account.
+         */
+        post: operations["registerModuleCredential"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/modules/{id}/credentials/{thumbprint}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke a credential of a module
+         * @description Revokes the credential at once and for good (AID-05). Whoever
+         *     manages modules revokes one, and so does a service account with the
+         *     operator role, since a revocation only restricts. A credential
+         *     revoked already is refused (`conflict`). Revoking the module
+         *     revokes every credential it has.
+         */
+        post: operations["revokeModuleCredential"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/modules/{id}/credentials/{thumbprint}/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate a credential of a module
+         * @description Registers a new public key in place of the credential, and revokes
+         *     the credential, in one change that the audit log links, as
+         *     `rotateAgentCredential` does for an agent (AID-05). Only an approved
+         *     module rotates one. Only a person who manages modules rotates one
+         *     (`module.manage`), never a service account.
+         */
+        post: operations["rotateModuleCredential"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/use-cases": {
         parameters: {
             query?: never;
@@ -2520,9 +2824,9 @@ export interface components {
          */
         CredentialEnvironment: "production" | "non_production";
         /**
-         * @description A public key that the agent authenticates with at the token
-         *     endpoint, named by its RFC 7638 JWK thumbprint, the `kid` of the
-         *     assertions it signs. An expired credential stays active until it is
+         * @description A public key that an agent, or a module's instances, authenticate
+         *     with at the token endpoint, named by its RFC 7638 JWK thumbprint,
+         *     the `kid` of the assertions it signs. An expired credential stays active until it is
          *     revoked, but obtains no token.
          */
         Credential: {
@@ -2548,10 +2852,13 @@ export interface components {
             revokedAt?: string;
             revokedBy?: components["schemas"]["Actor"];
             /**
-             * @description Why it was revoked, by whoever revokedBy names; a retirement is the agent's (T14).
-             * @enum {string}
+             * @description Why it was revoked, by whoever revokedBy names: `revoked` (a
+             *     revocation), `rotated` (a rotation replaced it), `agent_retired`
+             *     (the agent's retirement, T14) or `module_revoked` (its module's
+             *     revocation, MAN-4). Later plans may add reasons, and a client
+             *     shows a reason it does not know as it is.
              */
-            revocationReason?: "revoked" | "rotated" | "agent_retired";
+            revocationReason?: string;
             /**
              * Format: date-time
              * @description When it last obtained a token, within an hour.
@@ -2561,6 +2868,108 @@ export interface components {
         CredentialList: {
             credentials: components["schemas"]["Credential"][];
             nextCursor?: string | null;
+        };
+        /**
+         * @description A module waits for the approval of its first manifest (`pending`),
+         *     is approved with it (`approved`), and its revocation is final
+         *     (`revoked`).
+         * @enum {string}
+         */
+        ModuleStatus: "pending" | "approved" | "revoked";
+        /**
+         * @description A module (MAN-3): its slug, which is the `metadata.name` of its
+         *     manifests, how its instances authenticate and which agents they
+         *     serve, which every manifest declares alike. What else a manifest
+         *     declares is in its manifests.
+         */
+        Module: {
+            /** Format: uuid */
+            id: string;
+            slug: string;
+            /**
+             * @description How its instances authenticate: as the agent they run inside
+             *     (`agent`), which only an enforcement point does, or with the
+             *     module's own credentials (`module`).
+             * @enum {string}
+             */
+            identity: "agent" | "module";
+            /**
+             * @description Which agents its instances serve: the agent they run inside
+             *     (`self`), the agents an operator binds to the module (`bound`),
+             *     or every agent (`all`).
+             * @enum {string}
+             */
+            agents: "self" | "bound" | "all";
+            status: components["schemas"]["ModuleStatus"];
+            /** Format: date-time */
+            registeredAt: string;
+            registeredBy: components["schemas"]["Actor"];
+            /** Format: date-time */
+            approvedAt?: string;
+            approvedBy?: components["schemas"]["Actor"];
+            /** Format: date-time */
+            revokedAt?: string;
+            revokedBy?: components["schemas"]["Actor"];
+        };
+        ModuleList: {
+            modules: components["schemas"]["Module"][];
+            nextCursor?: string | null;
+        };
+        /**
+         * @description A module manifest (`api/manifest/module-manifest.schema.json`), in
+         *     YAML or in JSON, of at most 64 KiB.
+         */
+        ModuleManifestText: string;
+        /**
+         * @description A manifest of a module, named by the SHA-256 of its RFC 8785
+         *     canonical JSON, with what the core reads of it. It waits for a
+         *     decision (`pending`), is approved or declined once, and an approved
+         *     manifest is retired once. A module may have several approved
+         *     manifests at once, one per version its instances run.
+         */
+        ModuleManifest: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            moduleId: string;
+            /** @description The SHA-256 of the manifest's canonical JSON, in lowercase hexadecimal. */
+            sha256: string;
+            /** @description The module's version that the manifest declares (`metadata.version`). */
+            version: string;
+            displayName?: string;
+            vendor: string;
+            capabilities: ("enforcement-point" | "policy-engine" | "runtime-control" | "event-source")[];
+            contractVersions: string[];
+            /** @description The event types that the module's instances may publish. */
+            emits: string[];
+            /** @enum {string} */
+            status: "pending" | "approved" | "declined" | "retired";
+            /** Format: date-time */
+            uploadedAt: string;
+            uploadedBy: components["schemas"]["Actor"];
+            /**
+             * Format: date-time
+             * @description When it was approved or declined.
+             */
+            decidedAt?: string;
+            decidedBy?: components["schemas"]["Actor"];
+            /** Format: date-time */
+            retiredAt?: string;
+            retiredBy?: components["schemas"]["Actor"];
+            /**
+             * @description The manifest's canonical JSON, whose SHA-256 is `sha256`. Only
+             *     `getModuleManifest` answers it.
+             */
+            canonical?: string;
+        };
+        ModuleManifestList: {
+            manifests: components["schemas"]["ModuleManifest"][];
+            nextCursor?: string | null;
+        };
+        /** @description A module that a registration created, and its first manifest. */
+        ModuleRegistration: {
+            module: components["schemas"]["Module"];
+            manifest: components["schemas"]["ModuleManifest"];
         };
         /** @description A public key, given once, as a JWK or as a PEM text, with the environment of its tokens. */
         RegisterCredentialRequest: {
@@ -3464,6 +3873,10 @@ export interface components {
         DelegateId: string;
         /** @description The credential's RFC 7638 JWK thumbprint, with SHA-256, in base64url without padding. */
         CredentialThumbprint: string;
+        /** @description The module's ID. */
+        ModuleId: string;
+        /** @description The manifest's ID. */
+        ManifestId: string;
         /** @description Where the page starts, as the previous page returned it in `nextCursor`. */
         Cursor: string;
         /** @description The page size. */
@@ -4521,6 +4934,381 @@ export interface operations {
             path: {
                 /** @description The agent's ID. */
                 id: components["parameters"]["AgentId"];
+                /** @description The credential's RFC 7638 JWK thumbprint, with SHA-256, in base64url without padding. */
+                thumbprint: components["parameters"]["CredentialThumbprint"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RotateCredentialRequest"];
+            };
+        };
+        responses: {
+            /** @description The new credential. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Credential"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listModules: {
+        parameters: {
+            query?: {
+                /** @description Only the modules of this status. */
+                status?: components["schemas"]["ModuleStatus"];
+                /** @description Where the page starts, as the previous page returned it in `nextCursor`. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description The page size. */
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the modules. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    registerModule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/yaml": components["schemas"]["ModuleManifestText"];
+            };
+        };
+        responses: {
+            /** @description The pending module and its manifest. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleRegistration"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getModule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The module's ID. */
+                id: components["parameters"]["ModuleId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The module. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Module"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    revokeModule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The module's ID. */
+                id: components["parameters"]["ModuleId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The revoked module. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Module"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listModuleManifests: {
+        parameters: {
+            query?: {
+                /** @description Where the page starts, as the previous page returned it in `nextCursor`. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description The page size. */
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path: {
+                /** @description The module's ID. */
+                id: components["parameters"]["ModuleId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the module's manifests. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleManifestList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    uploadModuleManifest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The module's ID. */
+                id: components["parameters"]["ModuleId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/yaml": components["schemas"]["ModuleManifestText"];
+            };
+        };
+        responses: {
+            /** @description The pending manifest. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleManifest"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getModuleManifest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The module's ID. */
+                id: components["parameters"]["ModuleId"];
+                /** @description The manifest's ID. */
+                manifestId: components["parameters"]["ManifestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The manifest. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleManifest"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    approveModuleManifest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The module's ID. */
+                id: components["parameters"]["ModuleId"];
+                /** @description The manifest's ID. */
+                manifestId: components["parameters"]["ManifestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The approved manifest. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleManifest"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    declineModuleManifest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The module's ID. */
+                id: components["parameters"]["ModuleId"];
+                /** @description The manifest's ID. */
+                manifestId: components["parameters"]["ManifestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The declined manifest. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleManifest"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    retireModuleManifest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The module's ID. */
+                id: components["parameters"]["ModuleId"];
+                /** @description The manifest's ID. */
+                manifestId: components["parameters"]["ManifestId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The retired manifest. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleManifest"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listModuleCredentials: {
+        parameters: {
+            query?: {
+                /** @description Where the page starts, as the previous page returned it in `nextCursor`. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description The page size. */
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path: {
+                /** @description The module's ID. */
+                id: components["parameters"]["ModuleId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of the module's credentials. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CredentialList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    registerModuleCredential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The module's ID. */
+                id: components["parameters"]["ModuleId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegisterCredentialRequest"];
+            };
+        };
+        responses: {
+            /** @description The credential. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Credential"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    revokeModuleCredential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The module's ID. */
+                id: components["parameters"]["ModuleId"];
+                /** @description The credential's RFC 7638 JWK thumbprint, with SHA-256, in base64url without padding. */
+                thumbprint: components["parameters"]["CredentialThumbprint"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The revoked credential. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Credential"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    rotateModuleCredential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The module's ID. */
+                id: components["parameters"]["ModuleId"];
                 /** @description The credential's RFC 7638 JWK thumbprint, with SHA-256, in base64url without padding. */
                 thumbprint: components["parameters"]["CredentialThumbprint"];
             };
