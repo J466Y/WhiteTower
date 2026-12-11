@@ -164,7 +164,7 @@ The plan lands in five pull requests (the maintainer's decision of 2026-12-03), 
 | --- | --- | --- |
 | 1. Credentials | 3; the module credentials of 7: register, list, revoke and rotate an agent's credentials, from a JWK or a PEM public key, ES256 or EdDSA only; their two event types; T14's revocation, through the hook into P1-04's lifecycle engine; a module's credential, always with an environment, for P1-07.1 to serve; migration `00019` | Done |
 | 2. Signing keys and discovery | 1, 2: ES256 token keys from files on every replica, their public halves and rotation state in `signing_keys`, and the leader job that promotes and retires them; the JWKS on both listeners, from memory; RFC 8414 metadata on the machine listener; the issuer, trust domain and key settings; a development key, and the Compose and Helm wiring; the audited `whitetower keys withdraw` command, whose runbook comes with pull request 4 | Done |
-| 3. Token endpoint, gate and access tokens | 4, 5, 6; the tokens of 7; the negative tests, fuzzing and rate limits of 10; ST-25 to ST-30: `/oauth2/token` with its checks before the database, the replay cache and its job, the gate, RFC 9068 tokens, the module API's verifier in place of `NoTokens`, and the events of issuance and refusal; go-jose v4 becomes a direct dependency | Not started |
+| 3. Token endpoint, gate and access tokens | 4, 5, 6; the tokens of 7; the negative tests, fuzzing and rate limits of 10; ST-25 to ST-30: `/oauth2/token` with its checks before the database, the replay cache and its job, the gate, RFC 9068 tokens, the module API's verifier in place of `NoTokens`, and the events of issuance and refusal; go-jose v4 becomes a direct dependency | Done |
 | 4. Client helper, design note and runbook | 9; the helper and vectors of 10; the acceptance tests: the Go helper in `pkg/`, P1-09's vectors in its `testdata`, the design note on per-task tokens, the key rotation runbook with emergency withdrawal, the rotation under load and the p95 load test | Not started |
 | 5. Workload identity (Should) | 8, after an RFC that the maintainer asks for | Not started |
 
@@ -287,3 +287,74 @@ Each test failed with its rule broken: each of the three times that a clock behi
 - A verifier outside the core should fetch the JWKS again when it meets an unknown `kid`, at most once every few seconds, as go-oidc does. That is for the plan that writes the reference enforcement point's verifier, or for a contract change through an RFC.
 
 **The review's decision on Secret propagation (2026-12-10).** A key added to a Kubernetes Secret mounted whole reaches the pods within about two minutes, the kubelet's sync period plus its cache, so a replica may publish a new key later than the leader. The promotion delay grows to cover it: `secretPropagation` (2 minutes) plus the cache's 300 s plus 60 s of skew, 8 minutes, and a test holds that `secretPropagation` is no shorter than `staleAfter`, so it covers a replica's late read of the database too. The retired window stays at 16 minutes 30 seconds.
+
+### 2026-12-10: token endpoint, gate and access tokens (pull request 3)
+
+The agent proposed the design before writing code, and the review decided its questions. They bind pull request 4 too.
+
+| Question | Decision |
+| --- | --- |
+| 1. The trust domain | `machine_identity.trust_domain`, required to serve, checked as a SPIFFE trust domain. The Helm chart requires it in its schema |
+| 2. The token lifetime | `machine_identity.token_lifetime`: 5 minutes by default, from 1 to 15 minutes |
+| 3. The resources | The module API is the only audience. Other resources are an option of `agentid.Tokens` that only tests set |
+| 4. A revoked credential's live tokens | They die with their credential. A token names its credential's thumbprint in `wt_credential`, and the verifier refuses a token without one. Each replica keeps in memory the credentials revoked within the longest token lifetime plus the clock skew. It reads them on start, on a notification and every 10 seconds, stops answering after 30 seconds without a read, and compares `revoked_at` with its own clock, never with `now()`. A revocation, a rotation and T14 notify once they commit, through an `AfterCommit` hook and `PublishCommitted` |
+| 5. The module API while the replica cannot answer for its keys | UNAVAILABLE whenever the JWKS would answer 503 |
+| 6. The JOSE header | An allow-list before go-jose: `alg`, `kid` and `typ`, each once and each a string. The verifier applies the same rule, with `typ: at+jwt` |
+| 7. Claims and parameters | `iss`, `sub`, `aud`, `exp`, `iat` and `jti` are required, and `nbf` is checked when present. Refused: a claim given twice, `act` and `may_act`, a parameter given twice, and a non-empty `scope`, with `invalid_scope`. `client_id` is accepted when it equals `iss`. Any other unknown parameter is ignored |
+| 8. Where the per-client limit sits | Right after the signature, before the claims |
+| 9. The rate limits | Per address, 50 per second with a burst of 1,000; per client, 5 per second with a burst of 500. Settings, with bounds. The eviction of `ratelimit` is reused |
+| 10. The cap on the database | `max(1, database.max_connections / 4)` slots per replica, a wait of 100 ms at most, then 503 with `Retry-After: 1` |
+| 11. The event types | `whitetower.access_token.issued.v1` and `whitetower.access_token.refused.v1` |
+| 12. The pull request | One, committed by area |
+
+**What it builds:**
+
+- **Migration `00022`.** The replay cache, `used_assertions`, gains `replayed_at`, so that a replay is audited once per `jti`, and checks of its client ID, a lowercase UUID, and of its `jti`, printable ASCII of at most 255 characters. A partial index on `machine_credentials.revoked_at` serves each replica's read of the recent revocations. `hack/db/schema_checks.sql` checks the new rules.
+- **The client assertions** (`internal/agentid`, `jws.go` and `assertion.go`). `ParseAssertion` runs before the database: at most 4 KiB in compact form; the protected header read by the core's own scan, which refuses a member given twice and any member but `alg`, `kid` and `typ`, each a string; `alg` ES256 or EdDSA, `kid` of a thumbprint's form, and `typ` absent, `JWT` or `client-authentication+jwt`, never `at+jwt`; then go-jose's parse, with the same algorithms; and `iss` and `sub` equal, a lowercase UUID. `Tokens.Authenticate` reads the credential by client and `kid`, with one indexed read, and verifies the signature with its typed public key, in the algorithm that the credential fixes. The claims follow decision 7: an expiry at most 5 minutes after `iat` and ahead of the core's clock, and an `iat` or `nbf` at most 60 seconds ahead.
+- **The issuance** (`agentid.Tokens`), in one transaction at read committed:
+  1. the `jti`, inserted per client, so that it is used up whatever the gate then decides; a replay is refused, and recorded once;
+  2. the gate, one plain read (`GateState`) of the credential, its holder's governance state, the fleet's and the governance head's committed version, which waits for no lock, as the review's decisions of 2026-12-03 say;
+  3. the token, signed with the replica's active key, and its event.
+
+  A refusal of a client whose signature verified is an event with its reason, which commits with the used `jti`. After commit, `last_used_at` is written at most once an hour per credential, with `SKIP LOCKED`, at the application's time. The leader job `used-assertions-cleanup` deletes, every minute, the used assertions that expired more than the skew ago, at most 10,000 per transaction.
+- **The access tokens** follow RFC 9068: `typ: at+jwt` and `kid`; `iss`, `sub` (`spiffe://<trust domain>/agent/<agent ID>` or `.../module/<module ID>`), `aud`, `client_id`, `exp`, `iat` and `jti`; for an agent, `wt_agent_id`, `wt_env`, `wt_risk_tier`, `wt_owner` and `wt_state_version`; for a module, `wt_env` and `wt_state_version`; and for both, `wt_credential`. A token never outlives its credential's expiry.
+- **The verifier** (`agentid.Verifier`) checks a token from the key set's memory: the header's allow-list with `typ: at+jwt`, ES256 with a key of the replica's JWKS, the issuer, the module API as audience, a lifetime of at most 15 minutes, a subject of the trust domain that `client_id` and `wt_agent_id` match, an environment, a state version, a `jti` of the core's form, and a credential that is not revoked. It answers for nothing while the JWKS would answer 503.
+- **The key set** (`agentid.KeySet`) also keeps the verifying keys, and the credentials revoked within 16 minutes, the longest lifetime plus the skew, read with the keys. `agentid.Credentials` and `agentid.Retirement` announce a revocation on `agentid.CredentialsChannel` once it commits, and the key set subscribes to it.
+- **The token endpoint** (`internal/api/oauth`, `token.go`), at `POST /oauth2/token` on the machine listener. It checks each request in the order of the review's decision, the cheap checks first: the size, at most 8 KiB, and the limit per address; whether the replica can sign, from memory; the form, each parameter once, the grant type, the assertion type, no scope and one resource that the core serves; the assertion's form; a slot of the endpoint's share of the pool; the credential and the signature, then the limit per client; then the issuance. Every refusal is an OAuth error in the core's own words, with status 400 (413 over the size, 429 or 503 with `Retry-After`), and no response is cached.
+- **The module API** authenticates calls with `moduleapi.Tokens`, which replaces `NoTokens`: one Authorization header with a Bearer token, the caller as its token describes it, and UNAVAILABLE while the verifier cannot answer (P1-07.1's progress notes of 2026-12-10).
+- **Two event types of the core.** `whitetower.access_token.issued.v1` names the client, the credential by thumbprint, the resource, the environment, the token's ID and expiry and the state version. `whitetower.access_token.refused.v1` names the client, the credential, the resource and a reason from a fixed list. An agent's events have the agent as subject.
+- **The settings** `machine_identity.trust_domain`, `token_lifetime`, `token_rate_limit`, `token_rate_burst`, `token_client_rate_limit` and `token_client_rate_burst`, and **the metrics** `whitetower_access_tokens_issued_total{holder}` and `whitetower_token_requests_refused_total{reason}`, whose reasons form a fixed list.
+- **The wiring.** `cmd/whitetower/main.go` makes the issuance, the endpoint and the verifier, subscribes the key set to the revocations, and runs the cleanup job. Both Compose stacks and `task run` use the trust domain `whitetower.localhost`; the Helm chart requires `machineIdentity.trustDomain`. go-jose v4 becomes a direct dependency, as the plan's notes for implementers ask.
+
+**The event volume.** VOLUME_TBD
+
+**Tests:**
+
+- The assertions, without a database: the header's allow-list, member by member, each refusal in the core's own words; the issuer and the subject; every claim of decision 7, at its bound and past it. Two fuzz tests, `FuzzParseAssertion` and `FuzzVerify`, run for 60 seconds each: whatever the input, a refusal is the core's own error and repeats nothing of it.
+- The verifier, on a key set in memory: it takes the tokens that the core issues, for an agent and a module, and refuses every other form (algorithm, header, issuer, audience, times, subject, trust domain, client ID, environment, state version, `jti`, a missing or revoked credential, `act`); it answers for nothing while stale or without the active key's private half.
+- The issuance, on PostgreSQL and a fake clock: tokens for agents and modules, with their claims and events; only the resources configured; the gate's table of lifecycle states, environments, halts, suspensions, the fleet's halt and the module's approval; revoked and expired credentials, and a token capped by its credential's expiry; a replay refused and recorded once; an assertion used up whatever the gate decides; each refused claim recorded with its reason; the signature with the client's registered key and algorithm, and algorithm confusion; a halt committed before the request refuses it, and the gate waits for no lock that a halt holds; the last use, hourly, never waiting for a locked row, at the application's time; the cleanup, in batches, keeping the skew; no token while the replica cannot sign; a revoked credential's live tokens refused on every replica; a revocation announced once it commits, and only then.
+- The endpoint, over HTTP: a standard OAuth client (`golang.org/x/oauth2/clientcredentials`) gets a token, which go-oidc verifies with the JWKS; every refusal of decision 7, with its code, its fixed text and no cache; the limits per address and per client, a forged request using up none of the client's bucket; while the replica cannot sign, 503 before the form is read; and a flood beyond the slots answers 503 with `Retry-After: 1` while a halt commits on the same pool.
+- The module API takes one Bearer token, gives its handlers the caller, and refuses every other form; it answers UNAVAILABLE while the verifier cannot answer. The listeners route the token path to the endpoint.
+- The server: it issues a token at its machine listener with the issuer and trust domain of its settings, and its module API takes it. The packaging: each stack, `task run` and the chart give the core a trust domain, and the chart's schema refuses a missing or malformed one.
+
+Each test failed with its rule broken, 80 cases in all, among them: each member of the header's allow-list, a member given twice, the `kid`'s form, `typ: at+jwt`, `iss` equal to `sub`, each claim's bound, `act`, each step of the gate, the module API's exception, the `jti` used up before the gate, the replay recorded once, the hourly last use and its `SKIP LOCKED`, the gate's plain read, the cleanup's skew and batches, the algorithm that the credential fixes, the verifier's audience, lifetime, trust domain, `wt_credential` and revocations, the revoked window and its clock, the staleness, the announcement after commit, the order of the endpoint's checks, the per-client limit after the signature, the slots and their wait, `Retry-After`, the fixed texts, the parameters given once, `no-store`, UNAVAILABLE, the Bearer scheme, the main wiring of the endpoint and of the verifier's trust domain, and the trust domain of the chart, the stacks and `task run`.
+
+**Differences from the plan:**
+
+- Step 6's claims gain `wt_credential`, the thumbprint of the credential that obtained the token, so that a verifier refuses the live tokens of a revoked credential (decision 4). A module's tokens carry no `wt_agent_id`, `wt_risk_tier` or `wt_owner`.
+- The review asked for the agent or the module as the subject of the events. The envelope's subject is an agent's ID (contracts), so a module's events have none; their `client` member names the module.
+- Step 4 allows any configured audience: the module API is the only one (decision 3).
+- Step 4 asks for `iat` and `nbf` within 60 seconds of skew. They may be 60 seconds ahead of the core's clock at most; an older `iat` is bounded by the expiry, at most 5 minutes after it.
+- The review updates DC-1 of the threat model, as its decision of 2026-12-03 on a retired agent's delivery period says, and T-26 for the endpoint's order and cap. This pull request leaves the threat model as it is.
+
+**Known limits:**
+
+- With the defaults, a client's bucket refills 300 of its 500 requests in a minute, but `ratelimit` sweeps a bucket idle for a minute: a client that pauses for a minute gets its whole burst again. It can make about 500 requests a minute at most, each verified and audited.
+- Behind a proxy or a NAT gateway, every client shares one address, until P1-12 brings trusted proxies.
+- A flood from many addresses can deny agents their tokens, so that they fail closed, but never delays a halt: the cap leaves three quarters of the pool (the review's decision of 2026-12-03).
+
+**Follow-ups:**
+
+- P1-07.1 pull request 3 has not merged: when its `RevokeModule` revokes a module's credentials, it announces them on `agentid.CredentialsChannel` once it commits, as the credentials' writers do here.
+- Step 10's nightly long fuzzing run needs a CI workflow, which agents do not edit: the maintainer's.
+- Pull request 4: the Go helper and P1-09's vectors, the design note on per-task tokens, the runbook of the rotation and of the emergency withdrawal, and the p95 load test.
