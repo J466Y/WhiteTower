@@ -44,14 +44,14 @@ CROSS JOIN whitetower.governance_head h
 WHERE c.id = sqlc.arg(id);
 
 -- name: TouchCredential :exec
--- Records that an active credential was used, at the time given from the
--- application's clock, unless it was recorded after the time given, or a
+-- Records that an active credential was used at used_at, from the
+-- application's clock, unless its last use is later than used_before, or a
 -- writer holds the credential's row: it never waits for one.
 UPDATE whitetower.machine_credentials c SET last_used_at = sqlc.arg(used_at)
 WHERE c.id = (
   SELECT u.id FROM whitetower.machine_credentials u
   WHERE u.id = sqlc.arg(id) AND u.status = 'active'
-    AND (u.last_used_at IS NULL OR u.last_used_at < sqlc.arg(used_before))
+    AND (u.last_used_at IS NULL OR u.last_used_at <= sqlc.arg(used_before))
   FOR UPDATE SKIP LOCKED);
 
 -- name: DeleteExpiredAssertions :execrows

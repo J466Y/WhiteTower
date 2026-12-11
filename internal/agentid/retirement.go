@@ -3,6 +3,7 @@ package agentid
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -10,6 +11,7 @@ import (
 	"github.com/J466Y/WhiteTower/internal/agentid/agentiddb"
 	"github.com/J466Y/WhiteTower/internal/audit"
 	"github.com/J466Y/WhiteTower/internal/platform/db"
+	"github.com/J466Y/WhiteTower/internal/platform/notify"
 )
 
 // Retirement revokes the credentials of an agent that retires (T14; plan
@@ -20,12 +22,16 @@ import (
 // which reads the inventory, so that cmd/whitetower/main.go makes it before
 // the inventory.
 type Retirement struct {
-	writer *audit.Writer
+	writer   *audit.Writer
+	announce announcer
 }
 
 // NewRetirement returns the retirement of credentials, which records its
-// events through writer.
-func NewRetirement(writer *audit.Writer) *Retirement { return &Retirement{writer: writer} }
+// events through writer, and announces its revocations on bus once the
+// retirement commits.
+func NewRetirement(writer *audit.Writer, bus notify.Bus, logger *slog.Logger) *Retirement {
+	return &Retirement{writer: writer, announce: announcer{bus: bus, logger: logger}}
+}
 
 // Retire revokes every active credential of the agent, in tx, for the
 // reason agent_retired, by the person who retires it, at the time given, and
@@ -46,6 +52,9 @@ func (r *Retirement) Retire(ctx context.Context, tx *db.Tx, agentID, by uuid.UUI
 	// Only a person retires an agent (plan P1-04, the maintainer's decision
 	// of 2026-11-12).
 	actor := map[string]any{"type": "human", "id": by.String()}
+	if len(revoked) > 0 {
+		r.announce.revoked(tx)
+	}
 	h := holder{kind: "agent", id: agentID}
 	for _, thumbprint := range revoked {
 		if err := recordRevoked(ctx, r.writer, tx, h, thumbprint, "agent_retired", "", actor); err != nil {

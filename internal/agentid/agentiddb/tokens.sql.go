@@ -182,7 +182,7 @@ UPDATE whitetower.machine_credentials c SET last_used_at = $1
 WHERE c.id = (
   SELECT u.id FROM whitetower.machine_credentials u
   WHERE u.id = $2 AND u.status = 'active'
-    AND (u.last_used_at IS NULL OR u.last_used_at < $3)
+    AND (u.last_used_at IS NULL OR u.last_used_at <= $3)
   FOR UPDATE SKIP LOCKED)
 `
 
@@ -192,8 +192,8 @@ type TouchCredentialParams struct {
 	UsedBefore *time.Time
 }
 
-// Records that an active credential was used, at the time given from the
-// application's clock, unless it was recorded after the time given, or a
+// Records that an active credential was used at used_at, from the
+// application's clock, unless its last use is later than used_before, or a
 // writer holds the credential's row: it never waits for one.
 func (q *Queries) TouchCredential(ctx context.Context, arg TouchCredentialParams) error {
 	_, err := q.db.Exec(ctx, touchCredential, arg.UsedAt, arg.ID, arg.UsedBefore)

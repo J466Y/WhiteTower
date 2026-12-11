@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"log/slog"
 	"slices"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/J466Y/WhiteTower/internal/platform/clock"
 	"github.com/J466Y/WhiteTower/internal/platform/db"
 	"github.com/J466Y/WhiteTower/internal/platform/logging"
+	"github.com/J466Y/WhiteTower/internal/platform/notify"
 )
 
 // The credentials of agents and modules (plan P1-05, step 3; AID-02, AID-05,
@@ -91,6 +93,9 @@ type Options struct {
 	Authorizer auth.Authorizer
 	// Agents tells who owns an agent.
 	Agents Agents
+	// Bus tells every replica of a revocation, once it commits.
+	Bus    notify.Bus
+	Logger *slog.Logger
 }
 
 // Credentials keeps the credentials of agents and modules.
@@ -100,11 +105,45 @@ type Credentials struct {
 	writer     *audit.Writer
 	authorizer auth.Authorizer
 	agents     Agents
+	announce   announcer
 }
 
 // New returns the credentials.
 func New(opts Options) *Credentials {
-	return &Credentials{db: opts.DB, clk: opts.Clock, writer: opts.Writer, authorizer: opts.Authorizer, agents: opts.Agents}
+	return &Credentials{
+		db: opts.DB, clk: opts.Clock, writer: opts.Writer, authorizer: opts.Authorizer, agents: opts.Agents,
+		announce: announcer{bus: opts.Bus, logger: opts.Logger},
+	}
+}
+
+// CredentialsChannel is the channel on which a revocation of credentials is
+// announced, once it commits: each replica's KeySet subscribes to it, and
+// reads at once the credentials revoked, whose live tokens its verifier
+// refuses.
+const CredentialsChannel = "machine_credentials"
+
+// announcer tells every replica that credentials were revoked.
+type announcer struct {
+	bus    notify.Bus
+	logger *slog.Logger
+}
+
+// revoked announces the revocations of tx once it commits, in a statement
+// of its own (docs/development/internals.md): never inside the
+// transaction, since the retirement of an agent (T14) revokes in a
+// transaction that holds the governance version counter, which must never
+// wait for PostgreSQL's notification lock as it commits. A notification only
+// asks the replicas to read sooner, so a failure leaves the revocation as it
+// is: they read it within refreshEvery.
+func (a announcer) revoked(tx *db.Tx) {
+	tx.AfterCommit(func(ctx context.Context) {
+		ctx, cancel := context.WithTimeout(ctx, announceTimeout)
+		defer cancel()
+		if err := a.bus.PublishCommitted(ctx, CredentialsChannel, "revoked"); err != nil {
+			a.logger.WarnContext(ctx, "credentials: announcing a revocation failed; the replicas read it within 10 seconds",
+				"error", err.Error())
+		}
+	})
 }
 
 // Credential is a credential as the API shows it.
@@ -558,6 +597,7 @@ func (c *Credentials) revoke(ctx context.Context, tx *db.Tx, h holder, id uuid.U
 		// revoked it since it was read.
 		return fmt.Errorf("revoking the credential %s: it was not active", thumbprint)
 	}
+	c.announce.revoked(tx)
 	return recordRevoked(ctx, c.writer, tx, h, thumbprint, reason, replacedBy, actorOf(caller))
 }
 
