@@ -5,6 +5,7 @@
 package ratelimit
 
 import (
+	"math"
 	"net/netip"
 	"sync"
 	"time"
@@ -16,8 +17,8 @@ import (
 // keys share one bucket until idle ones are dropped.
 const MaxKeys = 100_000
 
-// sweepEvery is how often idle buckets are dropped; a bucket idle that long
-// has refilled, and is no different from a new one.
+// sweepEvery is how often the limiter looks for idle buckets to drop, and
+// the least time a bucket stays idle before it is dropped.
 const sweepEvery = time.Minute
 
 const overflow = "overflow"
@@ -26,6 +27,10 @@ const overflow = "overflow"
 type Limiter struct {
 	limit rate.Limit
 	burst int
+	// idle is how long a bucket stays unused before it is dropped: long
+	// enough for it to have refilled, so that the new bucket that its key
+	// gets next holds no more than the old one would have.
+	idle time.Duration
 
 	mu      sync.Mutex
 	buckets map[string]*bucket
@@ -40,7 +45,19 @@ type bucket struct {
 // New returns a limiter that allows each key perSecond requests per second
 // on average, and burst at once.
 func New(perSecond float64, burst int) *Limiter {
-	return &Limiter{limit: rate.Limit(perSecond), burst: burst, buckets: map[string]*bucket{}}
+	return &Limiter{limit: rate.Limit(perSecond), burst: burst, idle: idleTime(perSecond, burst), buckets: map[string]*bucket{}}
+}
+
+// idleTime returns how long a bucket must stay unused before it is dropped:
+// the time it takes to refill from empty, burst / perSecond, and sweepEvery
+// at least. A bucket whose refill takes longer than a time.Duration holds is
+// never dropped, nor is one that never refills.
+func idleTime(perSecond float64, burst int) time.Duration {
+	refill := math.Ceil(float64(burst) / perSecond * float64(time.Second))
+	if !(refill < math.MaxInt64) {
+		return math.MaxInt64
+	}
+	return max(sweepEvery, time.Duration(refill))
 }
 
 // Allow takes a token from the key's bucket at now. When there is none, it
@@ -49,7 +66,7 @@ func (l *Limiter) Allow(key string, now time.Time) (bool, time.Duration) {
 	l.mu.Lock()
 	if now.Sub(l.swept) >= sweepEvery {
 		for k, b := range l.buckets {
-			if now.Sub(b.used) >= sweepEvery {
+			if now.Sub(b.used) >= l.idle {
 				delete(l.buckets, k)
 			}
 		}

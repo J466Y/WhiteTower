@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +31,7 @@ import (
 	"github.com/J466Y/WhiteTower/internal/platform/db"
 	"github.com/J466Y/WhiteTower/internal/platform/db/dbtest"
 	"github.com/J466Y/WhiteTower/internal/platform/keys"
+	"github.com/J466Y/WhiteTower/internal/platform/notify"
 )
 
 var epoch = time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
@@ -62,6 +64,7 @@ func setup(t *testing.T) *fixture {
 	opts := agentid.Options{
 		DB: pool, Clock: clk, Writer: audit.NewWriter(eventCatalog, clk), Authorizer: authz.NewAuthorizer(),
 		Agents: inventory.New(inventory.Options{DB: pool, Clock: clk, HaltCoverage: inventory.NoHaltCoverage{}}),
+		Bus:    notify.NewMemory(), Logger: slog.New(slog.DiscardHandler),
 	}
 	f := &fixture{database: database, pool: pool, clk: clk, opts: opts, creds: agentid.New(opts)}
 	f.olivia, f.dave, f.otto = f.person(t, "Olivia Owner", "owner"), f.person(t, "Dave Delegate", "owner"), f.person(t, "Otto Owner", "owner")
@@ -92,8 +95,8 @@ func (f *fixture) serviceAccount(t *testing.T, roles ...string) auth.Principal {
 }
 
 // addAgent adds an agent in the lifecycle state given, with its governance
-// state, which Olivia owns, Dave is a delegate of, and Otto created, as plan
-// P1-04 would.
+// state and the attributes that tokens carry, which Olivia owns, Dave is a
+// delegate of, and Otto created, as plan P1-04 would.
 func (f *fixture) addAgent(t *testing.T, slug, state string) uuid.UUID {
 	t.Helper()
 	useCase, agent := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
@@ -112,8 +115,10 @@ func (f *fixture) addAgent(t *testing.T, slug, state string) uuid.UUID {
 		  lifecycle_state, suspended_from, suspension_reason, suspended_at, retired_at, harness)
 		VALUES ($1, $2, $2, 'An agent.', 'in_house', 'low', $3, $4, $5, $6, $7, $8, $9, '{"framework": "langgraph"}')`,
 		agent, slug, useCase, otto, state, suspendedFrom, reason, suspendedAt, retiredAt)
-	f.exec(t, `INSERT INTO whitetower.governance_state (agent_id, lifecycle_state, lease_ttl_seconds, state_version)
-		VALUES ($1, $2, 30, whitetower.next_governance_version())`, agent, state)
+	f.exec(t, `INSERT INTO whitetower.governance_state (agent_id, lifecycle_state, lease_ttl_seconds, attributes, state_version)
+		VALUES ($1, $2, 30, jsonb_build_object('slug', $3::text, 'kind', 'in_house', 'risk_tier', 'low',
+		  'data_categories', '[]'::jsonb, 'labels', '{}'::jsonb, 'owner_id', $4::uuid), whitetower.next_governance_version())`,
+		agent, state, slug, uuid.MustParse(f.olivia.ID))
 	for _, o := range []struct {
 		who  auth.Principal
 		role string

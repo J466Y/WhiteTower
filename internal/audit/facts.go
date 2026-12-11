@@ -61,8 +61,12 @@ var rules = map[string]rule{
 	// The token keys' rotation and withdrawal (plan P1-05): the core acted,
 	// on schedule or at the command of someone with access to the
 	// deployment, whom no event can name.
-	"whitetower.signing_key.changed.v1":     {action: "change", fixed: "success"},
-	"whitetower.signing_key.withdrawn.v1":   {fixed: "success", reason: "reason"},
+	"whitetower.signing_key.changed.v1":   {action: "change", fixed: "success"},
+	"whitetower.signing_key.withdrawn.v1": {fixed: "success", reason: "reason"},
+	// The token endpoint (plan P1-05): the agent or the module that asked
+	// for the token acted.
+	"whitetower.access_token.issued.v1":     {actor: "client", fixed: "success"},
+	"whitetower.access_token.refused.v1":    {actor: "client", fixed: "failure", reason: "reason"},
 	"whitetower.policy.version_approved.v1": {actor: "approver"},
 	"whitetower.halt.issued.v1":             {actor: "issuer", reason: "reason"},
 	"whitetower.halt.released.v1":           {actor: "approved_by", reason: "reason"},

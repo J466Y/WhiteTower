@@ -2,6 +2,7 @@ package agentid
 
 import (
 	"context"
+	"crypto"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -33,6 +34,11 @@ const (
 	staleAfter = 30 * time.Second
 	// readTimeout bounds a read of the database.
 	readTimeout = 2 * time.Second
+	// revokedWindow is how long the tokens of a revoked credential may
+	// live: the gate refuses the credential once its revocation commits, and
+	// the last token issued before lives for maxTokenLifetime at most, on
+	// clocks clockSkew apart.
+	revokedWindow = maxTokenLifetime + clockSkew
 )
 
 // Why a replica cannot sign access tokens, as the metric
@@ -64,11 +70,13 @@ type KeySetOptions struct {
 }
 
 // KeySet is a replica's token keys, in memory: the keys of its directory
-// whose rotation state allows them, as a JWKS ready to serve, and the active
-// key, which signs. A request reads neither the database nor a file. Run
-// reads the directory and the database every refreshEvery, and at once when
-// a change is announced: KeySet is the notify.Subscriber of the channel
-// signing_keys.
+// whose rotation state allows them, as a JWKS ready to serve and as the keys
+// that verify access tokens, the active key, which signs, and the
+// credentials revoked within revokedWindow, whose live tokens the verifier
+// refuses. A request reads neither the database nor a file. Run reads the
+// directory and the database every refreshEvery, and at once when a change
+// is announced: KeySet is the notify.Subscriber of the channels KeysChannel
+// and CredentialsChannel.
 type KeySet struct {
 	db      *db.DB
 	clk     clock.Clock
@@ -96,6 +104,11 @@ type keyState struct {
 	published int
 	active    keys.Signer // nil when the replica cannot sign
 	reason    string      // why it cannot sign, empty when it can
+	// verifiers are the public halves of the keys of the JWKS, by kid.
+	verifiers map[string]crypto.PublicKey
+	// revoked are the thumbprints of the credentials revoked within
+	// revokedWindow.
+	revoked map[string]bool
 }
 
 // JWKS is a JSON Web Key Set (RFC 7517, section 5), as served.
@@ -114,7 +127,8 @@ func NewKeySet(opts KeySetOptions) *KeySet {
 	}
 }
 
-// Receive implements notify.Subscriber: a change of the keys was announced.
+// Receive implements notify.Subscriber: a change of the keys, or a
+// revocation of credentials, was announced.
 func (s *KeySet) Receive(string) { s.poke() }
 
 // Resync implements notify.Subscriber: a change may have been missed.
@@ -147,11 +161,24 @@ func (s *KeySet) Run(ctx context.Context) {
 
 // JWKS returns the keys that verify access tokens, or ErrKeysUnavailable.
 func (s *KeySet) JWKS() (JWKS, error) {
-	st, reason := s.current()
-	if reason == reasonStale || reason == reasonPrivateKeyMissing {
-		return JWKS{}, fmt.Errorf("%w: %s", ErrKeysUnavailable, reason)
+	st, err := s.verification()
+	if err != nil {
+		return JWKS{}, err
 	}
 	return st.jwks, nil
+}
+
+// verification returns what verifies access tokens: the keys of the JWKS
+// and the credentials revoked recently. It returns ErrKeysUnavailable
+// whenever the JWKS would answer 503, so that the verifier and the JWKS
+// follow one rule, and a replica never verifies with keys that it cannot
+// answer for (the review's decision on question 5).
+func (s *KeySet) verification() (*keyState, error) {
+	st, reason := s.current()
+	if reason == reasonStale || reason == reasonPrivateKeyMissing {
+		return nil, fmt.Errorf("%w: %s", ErrKeysUnavailable, reason)
+	}
+	return st, nil
 }
 
 // Signer returns the active key, which signs access tokens, or
@@ -190,6 +217,7 @@ func (s *KeySet) refresh(ctx context.Context) {
 	next := &keyState{held: s.readDir()}
 	if prev := s.state.Load(); prev != nil {
 		next.readAt, next.jwks, next.published, next.active, next.reason = prev.readAt, prev.jwks, prev.published, prev.active, prev.reason
+		next.verifiers, next.revoked = prev.verifiers, prev.revoked
 	}
 	if err := s.read(ctx, next); err != nil {
 		level := slog.LevelDebug
@@ -227,20 +255,32 @@ func (s *KeySet) readDir() map[string]keys.DirKey {
 }
 
 // read reads the rotation state of the keys held, and of the active key, and
-// sets what follows from it.
+// the credentials revoked recently, and sets what follows from them. Both
+// windows start from the replica's clock, as the times they compare with
+// come from the application's.
 func (s *KeySet) read(ctx context.Context, st *keyState) error {
 	ctx, cancel := context.WithTimeout(ctx, readTimeout)
 	defer cancel()
 	now := s.clk.Now()
-	retiredAfter := now.Add(-retiredWindow)
-	rows, err := agentiddb.New(s.db).PublishedTokenKeys(ctx, agentiddb.PublishedTokenKeysParams{
+	retiredAfter, revokedAfter := now.Add(-retiredWindow), now.Add(-revokedWindow)
+	q := agentiddb.New(s.db)
+	rows, err := q.PublishedTokenKeys(ctx, agentiddb.PublishedTokenKeysParams{
 		KeyIds: slices.Sorted(maps.Keys(st.held)), RetiredAfter: &retiredAfter,
 	})
 	if err != nil {
 		return err
 	}
+	revoked, err := q.RevokedCredentials(ctx, &revokedAfter)
+	if err != nil {
+		return err
+	}
+	st.revoked = make(map[string]bool, len(revoked))
+	for _, thumbprint := range revoked {
+		st.revoked[thumbprint] = true
+	}
 	// An empty set is a list, never null.
 	published := []map[string]string{}
+	st.verifiers = map[string]crypto.PublicKey{}
 	st.active, st.reason = nil, reasonNoActiveKey
 	for _, r := range rows {
 		k, held := st.held[r.KeyID]
@@ -254,6 +294,7 @@ func (s *KeySet) read(ctx context.Context, st *keyState) error {
 			jwk := k.Key.PublicJWK()
 			jwk["kid"], jwk["alg"], jwk["use"] = r.KeyID, k.Key.Algorithm(), "sig"
 			published = append(published, jwk)
+			st.verifiers[r.KeyID] = k.Key.Public()
 		}
 	}
 	body, err := json.Marshal(map[string]any{"keys": published})

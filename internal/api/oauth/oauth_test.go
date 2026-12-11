@@ -143,7 +143,7 @@ func TestAStandardClientConfiguresItselfAndVerifiesAToken(t *testing.T) {
 	var handler http.Handler
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { handler.ServeHTTP(w, r) }))
 	defer srv.Close()
-	handler = oauth.Handler(srv.URL, set)
+	handler = oauth.Handler(srv.URL, set, http.NotFoundHandler())
 
 	meta := get(t, srv.URL+oauth.MetadataPath)
 	if meta.status != http.StatusOK || meta.header.Get("Content-Type") != "application/json" ||
@@ -209,7 +209,7 @@ func (f fakeKeys) JWKS() (agentid.JWKS, error) { return f.doc, f.err }
 // ETag, by weak comparison.
 func TestTheJWKSIsKeptForFiveMinutesAndRevalidated(t *testing.T) {
 	doc := agentid.JWKS{Body: []byte(`{"keys":[]}`), ETag: `"abc"`}
-	for _, h := range []http.Handler{oauth.Handler("https://whitetower-machine.example.org", fakeKeys{doc: doc}), oauth.JWKSHandler(fakeKeys{doc: doc})} {
+	for _, h := range []http.Handler{oauth.Handler("https://whitetower-machine.example.org", fakeKeys{doc: doc}, http.NotFoundHandler()), oauth.JWKSHandler(fakeKeys{doc: doc})} {
 		srv := httptest.NewServer(h)
 		if a := get(t, srv.URL+oauth.JWKSPath); a.status != http.StatusOK || string(a.body) != `{"keys":[]}` ||
 			a.header.Get("Content-Type") != "application/jwk-set+json" ||

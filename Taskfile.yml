@@ -116,6 +116,7 @@ tasks:
       WT_AUDIT_CHECKPOINT_KEY_FILE: deploy/compose/dev/secrets/audit-checkpoint-key
       WT_MACHINE_IDENTITY_ISSUER: https://127.0.0.1:9443
       WT_MACHINE_IDENTITY_TOKEN_KEY_DIR: deploy/compose/dev/secrets/token-signing-keys
+      WT_MACHINE_IDENTITY_TRUST_DOMAIN: whitetower.localhost
       # Sign-in through the Keycloak of `task dev`, which the core reaches at
       # the issuer, as browsers do. Keycloak defines no groups scope: the
       # client's own mapper puts the groups in the ID token.

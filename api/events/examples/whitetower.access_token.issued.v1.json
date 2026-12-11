@@ -1,0 +1,21 @@
+{
+  "specversion": "1.0",
+  "id": "0192f1d0-3c5a-7e21-8a4b-0000000000b1",
+  "source": "/core",
+  "type": "whitetower.access_token.issued.v1",
+  "time": "2026-12-10T10:15:02.318Z",
+  "subject": "0192f1c2-7a3b-7c4d-8e5f-000000000001",
+  "datacontenttype": "application/json",
+  "data": {
+    "client": {
+      "type": "agent",
+      "id": "0192f1c2-7a3b-7c4d-8e5f-000000000001"
+    },
+    "thumbprint": "kPrK_qmxVWaYVA9wwBF6Iuo3vVzz7TxHCTwXBygrS4k",
+    "resource": "https://machine.whitetower.example.com/module-api",
+    "environment": "production",
+    "token_id": "6f1d2c3b-4a59-4e8f-9a7b-1c2d3e4f5a6b",
+    "expires_at": "2026-12-10T10:20:02.318Z",
+    "state_version": 48211
+  }
+}

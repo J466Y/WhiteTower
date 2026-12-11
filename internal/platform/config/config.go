@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/url"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -176,6 +177,18 @@ type MachineIdentity struct {
 	Issuer string `yaml:"issuer"`
 	// Directory of the private keys that sign access tokens, such as a Kubernetes Secret mounted as one: each file whose name ends in .pem, and does not start with a dot, holds one ECDSA key on P-256 in PKCS #8, as openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 writes it. At most 10 files. Every replica mounts the same keys, and reads the directory again every 10 seconds: a key added is published, then used once every verifier has it (whitetower keys list). Required to serve.
 	TokenKeyDir string `yaml:"token_key_dir"`
+	// The SPIFFE trust domain of the identities of agents and modules, such as whitetower.example.org: an access token's subject is spiffe://<trust domain>/agent/<agent ID> or spiffe://<trust domain>/module/<module ID>. Lowercase letters, digits, dots, dashes and underscores, at most 255 characters. It names identities, not a host: keep it when the machine listener moves. Required to serve.
+	TrustDomain string `yaml:"trust_domain"`
+	// How long an access token is valid: 5m by default, from 1m to 15m (ADR-0010). A shorter lifetime shortens the use of a stolen token, and makes more token requests and audit events.
+	TokenLifetime time.Duration `yaml:"token_lifetime"`
+	// Token requests per second that each client address may make on average, before the client is authenticated: 50 by default, at most 10000. Behind a proxy or a NAT gateway, every client shares one address until trusted proxies come (plan P1-12).
+	TokenRateLimit float64 `yaml:"token_rate_limit"`
+	// Token requests that each client address may make at once, above the average: 1000 by default, from 1 to 100000, so that 1,000 agents behind one address can restart at once.
+	TokenRateBurst int `yaml:"token_rate_burst"`
+	// Token requests per second that each agent or module may make on average, once the signature of its client assertion is verified: 5 by default, at most 1000. Every instance of a module counts as the module.
+	TokenClientRateLimit float64 `yaml:"token_client_rate_limit"`
+	// Token requests that each agent or module may make at once, above the average: 500 by default, from 1 to 100000, so that every instance of a module of 500 instances can restart at once.
+	TokenClientRateBurst int `yaml:"token_client_rate_burst"`
 }
 
 // Session holds the settings for human user sessions (ADR-0009).
@@ -287,6 +300,16 @@ type Dev struct {
 	SelfSignedTLS bool `yaml:"self_signed_tls"`
 }
 
+// The bounds of an access token's lifetime (ADR-0010): 15 minutes at most,
+// which the time that a retired token key stays published covers.
+const (
+	MinTokenLifetime = time.Minute
+	MaxTokenLifetime = 15 * time.Minute
+)
+
+// trustDomain is the form of a SPIFFE trust domain name.
+var trustDomain = regexp.MustCompile(`^[a-z0-9._-]{1,255}$`)
+
 // MaxShutdownTimeout is the shortest lease TTL (requirement NFR-05): a
 // shutdown must end before any enforcement point's lease can expire.
 const MaxShutdownTimeout = 10 * time.Second
@@ -304,6 +327,11 @@ func Defaults() Config {
 		TLS:      TLS{MinVersion: "1.2"},
 		API:      API{RateLimit: 50, RateBurst: 100},
 		Database: Database{MaxConnections: 10},
+		MachineIdentity: MachineIdentity{
+			TokenLifetime:  5 * time.Minute,
+			TokenRateLimit: 50, TokenRateBurst: 1000,
+			TokenClientRateLimit: 5, TokenClientRateBurst: 500,
+		},
 		Auth: Auth{
 			Session: Session{
 				IdleTimeout:      30 * time.Minute,
@@ -400,6 +428,9 @@ func (c Config) CheckServe() error {
 	}
 	if c.MachineIdentity.TokenKeyDir == "" {
 		errs = append(errs, errors.New("machine_identity.token_key_dir: required to serve: the keys that sign access tokens"))
+	}
+	if c.MachineIdentity.TrustDomain == "" {
+		errs = append(errs, errors.New("machine_identity.trust_domain: required to serve: the trust domain of the identities of agents and modules"))
 	}
 	return errors.Join(errs...)
 }
@@ -534,6 +565,24 @@ func (c Config) Validate() error {
 		if err := checkIssuer(i); err != nil {
 			add("machine_identity.issuer", "%v", err)
 		}
+	}
+	if d := c.MachineIdentity.TrustDomain; d != "" && !trustDomain.MatchString(d) {
+		add("machine_identity.trust_domain", "%q: want lowercase letters, digits, dots, dashes and underscores, at most 255 characters", d)
+	}
+	if l := c.MachineIdentity.TokenLifetime; l < MinTokenLifetime || l > MaxTokenLifetime {
+		add("machine_identity.token_lifetime", "%s: want from %s to %s", l, MinTokenLifetime, MaxTokenLifetime)
+	}
+	if r := c.MachineIdentity.TokenRateLimit; !(r > 0 && r <= 10_000) {
+		add("machine_identity.token_rate_limit", "%v: want more than 0 and at most 10000 requests per second", r)
+	}
+	if b := c.MachineIdentity.TokenRateBurst; b < 1 || b > 100_000 {
+		add("machine_identity.token_rate_burst", "%d: want 1 to 100000", b)
+	}
+	if r := c.MachineIdentity.TokenClientRateLimit; !(r > 0 && r <= 1000) {
+		add("machine_identity.token_client_rate_limit", "%v: want more than 0 and at most 1000 requests per second", r)
+	}
+	if b := c.MachineIdentity.TokenClientRateBurst; b < 1 || b > 100_000 {
+		add("machine_identity.token_client_rate_burst", "%d: want 1 to 100000", b)
 	}
 	if u := c.Database.Migration.URL; u != "" {
 		if err := checkDatabaseURL(u); err != nil {

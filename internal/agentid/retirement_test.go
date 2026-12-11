@@ -24,7 +24,7 @@ func (f *fixture) lifecycle() *inventory.Inventory {
 		Policies:      inventory.NoAgentPolicies{},
 		SelectorHalts: inventory.NoSelectorHalts{},
 		HaltCoverage:  inventory.NoHaltCoverage{},
-		Credentials:   agentid.NewRetirement(f.opts.Writer),
+		Credentials:   agentid.NewRetirement(f.opts.Writer, f.opts.Bus, f.opts.Logger),
 	})
 }
 

@@ -196,8 +196,9 @@ func TestComposeProfilesComplyWithHardeningStandards(t *testing.T) {
 }
 
 // Plan P1-05: each stack, and `task run`, gives the core the issuer of its
-// access tokens, the machine listener's published address, and the
-// directory of the development key that signs them, which the core reads.
+// access tokens, the machine listener's published address, the trust domain
+// of their subjects, and the directory of the development key that signs
+// them, which the core reads.
 func TestEachStackGivesTheCoreATokenKey(t *testing.T) {
 	for _, stack := range []string{"dev", "eval"} {
 		t.Run(stack, func(t *testing.T) {
@@ -213,6 +214,9 @@ func TestEachStackGivesTheCoreATokenKey(t *testing.T) {
 			if got, want := core.Environment["WT_MACHINE_IDENTITY_ISSUER"], "https://"+machine; machine == "" || got != want {
 				t.Errorf("the core's issuer is %q, want the machine listener's published address, %q", got, want)
 			}
+			if got := core.Environment["WT_MACHINE_IDENTITY_TRUST_DOMAIN"]; got != "whitetower.localhost" {
+				t.Errorf("the core's trust domain is %q, want whitetower.localhost", got)
+			}
 			if core.Environment["WT_MACHINE_IDENTITY_TOKEN_KEY_DIR"] != "/run/secrets/token-signing-keys" || !slices.Contains(core.Secrets, "token-signing-key") {
 				t.Error("the core must read its token keys from the secret token-signing-key, in /run/secrets/token-signing-keys")
 			}
@@ -223,6 +227,9 @@ func TestEachStackGivesTheCoreATokenKey(t *testing.T) {
 		env := taskRunEnv(t)
 		if env["WT_MACHINE_IDENTITY_ISSUER"] != "https://127.0.0.1:9443" {
 			t.Errorf("task run's issuer is %q, want the machine listener's address", env["WT_MACHINE_IDENTITY_ISSUER"])
+		}
+		if env["WT_MACHINE_IDENTITY_TRUST_DOMAIN"] != "whitetower.localhost" {
+			t.Errorf("task run's trust domain is %q, want whitetower.localhost", env["WT_MACHINE_IDENTITY_TRUST_DOMAIN"])
 		}
 		checkTokenKeys(t, root+"/"+env["WT_MACHINE_IDENTITY_TOKEN_KEY_DIR"])
 	})

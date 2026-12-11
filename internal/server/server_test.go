@@ -357,6 +357,14 @@ func (fixedKeys) JWKS() (agentid.JWKS, error) {
 	return agentid.JWKS{Body: []byte(`{"keys":[]}`), ETag: `"fixed"`}, nil
 }
 
+// tokenEndpoint stands for the token endpoint, which answers every request
+// that reaches it with 400.
+type tokenEndpoint struct{}
+
+func (tokenEndpoint) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
+	http.Error(w, `{"error":"invalid_request"}`, http.StatusBadRequest)
+}
+
 // defaultHandlers are the handlers of the server binary, instrumented as it
 // instruments them, with the module API of moduleAPI and fixed token keys.
 func defaultHandlers(drain *server.Drain) server.Handlers {
@@ -366,7 +374,7 @@ func defaultHandlers(drain *server.Drain) server.Handlers {
 	return server.Handlers{
 		Console: observer.Wrap("console", server.ConsoleHandler(publicAPI(), nil, oauth.JWKSHandler(fixedKeys{}))),
 		Machine: observer.Wrap("machine", server.MachineHandler(moduleAPI(registry),
-			oauth.Handler("https://whitetower-machine.example.org", fixedKeys{}))),
+			oauth.Handler("https://whitetower-machine.example.org", fixedKeys{}, tokenEndpoint{}))),
 		Operations: server.OperationsHandler(drain, health.NewReadiness(discard), metrics.Handler(registry)),
 	}
 }
@@ -412,9 +420,9 @@ func TestListeners(t *testing.T) {
 		}
 	})
 
-	// Plan P1-05, step 2: the JWKS on both listeners, the metadata on the
-	// machine listener, and no token endpoint until plan P1-05 pull request
-	// 3 brings it.
+	// Plan P1-05, steps 2 and 4: the JWKS on both listeners, the metadata
+	// and the token endpoint, which takes only POST, on the machine
+	// listener.
 	for _, tt := range []struct {
 		name, url string
 		status    int
@@ -423,7 +431,7 @@ func TestListeners(t *testing.T) {
 		{"JWKS on the console listener", r.console + oauth.JWKSPath, http.StatusOK, `{"keys":[]}`},
 		{"JWKS on the machine listener", r.machine + oauth.JWKSPath, http.StatusOK, `{"keys":[]}`},
 		{"metadata on the machine listener", r.machine + oauth.MetadataPath, http.StatusOK, `"jwks_uri":"https://whitetower-machine.example.org/.well-known/jwks.json"`},
-		{"no token endpoint yet", r.machine + oauth.TokenPath, http.StatusNotFound, ""},
+		{"the token endpoint takes only POST", r.machine + oauth.TokenPath, http.StatusMethodNotAllowed, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			got := get(t, insecureClient(true), tt.url)
@@ -432,6 +440,16 @@ func TestListeners(t *testing.T) {
 			}
 		})
 	}
+	t.Run("token requests reach the token endpoint", func(t *testing.T) {
+		resp, err := insecureClient(true).Post(r.machine+oauth.TokenPath, "application/x-www-form-urlencoded", strings.NewReader("grant_type=x"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("status %d, want the token endpoint's 400", resp.StatusCode)
+		}
+	})
 	t.Run("no metadata on the console listener", func(t *testing.T) {
 		if got := get(t, insecureClient(true), r.console+oauth.MetadataPath); strings.Contains(got.body, "jwks_uri") {
 			t.Fatalf("the console listener serves the metadata: %q", got.body)

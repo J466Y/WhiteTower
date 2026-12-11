@@ -8,7 +8,10 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -34,6 +37,8 @@ type PublicKey struct {
 	// Thumbprint is its RFC 7638 JWK thumbprint, with SHA-256, in base64url
 	// without padding: the kid of the assertions it signs.
 	Thumbprint string
+	// public is the key itself, which verifies the assertions.
+	public any
 }
 
 // KeyInput is a public key as a client gives it: a JWK, or a PEM text, and
@@ -243,5 +248,22 @@ func publicKey(public any) (PublicKey, error) {
 	if jwk["kty"] == "EC" {
 		alg = "ES256"
 	}
-	return PublicKey{Algorithm: alg, JWK: jwk, Thumbprint: thumbprint}, nil
+	return PublicKey{Algorithm: alg, JWK: jwk, Thumbprint: thumbprint, public: public}, nil
+}
+
+// storedKey reads the public key of a credential, as the core stored it,
+// and checks that it is the key whose thumbprint names the credential.
+func storedKey(jwk []byte, thumbprint string) (any, error) {
+	var members map[string]any
+	if err := json.Unmarshal(jwk, &members); err != nil {
+		return nil, fmt.Errorf("reading the credential's public key: %w", err)
+	}
+	key, err := parseJWK(members)
+	if err != nil {
+		return nil, fmt.Errorf("reading the credential's public key: %w", err)
+	}
+	if key.Thumbprint != thumbprint {
+		return nil, errors.New("the credential's public key is not the key that its thumbprint names")
+	}
+	return key.public, nil
 }

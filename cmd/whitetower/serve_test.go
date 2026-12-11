@@ -144,8 +144,9 @@ func auditEnv(t *testing.T) []string {
 	return []string{"WT_AUDIT_ORIGIN=whitetower.test/audit", "WT_AUDIT_CHECKPOINT_KEY_FILE=" + path}
 }
 
-// machineIdentityEnv names the issuer of the access tokens, and a key
-// directory of the test's own, which holds one key.
+// machineIdentityEnv names the issuer of the access tokens, the trust domain
+// of their subjects, and a key directory of the test's own, which holds one
+// key.
 func machineIdentityEnv(t *testing.T) []string {
 	t.Helper()
 	private, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -160,7 +161,10 @@ func machineIdentityEnv(t *testing.T) []string {
 	if err := os.WriteFile(filepath.Join(dir, "token.pem"), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return []string{"WT_MACHINE_IDENTITY_ISSUER=https://whitetower-machine.test", "WT_MACHINE_IDENTITY_TOKEN_KEY_DIR=" + dir}
+	return []string{
+		"WT_MACHINE_IDENTITY_ISSUER=https://whitetower-machine.test", "WT_MACHINE_IDENTITY_TRUST_DOMAIN=whitetower.test",
+		"WT_MACHINE_IDENTITY_TOKEN_KEY_DIR=" + dir,
+	}
 }
 
 // migrationEnv names the migration role's connection to d, as whitetower
@@ -248,6 +252,26 @@ func (s *serving) addresses(t *testing.T) bool {
 	return true
 }
 
+// waitForTokenKeys waits until the machine listener serves its JWKS: the
+// replica has read its token keys, and its module API, which answers
+// UNAVAILABLE until then, verifies access tokens.
+func (s *serving) waitForTokenKeys(t *testing.T) {
+	t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		resp, err := insecure.Get(s.machine + "/.well-known/jwks.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusOK {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the JWKS answered %s; the server logged:\n%s", resp.Status, s.logs)
+		}
+	}
+}
+
 // readiness returns the operations listener's answer to /readyz.
 func (s *serving) readiness(t *testing.T) (int, string) {
 	t.Helper()
@@ -313,8 +337,9 @@ func TestDefaultsMakeNoOutboundConnection(t *testing.T) {
 	s := startServe(t)
 
 	get(t, s.console+"/api/v1/version", nil)
-	// Until plan P1-05 issues access tokens, the module API refuses every
-	// call.
+	// The module API refuses a token that the core did not issue, once the
+	// replica has read its token keys.
+	s.waitForTokenKeys(t)
 	_, refused := call(t, http.StatusUnauthorized, http.MethodPost,
 		s.machine+"/whitetower.module.v1alpha1.MetaService/GetServerInfo", "{}",
 		http.Header{"Content-Type": {"application/json"}, "Authorization": {"Bearer anything"}})
@@ -340,7 +365,11 @@ func TestDefaultsMakeNoOutboundConnection(t *testing.T) {
 	if requests, _ := c.got(); requests != 0 {
 		t.Fatalf("%d requests left the server for the collector, want none", requests)
 	}
-	access := s.logs.records(t, "request")
+	// One record for each of the test's requests, the wait for the token
+	// keys aside.
+	access := slices.DeleteFunc(s.logs.records(t, "request"), func(r map[string]any) bool {
+		return r["path"] == "/.well-known/jwks.json"
+	})
 	if len(access) != 2 {
 		t.Fatalf("%d access log records, want 2", len(access))
 	}

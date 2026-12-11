@@ -246,6 +246,26 @@
       "example": "examples/whitetower.signing_key.withdrawn.v1.json"
     },
     {
+      "type": "whitetower.access_token.issued.v1",
+      "summary": "The token endpoint issued an access token to an agent or a module that the governance gate allowed (AID-03, AID-04). The credential is named by its JWK thumbprint, and the token by its jti.",
+      "emitters": [
+        "core"
+      ],
+      "subject": "optional",
+      "schema": "schemas/whitetower.access_token.issued.v1.json",
+      "example": "examples/whitetower.access_token.issued.v1.json"
+    },
+    {
+      "type": "whitetower.access_token.refused.v1",
+      "summary": "The token endpoint refused an access token to an agent or a module whose client assertion it had verified: a claim refused, an assertion replayed, or the governance gate's denial, with the reason (AID-04).",
+      "emitters": [
+        "core"
+      ],
+      "subject": "optional",
+      "schema": "schemas/whitetower.access_token.refused.v1.json",
+      "example": "examples/whitetower.access_token.refused.v1.json"
+    },
+    {
       "type": "whitetower.module.manifest_changed.v1",
       "summary": "A person uploaded, approved, declined or retired a module's manifest, which is named by the SHA-256 of its canonical JSON; the approval of a module's first manifest approves the module (MAN-3).",
       "emitters": [

@@ -124,7 +124,7 @@ func TestRevokingAModuleRevokesEveryCredentialOfTheModule(t *testing.T) {
 	f.clk.Advance(time.Hour)
 	by := uuid.MustParse(f.omar.ID)
 	err := f.pool.InTx(ctx, func(ctx context.Context, tx *db.Tx) error {
-		return agentid.NewRetirement(f.opts.Writer).RevokeModule(ctx, tx, module, by, f.clk.Now().UTC())
+		return agentid.NewRetirement(f.opts.Writer, f.opts.Bus, f.opts.Logger).RevokeModule(ctx, tx, module, by, f.clk.Now().UTC())
 	})
 	if err != nil {
 		t.Fatal(err)

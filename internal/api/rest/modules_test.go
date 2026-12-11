@@ -23,6 +23,7 @@ import (
 	"github.com/J466Y/WhiteTower/internal/modules"
 	"github.com/J466Y/WhiteTower/internal/platform/auth"
 	"github.com/J466Y/WhiteTower/internal/platform/clock/clocktest"
+	"github.com/J466Y/WhiteTower/internal/platform/notify"
 )
 
 // memberNames returns the names of the members of a JSON object.
@@ -47,12 +48,13 @@ func TestModulesThroughTheAPI(t *testing.T) {
 	}
 	clk := clocktest.New(time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC))
 	writer := audit.NewWriter(eventCatalog, clk)
+	bus := notify.NewMemory()
 	opts.Credentials = agentid.New(agentid.Options{
-		DB: pool, Clock: clk, Writer: writer, Authorizer: opts.Authorizer, Agents: opts.Inventory,
+		DB: pool, Clock: clk, Writer: writer, Authorizer: opts.Authorizer, Agents: opts.Inventory, Bus: bus, Logger: opts.Logger,
 	})
 	if opts.Modules, err = modules.New(modules.Options{
 		DB: pool, Clock: clk, Writer: writer, Authorizer: opts.Authorizer, Catalog: eventCatalog,
-		Credentials: agentid.NewRetirement(writer),
+		Credentials: agentid.NewRetirement(writer, bus, opts.Logger),
 	}); err != nil {
 		t.Fatal(err)
 	}

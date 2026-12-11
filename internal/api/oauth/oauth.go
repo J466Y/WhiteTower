@@ -1,9 +1,8 @@
 // Package oauth serves the OAuth 2.0 endpoints of the machine listener (plan
-// P1-05, step 2): the JWKS of the keys that sign access tokens, which the
-// console listener serves too, for verifiers, and the authorization server's
+// P1-05, steps 2 and 4): the token endpoint, which issues access tokens to
+// agents and modules; the JWKS of the keys that sign them, which the console
+// listener serves too, for verifiers; and the authorization server's
 // metadata (RFC 8414), from which a standard OAuth client configures itself.
-// Plan P1-05 pull request 3 adds the token endpoint, which the metadata
-// names already.
 package oauth
 
 import (
@@ -50,9 +49,10 @@ type metadata struct {
 	ResponseTypes []string `json:"response_types_supported"`
 }
 
-// Handler serves the JWKS and the metadata of the issuer given, the
-// machine listener's URL as agents and modules reach it.
-func Handler(issuer string, keys Keys) http.Handler {
+// Handler serves the token endpoint given, built with TokenHandler, the JWKS
+// and the metadata of the issuer given, the machine listener's URL as agents
+// and modules reach it.
+func Handler(issuer string, keys Keys, token http.Handler) http.Handler {
 	// A struct of strings always encodes.
 	body, _ := json.Marshal(metadata{
 		Issuer:         issuer,
@@ -64,6 +64,7 @@ func Handler(issuer string, keys Keys) http.Handler {
 		ResponseTypes:  []string{},
 	})
 	mux := http.NewServeMux()
+	mux.Handle("POST "+TokenPath, token)
 	mux.Handle("GET "+JWKSPath, JWKSHandler(keys))
 	mux.HandleFunc("GET "+MetadataPath, func(w http.ResponseWriter, _ *http.Request) {
 		h := w.Header()

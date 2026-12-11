@@ -94,6 +94,7 @@ helm install whitetower ./deploy/helm/whitetower \
   --set secrets.auditCheckpointKey.existingSecret="whitetower-audit-checkpoint" \
   --set secrets.tokenSigningKey.existingSecret="whitetower-token-signing" \
   --set machineIdentity.issuer="https://machine.example.org" \
+  --set machineIdentity.trustDomain="example.org" \
   --set tls.console.existingSecret="whitetower-tls-console" \
   --set tls.machine.existingSecret="whitetower-tls-machine"
 ```
@@ -119,6 +120,7 @@ The pods read the token signing keys from the whole Secret, mounted as a directo
 | `service.machine.port` | Port for the Machine listener (HTTP/2 HTTPS) | `9443` |
 | `service.operations.port` | Port for the Operations listener (HTTP) | `9090` |
 | `machineIdentity.issuer` | Issuer of access tokens: the machine listener's HTTPS origin, with no path (required) | `https://machine.whitetower.example.com` |
+| `machineIdentity.trustDomain` | SPIFFE trust domain of the identities of agents and modules, which access tokens name: lowercase letters, digits, dots, dashes and underscores (required) | `whitetower.example.com` |
 | `secrets.tokenSigningKey.existingSecret` | Secret of the access token signing keys, one per entry ending in `.pem` (required) | `""` (`<release>-token-signing`) |
 | `networkPolicy.enabled` | Enable NetworkPolicy isolation (ST-63) | `true` |
 | `serviceMonitor.enabled` | Create Prometheus Operator ServiceMonitor | `false` |

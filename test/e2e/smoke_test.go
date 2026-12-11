@@ -60,9 +60,11 @@ func TestSmoke(t *testing.T) {
 		}
 	})
 
-	// Until plan P1-05 issues access tokens, the module API refuses every
-	// call.
+	// The module API refuses a token that the core did not issue, once the
+	// core has read its token keys: until then, it answers UNAVAILABLE, and
+	// its JWKS 503.
 	t.Run("module API", func(t *testing.T) {
+		waitUntilHealthy(t, client, machine+"/.well-known/jwks.json", 60*time.Second)
 		req, err := http.NewRequestWithContext(context.Background(), http.MethodPost,
 			machine+"/whitetower.module.v1alpha1.MetaService/GetServerInfo", strings.NewReader("{}"))
 		if err != nil {

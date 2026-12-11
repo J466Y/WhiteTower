@@ -28,6 +28,7 @@ func TestEachCommandChecksWhatItNeeds(t *testing.T) {
 		"listeners.console.cert_file", "listeners.console.key_file",
 		"listeners.machine.cert_file", "listeners.machine.key_file", "database.url",
 		"audit.origin", "audit.checkpoint_key_file", "machine_identity.issuer", "machine_identity.token_key_dir",
+		"machine_identity.trust_domain",
 	} {
 		if err == nil || !strings.Contains(err.Error(), key) {
 			t.Errorf("serving with the defaults: error %v, want it to name %s", err, key)
@@ -38,6 +39,7 @@ func TestEachCommandChecksWhatItNeeds(t *testing.T) {
 	cfg.Database.URL = "postgres://whitetower_app@db/whitetower"
 	cfg.Audit.Origin, cfg.Audit.CheckpointKeyFile = "whitetower.example.org/audit", "/run/secrets/audit-checkpoint-key"
 	cfg.MachineIdentity.Issuer, cfg.MachineIdentity.TokenKeyDir = "https://whitetower-machine.example.org", "/run/secrets/token-signing-keys"
+	cfg.MachineIdentity.TrustDomain = "whitetower.example.org"
 	if err := cfg.CheckServe(); err != nil {
 		t.Errorf("serving with development TLS and a database: %v", err)
 	}
@@ -188,6 +190,21 @@ func TestLoadNamesTheBadSetting(t *testing.T) {
 		{"token issuer with an empty port", []string{"WT_MACHINE_IDENTITY_ISSUER=https://whitetower.example.org:"}, "machine_identity.issuer: the URL has no valid port"},
 		{"token issuer with port 0", []string{"WT_MACHINE_IDENTITY_ISSUER=https://whitetower.example.org:0"}, "machine_identity.issuer: the URL has no valid port"},
 		{"long token issuer", []string{"WT_MACHINE_IDENTITY_ISSUER=https://" + strings.Repeat("a", 250) + ".org"}, "machine_identity.issuer: not a valid URL of at most 255 characters"},
+		{"trust domain in upper case", []string{"WT_MACHINE_IDENTITY_TRUST_DOMAIN=WhiteTower.example.org"}, "machine_identity.trust_domain"},
+		{"trust domain with a scheme", []string{"WT_MACHINE_IDENTITY_TRUST_DOMAIN=spiffe://whitetower.example.org"}, "machine_identity.trust_domain"},
+		{"trust domain with a port", []string{"WT_MACHINE_IDENTITY_TRUST_DOMAIN=whitetower.example.org:443"}, "machine_identity.trust_domain"},
+		{"trust domain with a path", []string{"WT_MACHINE_IDENTITY_TRUST_DOMAIN=whitetower.example.org/agents"}, "machine_identity.trust_domain"},
+		{"long trust domain", []string{"WT_MACHINE_IDENTITY_TRUST_DOMAIN=" + strings.Repeat("a", 256)}, "machine_identity.trust_domain"},
+		{"token lifetime too short", []string{"WT_MACHINE_IDENTITY_TOKEN_LIFETIME=59s"}, "machine_identity.token_lifetime"},
+		{"token lifetime too long", []string{"WT_MACHINE_IDENTITY_TOKEN_LIFETIME=16m"}, "machine_identity.token_lifetime"},
+		{"no token rate", []string{"WT_MACHINE_IDENTITY_TOKEN_RATE_LIMIT=0"}, "machine_identity.token_rate_limit"},
+		{"token rate too high", []string{"WT_MACHINE_IDENTITY_TOKEN_RATE_LIMIT=10001"}, "machine_identity.token_rate_limit"},
+		{"no token burst", []string{"WT_MACHINE_IDENTITY_TOKEN_RATE_BURST=0"}, "machine_identity.token_rate_burst"},
+		{"token burst too high", []string{"WT_MACHINE_IDENTITY_TOKEN_RATE_BURST=100001"}, "machine_identity.token_rate_burst"},
+		{"no client token rate", []string{"WT_MACHINE_IDENTITY_TOKEN_CLIENT_RATE_LIMIT=0"}, "machine_identity.token_client_rate_limit"},
+		{"client token rate too high", []string{"WT_MACHINE_IDENTITY_TOKEN_CLIENT_RATE_LIMIT=1001"}, "machine_identity.token_client_rate_limit"},
+		{"no client token burst", []string{"WT_MACHINE_IDENTITY_TOKEN_CLIENT_RATE_BURST=0"}, "machine_identity.token_client_rate_burst"},
+		{"client token burst too high", []string{"WT_MACHINE_IDENTITY_TOKEN_CLIENT_RATE_BURST=100001"}, "machine_identity.token_client_rate_burst"},
 		{"OIDC CA file with a plain issuer", []string{
 			"WT_AUTH_OIDC_ISSUER=http://127.0.0.1:8180/realms/whitetower", "WT_AUTH_OIDC_CLIENT_ID=whitetower-console",
 			"WT_AUTH_OIDC_REDIRECT_URL=https://127.0.0.1:8443/auth/callback", "WT_AUTH_OIDC_CA_FILE=/ca.pem",
@@ -216,6 +233,28 @@ func TestATokenIssuerIsAnHTTPSOrigin(t *testing.T) {
 		}
 		if cfg.MachineIdentity.Issuer != issuer {
 			t.Errorf("issuer %q, want %q", cfg.MachineIdentity.Issuer, issuer)
+		}
+	}
+}
+
+// A trust domain names identities in SPIFFE's form, and an access token
+// lives from one to 15 minutes, 5 by default.
+func TestTheTrustDomainAndTheTokenLifetimeAreAccepted(t *testing.T) {
+	for _, domain := range []string{"whitetower.example.org", "prod_eu-1", "a", strings.Repeat("a", 255)} {
+		cfg, err := Load("", []string{"WT_MACHINE_IDENTITY_TRUST_DOMAIN=" + domain})
+		if err != nil {
+			t.Fatalf("trust domain %s: %v", domain, err)
+		}
+		if cfg.MachineIdentity.TrustDomain != domain {
+			t.Errorf("trust domain %q, want %q", cfg.MachineIdentity.TrustDomain, domain)
+		}
+	}
+	if got := Defaults().MachineIdentity.TokenLifetime; got != 5*time.Minute {
+		t.Errorf("the default token lifetime is %s, want 5m", got)
+	}
+	for _, lifetime := range []string{"1m", "15m"} {
+		if _, err := Load("", []string{"WT_MACHINE_IDENTITY_TOKEN_LIFETIME=" + lifetime}); err != nil {
+			t.Errorf("token lifetime %s: %v", lifetime, err)
 		}
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"log/slog"
 	"os"
 	"slices"
 	"strings"
@@ -31,6 +32,7 @@ import (
 	"github.com/J466Y/WhiteTower/internal/platform/db"
 	"github.com/J466Y/WhiteTower/internal/platform/db/dbtest"
 	"github.com/J466Y/WhiteTower/internal/platform/manifest"
+	"github.com/J466Y/WhiteTower/internal/platform/notify"
 )
 
 var epoch = time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
@@ -60,9 +62,10 @@ func setup(t *testing.T) *fixture {
 	clk := clocktest.New(epoch)
 	writer := audit.NewWriter(eventCatalog, clk)
 	authorizer := authz.NewAuthorizer()
+	bus, logger := notify.NewMemory(), slog.New(slog.DiscardHandler)
 	opts := modules.Options{
 		DB: pool, Clock: clk, Writer: writer, Authorizer: authorizer, Catalog: eventCatalog,
-		Credentials: agentid.NewRetirement(writer),
+		Credentials: agentid.NewRetirement(writer, bus, logger),
 	}
 	mods, err := modules.New(opts)
 	if err != nil {
@@ -72,6 +75,7 @@ func setup(t *testing.T) *fixture {
 	f.creds = agentid.New(agentid.Options{
 		DB: pool, Clock: clk, Writer: writer, Authorizer: authorizer,
 		Agents: inventory.New(inventory.Options{DB: pool, Clock: clk, HaltCoverage: inventory.NoHaltCoverage{}}),
+		Bus:    bus, Logger: logger,
 	})
 	f.omar, f.opal = f.person(t, "Omar Operator", "operator"), f.person(t, "Opal Operator", "operator")
 	f.olivia = f.person(t, "Olivia Owner", "owner")

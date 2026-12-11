@@ -96,6 +96,9 @@ services:
       # sign them, which holds a key for development only.
       WT_MACHINE_IDENTITY_ISSUER: https://127.0.0.1:${WT_MACHINE_PORT:-9443}
       WT_MACHINE_IDENTITY_TOKEN_KEY_DIR: /run/secrets/token-signing-keys
+      # The trust domain of the identities of agents and modules, which their
+      # access tokens name.
+      WT_MACHINE_IDENTITY_TRUST_DOMAIN: whitetower.localhost
       # Empty: no trace leaves the core. http://otel-collector:4318 sends them
       # to the collector of the otel profile.
       WT_TRACING_OTLP_ENDPOINT: ${WT_TRACING_OTLP_ENDPOINT:-}
