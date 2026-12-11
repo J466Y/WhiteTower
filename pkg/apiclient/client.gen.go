@@ -384,30 +384,6 @@ func (e CredentialAlgorithm) Valid() bool {
 	}
 }
 
-// Defines values for CredentialRevocationReason.
-const (
-	CredentialRevocationReasonAgentRetired  CredentialRevocationReason = "agent_retired"
-	CredentialRevocationReasonModuleRevoked CredentialRevocationReason = "module_revoked"
-	CredentialRevocationReasonRevoked       CredentialRevocationReason = "revoked"
-	CredentialRevocationReasonRotated       CredentialRevocationReason = "rotated"
-)
-
-// Valid indicates whether the value is a known member of the CredentialRevocationReason enum.
-func (e CredentialRevocationReason) Valid() bool {
-	switch e {
-	case CredentialRevocationReasonAgentRetired:
-		return true
-	case CredentialRevocationReasonModuleRevoked:
-		return true
-	case CredentialRevocationReasonRevoked:
-		return true
-	case CredentialRevocationReasonRotated:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for CredentialStatus.
 const (
 	CredentialStatusActive  CredentialStatus = "active"
@@ -1968,11 +1944,13 @@ type Credential struct {
 	// PublicJwk The public key, as a JWK with the members that its thumbprint hashes.
 	PublicJwk map[string]string `json:"publicJwk"`
 
-	// RevocationReason Why it was revoked, by whoever revokedBy names: a retirement is
-	// the agent's (T14), and a module's revocation revokes its
-	// credentials (MAN-4).
-	RevocationReason *CredentialRevocationReason `json:"revocationReason,omitempty"`
-	RevokedAt        *time.Time                  `json:"revokedAt,omitempty"`
+	// RevocationReason Why it was revoked, by whoever revokedBy names: `revoked` (a
+	// revocation), `rotated` (a rotation replaced it), `agent_retired`
+	// (the agent's retirement, T14) or `module_revoked` (its module's
+	// revocation, MAN-4). Later plans may add reasons, and a client
+	// shows a reason it does not know as it is.
+	RevocationReason *string    `json:"revocationReason,omitempty"`
+	RevokedAt        *time.Time `json:"revokedAt,omitempty"`
 
 	// RevokedBy Who made a change, by pseudonymous principal ID. The system is White Tower itself.
 	RevokedBy  *Actor           `json:"revokedBy,omitempty"`
@@ -1982,11 +1960,6 @@ type Credential struct {
 
 // CredentialAlgorithm The algorithm of the assertions the key signs.
 type CredentialAlgorithm string
-
-// CredentialRevocationReason Why it was revoked, by whoever revokedBy names: a retirement is
-// the agent's (T14), and a module's revocation revokes its
-// credentials (MAN-4).
-type CredentialRevocationReason string
 
 // CredentialStatus defines model for Credential.Status.
 type CredentialStatus string

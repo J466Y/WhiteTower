@@ -2852,12 +2852,13 @@ export interface components {
             revokedAt?: string;
             revokedBy?: components["schemas"]["Actor"];
             /**
-             * @description Why it was revoked, by whoever revokedBy names: a retirement is
-             *     the agent's (T14), and a module's revocation revokes its
-             *     credentials (MAN-4).
-             * @enum {string}
+             * @description Why it was revoked, by whoever revokedBy names: `revoked` (a
+             *     revocation), `rotated` (a rotation replaced it), `agent_retired`
+             *     (the agent's retirement, T14) or `module_revoked` (its module's
+             *     revocation, MAN-4). Later plans may add reasons, and a client
+             *     shows a reason it does not know as it is.
              */
-            revocationReason?: "revoked" | "rotated" | "agent_retired" | "module_revoked";
+            revocationReason?: string;
             /**
              * Format: date-time
              * @description When it last obtained a token, within an hour.

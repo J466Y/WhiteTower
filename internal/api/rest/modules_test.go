@@ -206,7 +206,7 @@ func TestModulesThroughTheAPI(t *testing.T) {
 	if res.status != http.StatusOK || json.Unmarshal(res.body, &creds) != nil || len(creds.Credentials) != 3 {
 		t.Fatalf("listModuleCredentials: %d %s", res.status, res.body)
 	}
-	if r := creds.Credentials[0].RevocationReason; r == nil || *r != gen.CredentialRevocationReasonModuleRevoked {
+	if r := creds.Credentials[0].RevocationReason; r == nil || *r != "module_revoked" {
 		t.Errorf("the rotated credential after the revocation: %+v", creds.Credentials[0])
 	}
 	problemOf(t, send(http.MethodPost, base+"/revoke", "", "", nil), problem.Conflict)
