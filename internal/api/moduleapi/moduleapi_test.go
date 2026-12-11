@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"go.opentelemetry.io/otel/codes"
@@ -25,6 +26,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 
+	"github.com/J466Y/WhiteTower/internal/agentid"
 	"github.com/J466Y/WhiteTower/internal/platform/logging"
 	"github.com/J466Y/WhiteTower/internal/platform/metrics"
 	"github.com/J466Y/WhiteTower/internal/version"
@@ -193,13 +195,89 @@ func TestEveryCallNeedsAToken(t *testing.T) {
 	}
 }
 
-// Until plan P1-05 issues tokens, the server accepts none.
-func TestNoTokensAcceptsNone(t *testing.T) {
-	a := serve(t, NoTokens{}, services{})
-	_, err := modulev1alpha1connect.NewMetaServiceClient(a.client, a.url).GetServerInfo(context.Background(),
-		authorized(&modulev1alpha1.GetServerInfoRequest{}))
-	if connect.CodeOf(err) != connect.CodeUnauthenticated {
-		t.Fatalf("got %v, want UNAUTHENTICATED", err)
+// verifier is a verifier of access tokens that accepts the token "good",
+// and answers err for any other.
+type verifier struct{ err error }
+
+func (v verifier) Verify(token string) (*agentid.AccessToken, error) {
+	if token != "good" {
+		return nil, v.err
+	}
+	return &agentid.AccessToken{
+		Subject: testIdentity, Kind: "module", ClientID: uuid.MustParse("0192f2c4-8d1e-7c3a-9b2f-5e1d2c3b4a59"),
+		Environment: "production", StateVersion: 7, ID: "0192f2c4-8d1e-4c3a-9b2f-5e1d2c3b4a60",
+		ExpiresAt: time.Date(2026, 12, 3, 9, 5, 0, 0, time.UTC),
+	}, nil
+}
+
+// callerSeen tells which caller its handler saw first, and never waits for
+// the test to read it.
+type callerSeen struct{ got chan *Caller }
+
+func (c callerSeen) GetServerInfo(ctx context.Context, _ *connect.Request[modulev1alpha1.GetServerInfoRequest],
+) (*connect.Response[modulev1alpha1.GetServerInfoResponse], error) {
+	select {
+	case c.got <- CallerFrom(ctx):
+	default:
+	}
+	return connect.NewResponse(&modulev1alpha1.GetServerInfoResponse{}), nil
+}
+
+// Plan P1-05, step 6: the module API takes the core's access tokens, one
+// Bearer token in one Authorization header, and its handlers know the caller
+// as the token describes it.
+func TestTheModuleAPITakesTheCoresAccessTokens(t *testing.T) {
+	got := make(chan *Caller, 1)
+	a := serve(t, Tokens{Verifier: verifier{err: agentid.ErrTokenRefused}}, services{meta: callerSeen{got}})
+	if _, err := modulev1alpha1connect.NewMetaServiceClient(a.client, a.url).GetServerInfo(context.Background(),
+		authorized(&modulev1alpha1.GetServerInfoRequest{})); err != nil {
+		t.Fatal(err)
+	}
+	want := Caller{
+		Identity: testIdentity, Kind: "module", ID: uuid.MustParse("0192f2c4-8d1e-7c3a-9b2f-5e1d2c3b4a59"), Environment: "production",
+		StateVersion: 7, TokenID: "0192f2c4-8d1e-4c3a-9b2f-5e1d2c3b4a60", ExpiresAt: time.Date(2026, 12, 3, 9, 5, 0, 0, time.UTC),
+	}
+	if caller := <-got; caller == nil || *caller != want {
+		t.Errorf("caller %+v, want %+v", caller, want)
+	}
+	for name, headers := range map[string][]string{
+		"no header":         nil,
+		"another token":     {"Bearer bad"},
+		"bearer in lower":   {"bearer bad"},
+		"no scheme":         {"good"},
+		"another scheme":    {"Basic good"},
+		"an empty token":    {"Bearer "},
+		"two headers":       {"Bearer good", "Bearer good"},
+		"a token after two": {"Bearer  good"},
+	} {
+		req := connect.NewRequest(&modulev1alpha1.GetServerInfoRequest{})
+		for _, h := range headers {
+			req.Header().Add("Authorization", h)
+		}
+		_, err := modulev1alpha1connect.NewMetaServiceClient(a.client, a.url).GetServerInfo(context.Background(), req)
+		if connect.CodeOf(err) != connect.CodeUnauthenticated || message(err) != errUnauthenticated.Error() {
+			t.Errorf("%s: got %v, want UNAUTHENTICATED", name, err)
+		}
+	}
+	lower := connect.NewRequest(&modulev1alpha1.GetServerInfoRequest{})
+	lower.Header().Set("Authorization", "bearer good")
+	if _, err := modulev1alpha1connect.NewMetaServiceClient(a.client, a.url).GetServerInfo(context.Background(), lower); err != nil {
+		t.Errorf("the scheme in lower case: %v", err)
+	}
+}
+
+// The review's decision on question 5 of plan P1-05: while the replica
+// cannot answer for its keys, the module API refuses every call as
+// UNAVAILABLE, which clients retry, and says nothing more.
+func TestTheModuleAPIIsUnavailableWhileItCannotVerifyTokens(t *testing.T) {
+	a := serve(t, Tokens{Verifier: verifier{err: fmt.Errorf("%w: stale", agentid.ErrKeysUnavailable)}}, services{})
+	for _, p := range protocols {
+		req := connect.NewRequest(&modulev1alpha1.GetServerInfoRequest{})
+		req.Header().Set("Authorization", "Bearer bad")
+		_, err := modulev1alpha1connect.NewMetaServiceClient(a.client, a.url, p.opts...).GetServerInfo(context.Background(), req)
+		if connect.CodeOf(err) != connect.CodeUnavailable || message(err) != errUnavailable.Error() {
+			t.Errorf("%s: got %v, want UNAVAILABLE", p.name, err)
+		}
 	}
 }
 

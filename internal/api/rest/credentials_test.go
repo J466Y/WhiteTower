@@ -28,6 +28,7 @@ import (
 	"github.com/J466Y/WhiteTower/internal/platform/auth"
 	"github.com/J466Y/WhiteTower/internal/platform/clock/clocktest"
 	"github.com/J466Y/WhiteTower/internal/platform/db"
+	"github.com/J466Y/WhiteTower/internal/platform/notify"
 )
 
 // credentialJWK is a new ES256 public key as a JWK, in JSON.
@@ -82,6 +83,7 @@ func TestCredentialsThroughTheAPI(t *testing.T) {
 	clk := clocktest.New(time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC))
 	opts.Credentials = agentid.New(agentid.Options{
 		DB: pool, Clock: clk, Writer: audit.NewWriter(eventCatalog, clk), Authorizer: opts.Authorizer, Agents: opts.Inventory,
+		Bus: notify.NewMemory(), Logger: opts.Logger,
 	})
 	agent, useCase := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
 	owner := uuid.MustParse(olivia)

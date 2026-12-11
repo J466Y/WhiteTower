@@ -144,8 +144,9 @@ func auditEnv(t *testing.T) []string {
 	return []string{"WT_AUDIT_ORIGIN=whitetower.test/audit", "WT_AUDIT_CHECKPOINT_KEY_FILE=" + path}
 }
 
-// machineIdentityEnv names the issuer of the access tokens, and a key
-// directory of the test's own, which holds one key.
+// machineIdentityEnv names the issuer of the access tokens, the trust domain
+// of their subjects, and a key directory of the test's own, which holds one
+// key.
 func machineIdentityEnv(t *testing.T) []string {
 	t.Helper()
 	private, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -160,7 +161,10 @@ func machineIdentityEnv(t *testing.T) []string {
 	if err := os.WriteFile(filepath.Join(dir, "token.pem"), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return []string{"WT_MACHINE_IDENTITY_ISSUER=https://whitetower-machine.test", "WT_MACHINE_IDENTITY_TOKEN_KEY_DIR=" + dir}
+	return []string{
+		"WT_MACHINE_IDENTITY_ISSUER=https://whitetower-machine.test", "WT_MACHINE_IDENTITY_TRUST_DOMAIN=whitetower.test",
+		"WT_MACHINE_IDENTITY_TOKEN_KEY_DIR=" + dir,
+	}
 }
 
 // migrationEnv names the migration role's connection to d, as whitetower

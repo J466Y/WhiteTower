@@ -335,8 +335,9 @@ func serve(ctx context.Context, cfg config.Config, stdout io.Writer) error {
 		// Until plan P1-08 brings halts and drills, none covers an agent, so
 		// no agent reaches coverage C3.
 		HaltCoverage: inventory.NoHaltCoverage{},
-		// Retiring an agent revokes every credential it has (T14).
-		Credentials: agentid.NewRetirement(writer),
+		// Retiring an agent revokes every credential it has (T14), and
+		// tells every replica once it commits.
+		Credentials: agentid.NewRetirement(writer, bus, logger),
 	})
 	// The catalog of MCP servers, tools and models. The tooling reports that
 	// fill it arrive through the module API once plan P1-07 wires them. No
@@ -351,7 +352,9 @@ func serve(ctx context.Context, cfg config.Config, stdout io.Writer) error {
 
 	// The credentials of agents, which the inventory tells the owners of,
 	// and of modules, which plan P1-07 registers when it approves one.
-	creds := agentid.New(agentid.Options{DB: database, Clock: clock.System, Writer: writer, Authorizer: authorizer, Agents: inv})
+	creds := agentid.New(agentid.Options{
+		DB: database, Clock: clock.System, Writer: writer, Authorizer: authorizer, Agents: inv, Bus: bus, Logger: logger,
+	})
 	// The keys that sign access tokens: each replica reads their private
 	// halves from its key directory, and their rotation state from the
 	// database, which a leader job keeps, and serves their JWKS from memory.
@@ -366,7 +369,33 @@ func serve(ctx context.Context, cfg config.Config, stdout io.Writer) error {
 		return err
 	}
 	defer unsubscribeKeys()
+	// The key set also keeps the credentials revoked recently, whose live
+	// tokens the module API refuses.
+	unsubscribeRevocations, err := bus.Subscribe(agentid.CredentialsChannel, keySet)
+	if err != nil {
+		return err
+	}
+	defer unsubscribeRevocations()
 	tokenKeys := agentid.NewTokenKeys(agentid.TokenKeysOptions{DB: database, Clock: clock.System, Writer: writer, Bus: bus, Logger: logger})
+	// The token endpoint issues access tokens for the module API, the only
+	// resource of the MVP, and the module API verifies them from the key
+	// set's memory.
+	tokens, err := agentid.NewTokens(agentid.TokensOptions{
+		DB: database, Clock: clock.System, Writer: writer, Keys: keySet, Issuer: cfg.MachineIdentity.Issuer,
+		TrustDomain: cfg.MachineIdentity.TrustDomain, Lifetime: cfg.MachineIdentity.TokenLifetime, Logger: logger,
+	})
+	if err != nil {
+		return err
+	}
+	tokenEndpoint := oauth.TokenHandler(oauth.TokenOptions{
+		Tokens: tokens, Clock: clock.System,
+		Addresses: ratelimit.New(cfg.MachineIdentity.TokenRateLimit, cfg.MachineIdentity.TokenRateBurst),
+		Clients:   ratelimit.New(cfg.MachineIdentity.TokenClientRateLimit, cfg.MachineIdentity.TokenClientRateBurst),
+		// A quarter of the pool at most, so that a flood of token requests
+		// leaves the connections that a halt needs (security test ST-29).
+		Slots:   max(1, cfg.Database.MaxConnections/4),
+		Metrics: metrics.NewTokens(registry), Logger: logger,
+	})
 
 	api := rest.Handler(rest.Options{
 		Logger:        logger,
@@ -390,14 +419,14 @@ func serve(ctx context.Context, cfg config.Config, stdout io.Writer) error {
 	ready.Add("schema", database.CheckSchema)
 	moduleAPI := moduleapi.Handler(moduleapi.Options{
 		Logger: logger,
-		// Until plan P1-05 issues access tokens, every call is refused as
-		// unauthenticated.
-		Authenticator: moduleapi.NoTokens{},
-		Metrics:       metrics.NewRPC(registry),
+		Authenticator: moduleapi.Tokens{Verifier: agentid.NewVerifier(agentid.VerifierOptions{
+			Keys: keySet, Clock: clock.System, Issuer: cfg.MachineIdentity.Issuer, TrustDomain: cfg.MachineIdentity.TrustDomain,
+		})},
+		Metrics: metrics.NewRPC(registry),
 	})
 	srv, err := server.New(cfg, server.Handlers{
 		Console:    observer.Wrap("console", server.ConsoleHandler(api, authHandler, oauth.JWKSHandler(keySet), scimHandler)),
-		Machine:    observer.Wrap("machine", server.MachineHandler(moduleAPI, oauth.Handler(cfg.MachineIdentity.Issuer, keySet))),
+		Machine:    observer.Wrap("machine", server.MachineHandler(moduleAPI, oauth.Handler(cfg.MachineIdentity.Issuer, keySet, tokenEndpoint))),
 		Operations: server.OperationsHandler(drain, ready, metrics.Handler(registry)),
 	}, drain, logger)
 	if err != nil {
@@ -411,9 +440,13 @@ func serve(ctx context.Context, cfg config.Config, stdout io.Writer) error {
 	// The lifecycle guard suspends the agents whose owner left or whose review
 	// lapsed, and reminds owners of their reviews; the use of tooling keeps
 	// when each enabled entry was last used; the catalog applies the
-	// redaction rules again to what it holds when they change; and the token
-	// keys rotate with the keys of the leader's directory.
-	for _, job := range []jobs.Job{authn.CleanupSessionsJob(sessionStore), inv.GuardJob(logger), usage.Job(), cat.RedactionJob(), tokenKeys.Job(keySet)} {
+	// redaction rules again to what it holds when they change; the token
+	// keys rotate with the keys of the leader's directory; and the client
+	// assertions that expired leave the replay cache.
+	for _, job := range []jobs.Job{
+		authn.CleanupSessionsJob(sessionStore), inv.GuardJob(logger), usage.Job(), cat.RedactionJob(), tokenKeys.Job(keySet),
+		tokens.AssertionsJob(),
+	} {
 		if err := runner.Add(job); err != nil {
 			return err
 		}

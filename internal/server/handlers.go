@@ -74,15 +74,16 @@ func LimitBody(limit int64, refuse, next http.Handler) http.Handler {
 	})
 }
 
-// MachineHandler serves the machine listener: the OAuth endpoints under
-// /.well-known/, built with oauth.Handler, and the module API, built with
-// moduleapi.Handler. A body over the limit is refused as RESOURCE_EXHAUSTED
-// in the caller's protocol, as the module API refuses a message over its
-// limit, so that clients handle both alike.
+// MachineHandler serves the machine listener: the OAuth endpoints, built
+// with oauth.Handler, at the token endpoint's path and under /.well-known/,
+// and the module API, built with moduleapi.Handler. A body over the limit
+// is refused as RESOURCE_EXHAUSTED in the caller's protocol, as the module
+// API refuses a message over its limit, so that clients handle both alike.
 func MachineHandler(api, oauthEndpoints http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/", api)
 	if oauthEndpoints != nil {
+		mux.Handle(oauth.TokenPath, oauthEndpoints)
 		mux.Handle("/.well-known/", oauthEndpoints)
 	}
 	rpc := connect.NewErrorWriter()

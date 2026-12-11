@@ -48,6 +48,10 @@ var errInternal = errors.New("internal error")
 
 var errUnauthenticated = errors.New("the call needs a valid access token (module contracts, section 4.2)")
 
+// errUnavailable is all that a caller learns while the replica cannot
+// verify tokens.
+var errUnavailable = errors.New("the module API cannot verify access tokens now; retry later")
+
 // codeOK names the outcome of a call that succeeded, in the metrics and the
 // spans.
 const codeOK = "ok"
@@ -84,7 +88,10 @@ func (c *calls) authenticate(ctx context.Context, spec connect.Spec, header http
 		}
 	}()
 	caller, err = c.auth.Authenticate(ctx, header)
-	if err != nil || caller == nil {
+	switch {
+	case errors.Is(err, ErrUnavailable):
+		return nil, connect.NewError(connect.CodeUnavailable, errUnavailable)
+	case err != nil || caller == nil:
 		return nil, connect.NewError(connect.CodeUnauthenticated, errUnauthenticated)
 	}
 	return caller, nil

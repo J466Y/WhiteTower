@@ -91,7 +91,7 @@ func inventoryStoreWith(t *testing.T, people map[string]string, covered inventor
 		SelectorHalts: inventory.NoSelectorHalts{},
 		Tooling:       catalog.NewUsage(catalog.UsageOptions{DB: pool, Clock: clk, Logger: opts.Logger}),
 		HaltCoverage:  covered,
-		Credentials:   agentid.NewRetirement(writer),
+		Credentials:   agentid.NewRetirement(writer, notify.NewMemory(), opts.Logger),
 		RoleMapping:   map[string]string{"wt-owner": "owner"},
 	})
 	return opts, pool
